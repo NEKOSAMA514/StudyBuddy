@@ -48,6 +48,16 @@ def test_format_tags_do_not_remove_literal_generic_types():
     assert parse_subtitle(raw, "vtt", 2)[0]["text"] == "List<T> 与 重点"
 
 
+def test_vtt_keeps_multiple_explicit_speakers_without_inventing_names():
+    raw = ("WEBVTT\n\n00:00.100 --> 00:01.500\n"
+           "<v 甲 &amp; 乙><b>第一段</b></v><v.alt 丙>第二段\n"
+           "\n00:02.000 --> 00:03.000\n无署名\n")
+    assert parse_subtitle(raw, "vtt", 4) == [
+        {"start_seconds": .1, "end_seconds": 1.5, "text": "甲 & 乙：第一段\n丙：第二段"},
+        {"start_seconds": 2, "end_seconds": 3, "text": "无署名"},
+    ]
+
+
 def test_candidate_selection_prefers_original_and_excludes_translations():
     def track(ext, url="https://www.youtube.com/api/timedtext?lang=en", **more):
         return {"ext": ext, "url": url, **more}

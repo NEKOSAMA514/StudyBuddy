@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 FORMATS = ("json3", "vtt", "srv3", "srv2", "srv1", "ttml", "srt")
 MAX_BYTES = 10 * 1024 * 1024
 SUBTITLE_KINDS = {"youtube_subtitle", "bilibili_subtitle"}
+VTT_VOICE = re.compile(r"<v(?:\.[^\s.>]+)*[ \t]+([^>\r\n]+)>", re.I)
 
 
 def youtube_source(url):
@@ -54,7 +55,14 @@ def _time(value, rate=30, ticks=1):
     return sum(float(part) * 60 ** i for i, part in enumerate(reversed(parts)))
 
 
-def _text(value):
+def _text(value, *, preserve_voice=False):
+    if preserve_voice:
+        def voice(match):
+            start = match.start()
+            separator = "\n" if start and value[start - 1] != "\n" else ""
+            return f"{separator}{match[1].strip()}：" if match[1].strip() else ""
+
+        value = VTT_VOICE.sub(voice, value)
     value = re.sub(r"<br\s*/?>", "\n", value, flags=re.I)
     value = re.sub(r"</?(?:b|i|u|s|strike|strong|em|span|font|small|big|sub|sup|c|v|lang|ruby|rt)(?:[.\s][^>]*)?>|<\d{2}:\d{2}[^>]*>",
                    "", value, flags=re.I)
@@ -115,7 +123,7 @@ def parse_subtitle(raw, extension, duration):
         raise ValueError("subtitle_format_unsupported")
     result = []
     for start, end, text in sorted(cues, key=lambda item: item[0]):
-        text = _text(text)
+        text = _text(text, preserve_voice=extension == "vtt")
         if not text or not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start or start >= duration:
             continue
         end = min(end, duration)

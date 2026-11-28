@@ -10,7 +10,8 @@ import pytest
 
 from app.videos.detailed import DetailedVideoGeneration
 from app.videos.model import ModelClient
-from app.videos.model_input import deduplicate_ocr, find_source_quote, pack_chapter_material
+from app.videos.model_input import deduplicate_ocr, find_source_quote, pack_chapter_material, timed_source_characters
+from app.videos.segments import split_segments
 from app.videos.concise import payload_for
 from app.config import Settings
 from app.errors import AppError
@@ -25,6 +26,26 @@ def materials():
     return [{"id": f"E{i + 1}", "kind": "frame", "start_seconds": i, "end_seconds": i,
              "text": common * 4 + f"AgCl / AgC1；1-{i + 1}mL；Fe3+；0；第{i + 1}次。\n"}
             for i in range(4)]
+
+
+def test_timed_outline_material_and_segment_plan_count_the_same_characters():
+    model = ModelClient(Settings())
+    evidence = [
+        {"id": "S1", "kind": "speech", "start_seconds": 0.123456789, "end_seconds": 1.25,
+         "speaker": "甲", "text": "第一句\n第二句"},
+        {"id": "F1", "kind": "frame", "start_seconds": 2.5, "end_seconds": 3,
+         "text": "AgCl／AgC1\r\nFe²⁺ + SCN⁻"},
+    ]
+    payload = {"anchors": [{"id": "S1", "start_seconds": evidence[0]["start_seconds"]}],
+               "evidence": evidence, "timed_sources": True}
+    sent = json.loads(model.messages("outline", payload)[-1]["content"])
+    assert sent == {"evidence": "[0.123456789–1.25 | 语音 | 甲] 第一句\n第二句\n"
+                                "[2.5–3 | 画面] AgCl／AgC1\r\nFe²⁺ + SCN⁻\n"}
+    overhead = model.input_characters("outline", {**payload, "evidence": []})
+    limit = model.input_characters("outline", payload)
+    assert limit - overhead == sum(map(timed_source_characters, evidence)) == len(sent["evidence"])
+    assert not split_segments(evidence, 10, limit, overhead, measure=timed_source_characters)[0]
+    assert split_segments(evidence, 10, limit - 1, overhead, measure=timed_source_characters)[0]
 
 
 @pytest.mark.parametrize("operation", ["outline", "chapters", "extract"])

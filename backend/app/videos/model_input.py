@@ -28,6 +28,20 @@ def evidence_request_text(item):
     return ocr_request_text(item["text"]) if item.get("kind") == "frame" else item["text"]
 
 
+def timed_source_line(item):
+    kind = "画面" if item["kind"] == "frame" else "语音"
+    speaker = f" | {item['speaker']}" if item.get("speaker") else ""
+    return f"[{item['start_seconds']}–{item['end_seconds']} | {kind}{speaker}] {item['text']}"
+
+
+def timed_source_text(records):
+    return "".join(f"{timed_source_line(item)}\n" for item in records)
+
+
+def timed_source_characters(item):
+    return len(timed_source_line(item)) + 1
+
+
 def outline_source_aliases(records):
     """为当前大纲请求分配来源编号，保留本地证据编号的映射。"""
     counts, aliases = Counter(), {}

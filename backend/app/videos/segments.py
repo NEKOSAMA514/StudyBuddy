@@ -28,14 +28,16 @@ def preceding_context(evidence, start):
 
 
 class SegmentPlan:
-    def __init__(self, evidence, duration):
+    def __init__(self, evidence, duration, *, measure=None):
         self.duration = duration
         self.starts, self.offsets, self.characters = [], [0], [0]
+        if measure is None:
+            measure = lambda item: len(evidence_request_text(item))
         for seconds, records in groupby(evidence, key=lambda item: item["start_seconds"]):
             group = list(records)
             self.starts.append(seconds)
             self.offsets.append(self.offsets[-1] + len(group))
-            self.characters.append(self.characters[-1] + sum(len(evidence_request_text(item)) for item in group))
+            self.characters.append(self.characters[-1] + sum(map(measure, group)))
 
     def ranges(self, start, room, later_room=None):
         """返回时间范围与证据下标，下一段按实际容量切分，后续段数按可用信息估计。"""
@@ -59,8 +61,8 @@ class SegmentPlan:
         return True, ranges
 
 
-def split_segments(evidence, duration, limit=None, overhead=0):
+def split_segments(evidence, duration, limit=None, overhead=0, *, measure=None):
     limit = DEFAULT_INPUT_TEXT_LIMIT if limit is None else limit
-    segmented, ranges = SegmentPlan(evidence, duration).ranges(0.0, limit - overhead)
+    segmented, ranges = SegmentPlan(evidence, duration, measure=measure).ranges(0.0, limit - overhead)
     return segmented, [{"index": index, "start_seconds": start, "end_seconds": end, "primary": evidence[left:right]}
                        for index, (start, end, left, right) in enumerate(ranges, 1)]
