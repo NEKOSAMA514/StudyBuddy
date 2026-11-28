@@ -11,7 +11,7 @@ function chapters(count: number, prefix = "章节") {
   }));
 }
 
-async function workspace(page: Page, count = 5, running = false) {
+async function workspace(page: Page, count = 5, running = false, currentResult = {}) {
   const result = (size: number, prefix?: string) => ({ format_version: 4, title: "章节导航测试", tags: [],
     overview_paragraphs: ["本笔记用于测试章节导航。"], chapters: chapters(size, prefix),
     source_issues: [], evidence_ids: ["speech-1"], model: "fake", prompt_version: "fake", basis: [], coverage_note: "" });
@@ -24,6 +24,7 @@ async function workspace(page: Page, count = 5, running = false) {
     other: task("other", "2026-10-20T00:00:00Z", "second"),
     results: { latest: result(count), previous: result(3, "旧章"), other: result(2, "另一个视频") },
   };
+  Object.assign(state.results.latest, currentResult);
   if (!count) Object.assign(state.current, { notes_state: "none", config: { outline_preview: "只有材料导览，暂无章节正文。" } });
   if (running) Object.assign(state.current, { status: "running", stage: "segments", notes_state: "partial" });
   await page.route("**/api/v1/**", async route => {
@@ -90,6 +91,34 @@ test("点击章节跳转且不改变视频位置，手动滚动长章节更新�
   await page.evaluate(() => { const spacer = document.createElement("div"); spacer.style.height = "1500px"; document.body.append(spacer); });
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect(nav).toHaveCount(0);
+});
+
+test("多范围笔记保留目录、章节和存疑的各段回看位置", async ({ page }) => {
+  const range = (start_seconds: number, end_seconds: number) => ({ start_seconds, end_seconds, timestamp_basis: "speech" });
+  const [{ start_seconds: _start, end_seconds: _end, timestamp_basis: _basis, ...first }, second] = chapters(2);
+  await workspace(page, 2, false, { format_version: 5, chapters: [
+    { ...first, time_ranges: [range(0, 10), range(20, 30)] },
+    { ...second, time_ranges: [range(10, 20)] },
+  ], source_issues: [{ id: "C1-I1", chapter_id: "C1", kind: "source_issue", quote: "原文",
+    reason: "需要回看", evidence_ids: ["speech-1"], critical: true, time_ranges: [range(5, 6), range(25, 26)] }] });
+  await scrollTo(page, "#video-notes");
+  await page.getByRole("button", { name: "跳转到第 1 章：章节1" }).hover();
+  await expect(page.getByRole("tooltip")).toContainText("00:00–00:10、00:20–00:30");
+  await expect.poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(0);
+  const chapter = page.locator("#note-block-C1");
+  await expect(chapter.locator(".time-button")).toHaveCount(2);
+  await chapter.getByRole("button", { name: "00:20–00:30" }).click();
+  await expect(page.locator(".player-caption")).toContainText("已定位至 00:20");
+  await chapter.getByRole("button", { name: "00:00–00:10" }).click();
+  await expect(page.locator(".player-caption")).toContainText("已定位至 00:00");
+  const issues = page.locator(".note-source-issues");
+  await issues.locator("summary").click();
+  await issues.getByRole("button", { name: "00:05–00:06" }).click();
+  await expect(page.locator(".player-caption")).toContainText("已定位至 00:05");
+  await issues.getByRole("button", { name: "00:25–00:26" }).click();
+  await expect.poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.currentTime)).toBe(25);
+  await page.getByRole("button", { name: "回到笔记" }).click();
+  await expect(page.locator("#note-issue-C1-I1")).toBeFocused();
 });
 
 test("键盘跳转尊重减少动态效果设置，预览与焦点关联", async ({ page }) => {

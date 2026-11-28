@@ -14,10 +14,11 @@ export function useAnalysisContent(
   const sources = useScopedRead<Evidence[]>({ identity: scope,
     path: `/videos/${videoId}/evidence${task ? `?task_id=${task.id}` : ""}`,
     refreshKey: JSON.stringify([task?.status, task?.notes_revision]), errorMessage: "依据读取失败。", onError });
-  const result = reading.result?.format_version === 4 ? reading.result : null;
+  const result = reading.result?.format_version === 4 || reading.result?.format_version === 5 ? reading.result : null;
   const evidence = sources.data || [];
+  const sourceIds = new Set(result?.source_ids ?? result?.evidence_ids);
   const availableEvidence = evidence
-    .filter((item) => (result ? result.evidence_ids.includes(item.id) : true))
+    .filter((item) => !result || sourceIds.has(item.id))
     .sort(
       (a, b) =>
         a.start_seconds - b.start_seconds ||

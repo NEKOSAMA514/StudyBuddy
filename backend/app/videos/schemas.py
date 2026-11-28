@@ -1,4 +1,5 @@
 """视频大纲、结果版本与时间戳依据校验。"""
+from bisect import bisect_left
 import math
 from pydantic import Field, field_validator
 from ..errors import AppError
@@ -6,6 +7,7 @@ from ..analysis.schemas import Record, ChapterPlan, Extracted, ChapterBatch, Ove
 from ..analysis.content_types import CONTENT_TYPES, complete_content_type
 from ..analysis.schemas import ConciseNote
 from .model_input import find_source_quote
+from .segments import CONTEXT_SECONDS
 
 FORMAT_VERSION = 4
 
@@ -27,7 +29,7 @@ class Outline(Record):
 SCHEMAS = {"outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote}
 
 
-def ground_timestamps(ids, evidence, duration):
+def validate_evidence_timestamps(ids, evidence, duration):
     if not ids or any(i not in evidence for i in ids):
         raise AppError("invalid_evidence", "笔记引用了不存在的证据。")
     for identifier in ids:
@@ -35,6 +37,10 @@ def ground_timestamps(ids, evidence, duration):
         if not (math.isfinite(item["start_seconds"]) and math.isfinite(item["end_seconds"])
                 and 0 <= item["start_seconds"] <= item["end_seconds"] <= duration):
             raise AppError("invalid_timestamp", "原始证据时间范围无效。")
+
+
+def ground_timestamps(ids, evidence, duration):
+    validate_evidence_timestamps(ids, evidence, duration)
     basis = "speech" if any(evidence[i]["kind"] == "speech" for i in ids) else "frame"
     anchors = [evidence[i] for i in ids if evidence[i]["kind"] == basis]
     return {"start_seconds": min((item["start_seconds"] for item in anchors), default=None),
@@ -43,7 +49,7 @@ def ground_timestamps(ids, evidence, duration):
 
 
 def current_notes(result):
-    return bool(result and result.get("format_version") == FORMAT_VERSION and result.get("chapters"))
+    return bool(result and result.get("format_version") in {4, 5} and result.get("chapters"))
 
 
 def ground_chapters(chapters, issues, evidence, duration, *, start=0.0, end=None, legacy_ocr_line_join=False):
@@ -70,3 +76,93 @@ def ground_chapters(chapters, issues, evidence, duration, *, start=0.0, end=None
                 issue["quote"], (evidence[i] for i in issue["evidence_ids"]), legacy_ocr_line_join=legacy_ocr_line_join) is None:
             raise AppError("invalid_evidence", "存疑原文与对应证据不一致。")
     return result
+
+
+def ground_detailed_result(result, evidence, duration, complete):
+    chapters = result["chapters"]
+    primary_ids, chapter_ranges, primary_ends = set(), [], {}
+    grounded = []
+    issue_locations = {}
+    for number, chapter in enumerate(chapters, 1):
+        ids = chapter["evidence_ids"]
+        validate_evidence_timestamps(ids, evidence, duration)
+        if chapter["chapter_id"] != f"C{number}" or len(set(ids)) != len(ids) or primary_ids.intersection(ids):
+            raise AppError("invalid_evidence", "笔记章节编号或主依据重复。")
+        ordered = sorted(ids, key=lambda i: evidence[i]["start_seconds"])
+        times = [evidence[i]["start_seconds"] for i in ordered]
+        used = 0
+        primary_ids.update(ids)
+        previous = 0
+        ranges = []
+        if not chapter.get("time_ranges"):
+            raise AppError("invalid_timestamp", "笔记章节没有回看范围。")
+        for interval in chapter["time_ranges"]:
+            left, right = interval.get("start_seconds"), interval.get("end_seconds")
+            if (not isinstance(left, (int, float)) or not isinstance(right, (int, float))
+                    or not previous <= left < right <= duration
+                    or interval.get("timestamp_basis") not in {"speech", "frame"}):
+                raise AppError("invalid_timestamp", "笔记章节回看范围无效。")
+            first, stop = bisect_left(times, left), bisect_left(times, right)
+            if first != used or stop == first:
+                raise AppError("invalid_evidence", "章节主依据与回看范围不一致。")
+            members = ordered[first:stop]
+            basis = "speech" if any(evidence[i]["kind"] == "speech" for i in members) else "frame"
+            if interval["timestamp_basis"] != basis:
+                raise AppError("invalid_evidence", "回看范围的定位依据不一致。")
+            if ranges and previous == left:
+                ranges[-1]["end_seconds"] = right
+                if basis == "speech":
+                    ranges[-1]["timestamp_basis"] = basis
+            else:
+                ranges.append(dict(interval))
+            used = stop
+            chapter_ranges.append((left, right))
+            previous = right
+        if used != len(ids):
+            raise AppError("invalid_evidence", "章节主依据落在回看范围之外。")
+        for span in ranges:
+            first, stop = bisect_left(times, span["start_seconds"]), bisect_left(times, span["end_seconds"])
+            primary_ends.update((i, span["end_seconds"]) for i in ordered[first:stop])
+        grounded.append({**chapter, "time_ranges": ranges})
+        issue_locations[chapter["chapter_id"]] = (set(ids), [span["start_seconds"] for span in ranges])
+    previous = 0
+    for left, right in sorted(chapter_ranges):
+        if left < previous or complete and left != previous:
+            raise AppError("invalid_timestamp", "笔记章节回看范围重叠或覆盖不完整。")
+        previous = right
+    if complete and previous != duration:
+        raise AppError("invalid_timestamp", "笔记章节没有覆盖视频末尾。")
+    if primary_ids != set(result["evidence_ids"]):
+        raise AppError("invalid_evidence", "笔记主依据与章节不一致。")
+
+    issues = []
+    for issue in result["source_issues"]:
+        ids = issue["evidence_ids"]
+        validate_evidence_timestamps(ids, evidence, duration)
+        sources = [evidence[i] for i in ids]
+        owned, starts = issue_locations.get(issue["chapter_id"], (set(), []))
+        citable = bool(owned.intersection(ids))
+        for source in sources:
+            if source["id"] in owned:
+                continue
+            left, right = source["start_seconds"], source["end_seconds"]
+            if not any(left < start and (left >= start - CONTEXT_SECONDS or right > start - CONTEXT_SECONDS)
+                       for start in starts):
+                raise AppError("invalid_evidence", "存疑引用超出本章材料与前文范围。")
+            if source["kind"] == "frame" and any(left < start <= right for start in starts):
+                citable = True
+        if not citable or issue.get("quote") and find_source_quote(issue["quote"], sources) is None:
+            raise AppError("invalid_evidence", "存疑原文与对应证据不一致。")
+        ranges = []
+        for item in sorted(sources, key=lambda source: (source["start_seconds"], source["end_seconds"])):
+            left = item["start_seconds"]
+            right = min(item["end_seconds"], primary_ends.get(item["id"], duration))
+            basis = "speech" if item["kind"] == "speech" else "frame"
+            if ranges and left <= ranges[-1]["end_seconds"]:
+                ranges[-1]["end_seconds"] = max(right, ranges[-1]["end_seconds"])
+                if basis == "speech":
+                    ranges[-1]["timestamp_basis"] = basis
+            else:
+                ranges.append({"start_seconds": left, "end_seconds": right, "timestamp_basis": basis})
+        issues.append({**issue, "time_ranges": ranges})
+    return grounded, issues

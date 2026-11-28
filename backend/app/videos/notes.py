@@ -14,14 +14,17 @@ def partial_notice(result):
         cursor = result["source_cursor"]
         return [f"未完成笔记：已完成 {result['completed_segments']}/{result['total_segments']} 段，"
                 f"处理至原记录 {cursor['evidence_id']} 的第 {cursor['offset']} 字符。", ""]
+    if result.get("format_version") == 5:
+        return [f"未完成笔记：可读 {result['published_chapters']}/{result['total_chapters']} 章，"
+                f"已完成 {result['completed_chapters']}/{result['total_chapters']} 章。", ""]
     return [f"未完成笔记：已完成 {result['completed_segments']}/{result['total_segments']} 段，"
             f"覆盖 00:00–{timestamp(result['covered_until_seconds'])}。", ""]
 
 
-def _issue_time_range(issue):
-    if "start_seconds" in issue:
-        return f"{timestamp(issue['start_seconds'])} - {timestamp(issue['end_seconds'])}"
-    return ""
+def _time_ranges(item, separator):
+    ranges = item.get("time_ranges", [item] if "start_seconds" in item else [])
+    return "、".join(f"{timestamp(interval['start_seconds'])}{separator}{timestamp(interval['end_seconds'])}"
+                    for interval in ranges)
 
 
 def notes_text(filename: str, duration: float, result: dict) -> str:
@@ -40,7 +43,7 @@ def notes_text(filename: str, duration: float, result: dict) -> str:
             lines.extend([f"第{guide['index']}段导览 [{timestamp(guide['start_seconds'])}–{timestamp(guide['end_seconds'])}]",
                           "-" * 40, guide["summary"], ""])
         lines.extend([chapter["title"], "-" * 40,
-                      f"[{timestamp(chapter['start_seconds'])}–{timestamp(chapter['end_seconds'])}]",
+                      f"[{_time_ranges(chapter, '–')}]",
                       markdown_text(chapter["markdown"]), ""])
     if result["source_issues"]:
         lines.extend(["存疑部分：", "-" * 40])
@@ -48,7 +51,7 @@ def notes_text(filename: str, duration: float, result: dict) -> str:
             if issue.get("quote"):
                 lines.append(f"原文：{issue['quote']}")
             lines.append(f"存疑原因：{issue['reason']}")
-            if time_range := _issue_time_range(issue):
+            if time_range := _time_ranges(issue, " - "):
                 lines.append(time_range)
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
@@ -74,7 +77,7 @@ def notes_markdown(filename: str, duration: float, result: dict) -> str:
             lines.extend([f"### 第{guide['index']}段导览 [{timestamp(guide['start_seconds'])}–{timestamp(guide['end_seconds'])}]",
                           "", escape_markdown(guide["summary"]), ""])
         lines.extend([f"### {escape_markdown(chapter['title'])}", "",
-                      f"[{timestamp(chapter['start_seconds'])}–{timestamp(chapter['end_seconds'])}]", "",
+                      f"[{_time_ranges(chapter, '–')}]", "",
                       chapter["markdown"], ""])
     if result["source_issues"]:
         lines.extend(["## 存疑部分", ""])
@@ -82,7 +85,7 @@ def notes_markdown(filename: str, duration: float, result: dict) -> str:
             if issue.get("quote"):
                 lines.extend([f"原文：{escape_markdown(issue['quote'])}", ""])
             lines.extend([f"存疑原因：{escape_markdown(issue['reason'])}", ""])
-            if time_range := _issue_time_range(issue):
+            if time_range := _time_ranges(issue, " - "):
                 lines.extend([time_range, ""])
     return "\n".join(lines).rstrip() + "\n"
 

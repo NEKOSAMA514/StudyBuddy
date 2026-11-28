@@ -19,17 +19,20 @@ export type VideoAnalysisPreview = {
   estimated_segments: number | null;
   reason: string | null;
 };
-export type NoteChapter = {
+export type NoteTimeRange = {
+  start_seconds: number;
+  end_seconds: number;
+  timestamp_basis: "speech" | "frame" | null;
+};
+export type NoteChapter = Partial<NoteTimeRange> & {
   evidence_spans?: { evidence_id: string; start_offset: number; end_offset: number }[];
   chapter_id: string;
   title: string;
   markdown: string;
   evidence_ids: string[];
-  start_seconds: number;
-  end_seconds: number;
-  timestamp_basis: "speech" | "frame" | null;
+  time_ranges?: NoteTimeRange[];
 };
-export type SourceIssue = {
+export type SourceIssue = Partial<NoteTimeRange> & {
   id: string;
   chapter_id: string;
   kind: "source_issue";
@@ -37,8 +40,7 @@ export type SourceIssue = {
   reason: string;
   evidence_ids: string[];
   critical: boolean;
-  start_seconds: number;
-  end_seconds: number;
+  time_ranges?: NoteTimeRange[];
 };
 export type TranscriptSource = { kind: "asr" | "youtube_subtitle" | "bilibili_subtitle"; language: string; automatic: boolean; digest?: string; track_id?: string };
 export function transcriptLabel(source?: TranscriptSource) {
@@ -49,11 +51,14 @@ export type Result = {
   note_style?: NoteStyle;
   source_cursor?: { evidence_id: string; offset: number } | null;
   recognition?: { transcript_source?: TranscriptSource };
-  format_version: 4;
+  format_version: 4 | 5;
   complete?: boolean;
   covered_until_seconds?: number;
   completed_segments?: number;
   total_segments?: number;
+  published_chapters?: number;
+  completed_chapters?: number;
+  total_chapters?: number;
   segment_guides?: {
     index: number;
     start_seconds: number;
@@ -67,6 +72,7 @@ export type Result = {
   chapters: NoteChapter[];
   source_issues: SourceIssue[];
   evidence_ids: string[];
+  source_ids?: string[];
   model: string;
   prompt_version: string;
   coverage_note: string;
