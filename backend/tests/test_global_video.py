@@ -21,6 +21,11 @@ class GlobalModel(FakeModel):
             return validate({"video_summary": "介绍三个议题", "content_type": CONTENT_TYPES["课程或教材"],
                              "local_items": [{"topic": "求职" if i != 1 else "独立问题", "summary": f"观点及理由 {i}",
                                               "start_seconds": t} for i, t in enumerate(times)]})
+        if operation == "global_outline":
+            ids = [row.split(" | ")[0] for row in payload["index"].splitlines()]
+            groups = [ids[::2], ids[1::2]]
+            return validate({"chapters": [{"title": "问题" + group[0], "core_question": "原因", "topics": ["解释"],
+                                           "local_item_ids": group} for group in groups if group]})
         return await super().generate(operation, payload, validate)
 
 
@@ -52,3 +57,43 @@ def test_reject_invented_or_unsorted_local_times(tmp_path, times):
         flow.validate("outline", {"evidence": flow.evidence}, {
             "video_summary": "摘要", "content_type": CONTENT_TYPES["课程或教材"],
             "local_items": [{"start_seconds": s, "topic": "主题", "summary": "说明"} for s in times]})
+
+
+def test_global_plan_reorders_units_once_and_reuses_checkpoint(tmp_path):
+    flow = make_flow(tmp_path)
+    guides, units = asyncio.run(flow.collect_local_items())
+    plan = asyncio.run(flow.plan_chapters(guides, units))
+    assert [(c["chapter_id"], c["local_item_ids"]) for c in plan] == [("C1", ["L1", "L3"]), ("C2", ["L2"])]
+    assert [op for op, _ in flow.model.operations] == ["outline", "outline", "global_outline"]
+    assert asyncio.run(flow.plan_chapters(guides, units)) == plan
+    assert len(flow.model.operations) == 3
+
+
+@pytest.mark.parametrize("wrong", [["L1"], ["L1", "L1"], ["L1", "X"], []])
+def test_global_validation_and_real_repair(tmp_path, wrong):
+    import json
+    flow = make_flow(tmp_path)
+    flow.local_ids = ["L1", "L2"]
+    attempts = []
+    async def request(operation, messages):
+        attempts.append(messages)
+        ids = wrong if len(attempts) == 1 else flow.local_ids
+        return json.dumps({"chapters": [{"title": "章", "core_question": "问题", "topics": ["观点"], "local_item_ids": ids}]})
+    flow.model.stage_request = request
+    payload = {"index": "L1 | 甲\nL2 | 乙"}
+    value = asyncio.run(flow.model.generate_stage("global_outline", payload,
+                        lambda v: flow.validate("global_outline", payload, v)))
+    assert len(attempts) == 2 and value["chapters"][0]["local_item_ids"] == flow.local_ids
+
+
+def test_global_overbudget_keeps_local_checkpoints_without_request(tmp_path):
+    from app.errors import AppError
+    flow = make_flow(tmp_path)
+    guides, units = asyncio.run(flow.collect_local_items())
+    for item in units:
+        item["summary"] = "保留有区分度的独立观点" * 5000
+    with pytest.raises(AppError) as err:
+        asyncio.run(flow.plan_chapters(guides, units))
+    assert err.value.code == "global_input_budget"
+    assert all(op == "outline" for op, _ in flow.model.operations)
+    assert list(tmp_path.glob("blocks-v5-local_items-*.json"))

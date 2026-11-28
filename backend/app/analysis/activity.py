@@ -7,7 +7,7 @@ from ..db import now
 
 logger = logging.getLogger("studybuddy")
 RUNTIME_KEY = "task_activity"
-OPERATIONS = {"outline": "大纲", "extract": "章节信息", "chapters": "章节正文",
+OPERATIONS = {"outline": "大纲", "global_outline": "全局章节规划", "extract": "章节信息", "chapters": "章节正文",
               "overview": "概览", "issue_quotes": "引文修正", "concise": "简洁导览"}
 STATES = {"queued": "排队中", "preparing": "准备材料", "pacing": "等待发送",
           "waiting": "等待模型返回", "receiving": "接收结果", "validating": "校验结果",

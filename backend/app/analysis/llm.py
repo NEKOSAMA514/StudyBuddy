@@ -380,13 +380,13 @@ class ModelClient:
         return content
 
     async def stage_request(self, operation, messages):
-        output = self.settings.llm_output_tokens["chapters" if operation == "concise" else operation]
+        output = self.settings.llm_output_tokens[{"concise": "chapters", "global_outline": "outline"}.get(operation, operation)]
         try:
             return await self.request(messages, max_tokens=output,
                                       **({"json_mode": False} if operation == "chapters" else {}))
         except AppError as exc:
             if exc.code == "model_output_truncated":
-                labels = {"outline": "片段大纲",
+                labels = {"outline": "片段大纲", "global_outline": "全局章节规划",
                           "extract": "章节信息提取", "chapters": "章节正文", "overview": "整体概览", "issue_quotes": "存疑引文", "concise": "简洁笔记"}
                 raise AppError(exc.code, f"{labels[operation]}生成被接口截断（本次输出预算 "
                                f"{output} Token）。已保留成功检查点。", exc.status) from exc

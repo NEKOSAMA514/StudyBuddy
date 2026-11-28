@@ -5,7 +5,7 @@ from itertools import pairwise
 from ..errors import AppError
 from ..util.json_io import atomic_json
 from .detailed import DetailedVideoGeneration
-from .global_planning import LocalOutline, configure_global_model
+from .global_planning import LocalOutline, configure_global_model, global_inputs, validate_global_plan
 from .model_input import timed_source_characters
 from .segments import SegmentPlan
 
@@ -23,6 +23,8 @@ class GlobalVideoGeneration(DetailedVideoGeneration):
                 item["speaker"] = speaker
 
     def validate(self, operation, payload, value):
+        if operation == "global_outline":
+            return validate_global_plan(value, self.local_ids)
         if operation != "outline":
             return super().validate(operation, payload, value)
         outline = LocalOutline.model_validate(value).model_dump()
@@ -92,3 +94,14 @@ class GlobalVideoGeneration(DetailedVideoGeneration):
             start = end
         self.update(f"planning:{len(segments)}/{len(segments)}")
         return segments, items
+
+    async def plan_chapters(self, guides, items):
+        self.local_ids = [item["id"] for item in items]
+        self.update("global_planning")
+        for payload in global_inputs(guides, items):
+            if self.video_title:
+                payload["video_title"] = self.video_title
+            if self.fits("global_outline", payload):
+                plan = (await self.pool([("global_outline", payload)]))[0]
+                return [{**chapter, "chapter_id": f"C{i}"} for i, chapter in enumerate(plan["chapters"], 1)]
+        raise AppError("global_input_budget", "全部局部资料已保存。请提高原模型连接的输入上限，然后重试此任务。")

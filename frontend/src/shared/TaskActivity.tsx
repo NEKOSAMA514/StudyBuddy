@@ -4,7 +4,7 @@ import { taskStatusLabels, type TaskStatus } from "./taskStatus";
 
 const phases: Record<string, string> = { pacing: "等待发送", waiting: "等待模型返回", receiving: "接收结果",
   validating: "校验结果", validated: "校验通过，等待保存", retry_wait: "自动重试等待", repair: "结构修正" };
-const operations: Record<string, string> = { outline: "大纲", extract: "章节信息", chapters: "章节正文",
+const operations: Record<string, string> = { outline: "大纲", global_outline: "全局章节规划", extract: "章节信息", chapters: "章节正文",
   overview: "概览", issue_quotes: "引文修正", concise: "简洁导览" };
 const duration = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${Math.floor(seconds % 60).toString().padStart(2, "0")}`;
 

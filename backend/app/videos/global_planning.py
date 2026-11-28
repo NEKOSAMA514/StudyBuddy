@@ -1,4 +1,8 @@
 """详尽视频的局部语义单元和全局章节规划协议。"""
+from collections import Counter
+import re
+from typing import Annotated
+
 from pydantic import Field, field_validator
 
 from ..analysis.content_types import CONTENT_TYPES, complete_content_type
@@ -31,6 +35,62 @@ topic 写具体问题；summary 简要保留观点、不同回答者、理由、
 context 是上一段导览，只整理 evidence 中的材料。已有 content_type 原样沿用，首次从下列类型选取完整文字：\n""" + "\n".join(CONTENT_TYPES.values())
 
 
+class PlannedChapter(Record):
+    title: str = Field(min_length=1)
+    core_question: str = Field(min_length=1)
+    topics: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    local_item_ids: list[str] = Field(min_length=1)
+
+
+class GlobalOutline(Record):
+    chapters: list[PlannedChapter] = Field(min_length=1)
+
+
+GLOBAL_INSTRUCTION = """一次规划整部视频最终笔记的阅读顺序。index 中每行 L 编号是一段连续讨论。
+跨段仍在回答同一个问题时合为一章，包括提问、各方的完整回答和点评。归并远处再次出现且确实支撑同一论证的材料。
+不要仅因用词或主题相似合并独立问题；保留有增量的补充论据、不同参与者及立场。教程步骤保留先决条件和依赖顺序。
+每章给出 title、core_question、topics 和 local_item_ids。每个输入编号必须恰好出现一次，不生成章号或时间。"""
+
+
+def validate_global_plan(value, expected):
+    plan = GlobalOutline.model_validate(value).model_dump()
+    found = Counter(i for chapter in plan["chapters"] for i in chapter["local_item_ids"])
+    required = set(expected)
+    if set(found) != required or any(n != 1 for n in found.values()):
+        raise ValueError(f"local_item_ids 漏号 {sorted(required-found.keys())}，未知 {sorted(found.keys()-required)}，"
+                         f"重复 {[i for i, n in found.items() if n > 1]}")
+    return plan
+
+
+def global_inputs(guides, items):
+    def payload(rows, summaries=None):
+        result = {"index": "\n".join(f"{item['id']} | {row}" for item, row in zip(items, rows))}
+        if summaries:
+            result["segment_guides"] = summaries
+        return result
+
+    def short(text, limit):
+        # 保留完整语意分句；无自然分界时保留原句。
+        parts = re.split(r"(?<=[。！？；，、])", text)
+        result = parts[0]
+        for part in parts[1:]:
+            if len(result) + len(part) > limit:
+                break
+            result += part
+        return result
+
+    full = [f"{i['topic']} | {i['summary']}" for i in items]
+    yield payload(full, guides)
+    yield payload(full)
+    for limit in (160, 80, 40):
+        rows = [f"{short(i['topic'], limit)} | {short(i['summary'].removeprefix(i['topic']).lstrip('：， '), limit)}"
+                for i in items]
+        variants = {}
+        for row, original in zip(rows, full):
+            variants.setdefault(row, set()).add(original)
+        yield payload([row if len(variants[row]) == 1 else original for row, original in zip(rows, full)])
+
+
 def configure_global_model(model):
-    model.schemas = {**SCHEMAS, "outline": LocalOutline}
-    model.instructions = {**VIDEO_INSTRUCTIONS, "outline": LOCAL_INSTRUCTION}
+    model.schemas = {**SCHEMAS, "outline": LocalOutline, "global_outline": GlobalOutline}
+    model.instructions = {**VIDEO_INSTRUCTIONS, "outline": LOCAL_INSTRUCTION, "global_outline": GLOBAL_INSTRUCTION}
