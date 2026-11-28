@@ -23,6 +23,8 @@ logger = logging.getLogger("studybuddy")
 
 
 class DetailedVideoGeneration:
+    checkpoint_version = FORMAT_VERSION
+
     def __init__(self, task_id, model, settings, folder, evidence, duration, stop, checkpoint, update, timings,
                  publish=lambda result: None, segment_update=lambda progress: None, video_title="",
                  outline_ready=lambda summary: None, clipped_lines=None):
@@ -120,7 +122,7 @@ class DetailedVideoGeneration:
         key = {**self.common, "input": payload}
         if operation in {"extract", "chapters", "chapter", "overview", "issue_quotes"}:
             key["outline"] = self.outline_digest
-        return checkpoint_path(self.folder, self.common["task_id"], FORMAT_VERSION, operation, digest(key))
+        return checkpoint_path(self.folder, self.common["task_id"], self.checkpoint_version, operation, digest(key))
 
     def input_payload(self, operation, payload):
         if self.video_title and operation in {"outline", "chapters", "extract", "overview"}:
