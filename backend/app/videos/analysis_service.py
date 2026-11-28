@@ -2,8 +2,7 @@ import uuid
 from sqlalchemy import select
 from ..db import Task, Evidence, now, TASK_CONTROL_STATUSES
 from ..errors import AppError
-from .versions import PROMPT_VERSION, check_generation, digest
-from .schemas import FORMAT_VERSION
+from .versions import generation_identity, check_generation, digest
 from .segments import FLOW_VERSION
 from ..recognition.local_models import AnalysisInput, analysis_candidate
 from ..recognition.extraction import extraction_config
@@ -28,8 +27,7 @@ class AnalysisService:
     def task_config(self, settings=None):
         settings = settings or self.get_settings()
         return {**extraction_config(settings), **task_model_config(settings),
-            "generation_version": FORMAT_VERSION, "prompt_version": PROMPT_VERSION,
-            "subtitle_policy": "platform-first-v2", "generation_flow": FLOW_VERSION}
+            **generation_identity(settings.note_style), "subtitle_policy": "platform-first-v2"}
 
     # 固定本次连接与识别配置，复用相同活动任务，提交记录后才入队。
     def analyze(self, video_id: str, value: AnalysisInput | None = None):

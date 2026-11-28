@@ -8,7 +8,7 @@ from ..analysis.markdown import validate_markdown
 from ..analysis.schemas import ConciseNote
 from ..errors import AppError, TaskPaused
 from .schemas import FORMAT_VERSION
-from .versions import PROMPT_VERSION, digest
+from .versions import CONCISE_PROMPT_VERSION, digest
 from .timestamps import render_timestamps
 
 
@@ -75,7 +75,7 @@ class ConciseVideoGeneration:
         self.sources = sorted([s for s in evidence if s["text"].strip()], key=lambda s: (s["start_seconds"], s["end_seconds"], s["id"]))
         self.duration, self.publish, self.title = duration, publish, video_title
         self.build = lambda primary, context: payload_for(video_title, primary, context)
-        self.key = digest({"source": self.sources, "title": video_title, "style": "concise", "prompt": PROMPT_VERSION,
+        self.key = digest({"source": self.sources, "title": video_title, "style": "concise", "prompt": CONCISE_PROMPT_VERSION,
             "input_format": "id-kind-text-nearby-speech-v3",
             "model": settings.llm_model, "base": settings.llm_base_url, "profile": settings.llm_profile_id,
             "provider": settings.llm_provider, "stream": settings.llm_stream, "json": settings.llm_json_mode,

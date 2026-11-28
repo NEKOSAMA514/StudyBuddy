@@ -252,9 +252,7 @@ def test_prompt_change_invalidates_summary_but_reuses_recognition(client, app, v
     pipeline.run(fourth)
     assert len(calls) == 4  # 新任务即使恢复相同偏好，也必须重新总结。
     assert stored_task_config(app, fourth)["summary_prompt"] == ""
-    monkeypatch.setattr("app.videos.pipeline.PROMPT_VERSION", "test-next-system-rules")
     monkeypatch.setattr("app.videos.versions.PROMPT_VERSION", "test-next-system-rules")
-    monkeypatch.setattr("app.videos.analysis_service.PROMPT_VERSION", "test-next-system-rules")
     fifth = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(fifth)
     assert len(calls) == 5  # 固定系统规则版本变化必须重新总结。

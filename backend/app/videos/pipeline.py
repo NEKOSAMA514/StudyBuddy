@@ -12,9 +12,8 @@ from sqlalchemy import select, update as sql_update
 from ..db import Evidence, Task, Video, now
 from ..errors import AppError, TaskInterrupted, TaskPaused
 from .model import ModelClient
-from .versions import PROMPT_VERSION, check_generation
+from .versions import check_generation
 from .detailed import DetailedVideoGeneration
-from .schemas import FORMAT_VERSION
 from .notes import retain_two_notes
 from ..note_versions import is_complete_note
 from ..analysis.checkpoints import CheckpointCleanup
@@ -392,7 +391,7 @@ class Pipeline:
                         **({"frame_interval": video.duration / config["frame_count"]} if "frame_count" in config else {}),
                         **({"transcript_source": config["transcript_source"]} if "transcript_source" in config else {})},
                         "evidence_ids": notes.get("evidence_ids", [e["id"] for e in evidence]),
-                        "model": settings.llm_model, "prompt_version": PROMPT_VERSION,
+                        "model": settings.llm_model, "prompt_version": config["prompt_version"],
                         "usage": usage, "model_requests": config.get("request_count", calls), "basis": sorted(kinds),
                         "coverage_note": "各片段优先依据带时间的讲解文本定位，无讲解文本时使用画面采样时间。自动定位为近似值，引用有效不等于内容一定正确，请核对原文。"}
 
