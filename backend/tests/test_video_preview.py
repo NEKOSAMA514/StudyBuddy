@@ -11,7 +11,7 @@ from app.recognition.extraction import (extraction_config, extraction_signature,
 from app.video_download.subtitles import SUBTITLE_KINDS, content_digest, subtitle_cache
 from app.videos.preview import analysis_preview
 from app.videos.transcripts import with_ocr_speech
-from app.videos.detailed import DetailedVideoGeneration
+from app.videos.global_notes import GlobalVideoGeneration
 from app.videos.concise import ConciseVideoGeneration
 from .conftest import upload
 from .fakes import FakeModel
@@ -45,15 +45,18 @@ def test_preview_matches_actual_generation_and_is_read_only(tmp_path, style, lim
     info = analysis_preview(video, folder, config, settings)
     assert info["character_count"] == sum(len(i["text"]) for i in evidence)
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+    stages = []
     async def run():
         async with FakeModel(settings) as model:
-            args = ("task", model, settings, tmp_path / style, evidence, video.duration, asyncio.Event(), lambda: None, lambda _: None)
+            args = ("task", model, settings, tmp_path / style, evidence, video.duration, asyncio.Event(), lambda: None, stages.append)
             (tmp_path / style).mkdir()
             gen = (ConciseVideoGeneration(*args, lambda _: None, "课程") if style == "concise"
-                   else DetailedVideoGeneration(*args, timings={}, video_title="课程"))
+                   else GlobalVideoGeneration(*args, timings={}, video_title="课程"))
             return await gen.run()
     result = asyncio.run(run())
-    assert info["estimated_segments"] == result["total_segments"]
+    segments = (result["total_segments"] if style == "concise" else
+                int([stage for stage in stages if stage.startswith("planning:")][-1].split("/")[1]))
+    assert info["estimated_segments"] == segments
     if expected is not None:
         assert info["estimated_segments"] == expected
     else:

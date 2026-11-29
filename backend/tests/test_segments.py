@@ -370,7 +370,7 @@ def test_segmented_video_does_not_publish_whole_video_outline_preview(tmp_path):
 
 
 @pytest.mark.parametrize("stop", [False, True])
-def test_pipeline_outline_preview_survives_body_failure_or_stop_and_resumes(client, app, video_file, stop):
+def test_pipeline_reuses_local_and_global_plans_after_body_failure_or_stop(client, app, video_file, stop):
     video = upload(client, video_file)
     identifier = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
     starts = []
@@ -380,12 +380,13 @@ def test_pipeline_outline_preview_survives_body_failure_or_stop_and_resumes(clie
             starts.append(operation)
             if operation == "chapters":
                 task = client.get(f"/api/v1/tasks/{identifier}").json()
-                assert task["config"]["outline_preview"] == "视频介绍 TCP 慢启动与拥塞窗口增长。"
+                assert "outline_preview" not in task["config"]
+                assert task["progress"]["chapter"] == {"published": 0, "completed": 0, "total": 1}
                 assert task["notes_state"] == "none" and "result" not in task
                 assert client.get(f"/api/v1/analyses/{identifier}").status_code == 409
                 if self.fail:
                     if stop:
-                        assert client.post(f"/api/v1/tasks/{identifier}/stop").status_code == 200
+                        assert client.post(f"/api/v1/tasks/{identifier}/stop").status_code == 202
                         raise TaskPaused()
                     raise AppError("model_network_error", "模拟正文失败")
             return await super().generate(operation, payload, validate)
@@ -394,13 +395,13 @@ def test_pipeline_outline_preview_survives_body_failure_or_stop_and_resumes(clie
     pipeline.run(identifier)
     task = client.get(f"/api/v1/tasks/{identifier}").json()
     assert task["status"] == ("paused" if stop else "failed")
-    assert task["config"]["outline_preview"] == "视频介绍 TCP 慢启动与拥塞窗口增长。"
+    assert task["stage"] == "summarizing:0/1"
     Model.fail = False
     action = "resume" if stop else "retry"
     assert client.post(f"/api/v1/tasks/{identifier}/{action}").status_code == 202
     pipeline.run(identifier)
     assert client.get(f"/api/v1/tasks/{identifier}").json()["status"] == "succeeded"
-    assert starts.count("outline") == 1 and starts.count("overview") == 1
+    assert starts == ["outline", "global_outline", "chapters", "chapters", "overview"]
     created = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
     assert "outline_preview" not in client.get(f"/api/v1/tasks/{created}").json()["config"]
 
@@ -556,13 +557,15 @@ def test_segment_progress_is_monotonic_across_segments_and_restore():
     assert values == sorted(values) and values[-1] < 100
 
 
-@pytest.mark.parametrize("legacy_prefix", [False, True])
-def test_pipeline_publishes_prefix_before_next_segment_and_retry_freezes_settings(client, app, video_file, legacy_prefix):
+@pytest.mark.parametrize("fail_stage,readable", [("chapters", 1), ("overview", 2)])
+def test_pipeline_publishes_chapter_prefix_and_retry_freezes_settings(client, app, video_file, fail_stage, readable):
     video = upload(client, video_file)
     identifier = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
     with app.state.sessions.begin() as session:
         row = session.get(Video, video["id"])
         row.duration, row.audio_codec = 2400, "aac"
+        task = session.get(Task, identifier)
+        task.config = {**task.config, "llm_section_concurrency": 1}
     settings = app.state.pipeline.get_settings()
     config = extraction_config(settings)
     signature = ocr_cache_signature(with_ocr_speech(config, sources(2)))
@@ -580,31 +583,32 @@ def test_pipeline_publishes_prefix_before_next_segment_and_retry_freezes_setting
             super().__init__(config)
             models.append((config.llm_model, config.summary_prompt, config.llm_section_concurrency,
                            config.llm_request_interval_seconds))
+        def input_characters(self, operation, payload):
+            if operation == "chapters" and len(payload["chapters"]) > 1:
+                return 1000000
+            return super().input_characters(operation, payload)
         async def generate(self, operation, payload, validate):
             starts.append((operation, [c["chapter_id"] for c in payload.get("chapters", [])]))
-            if operation == "chapters" and payload["chapters"][0]["chapter_id"] == "C2" and self.fail:
+            if self.fail and operation == fail_stage and (operation == "overview" or payload["chapters"][0]["chapter_id"] == "C2"):
                 public = client.get(f"/api/v1/tasks/{identifier}").json()
                 assert public["notes_state"] == "partial" and "result" not in public
-                assert public["notes_revision"] == 1
-                assert public["segment_progress"]["completed"] == 1
+                assert public["notes_revision"] == readable
+                assert public["progress"]["chapter"] == {"published": readable, "completed": readable, "total": 2}
                 note = client.get(f"/api/v1/analyses/{identifier}").json()
-                assert len(note["chapters"]) == 1 and note["covered_until_seconds"] == SEGMENT_SECONDS
-                assert note["segment_guides"][0]["first_chapter_id"] == "C1"
-                raise AppError("model_network_error", "模拟第二段正文失败")
+                assert len(note["chapters"]) == readable and "covered_until_seconds" not in note
+                assert note["chapters"][0]["time_ranges"] == [{"start_seconds": 0, "end_seconds": SEGMENT_SECONDS,
+                                                              "timestamp_basis": "speech"}]
+                raise AppError("model_network_error", "模拟生成失败")
             return await super().generate(operation, payload, validate)
     pipeline = Pipeline(lambda snapshot=settings: snapshot, app.state.sessions, app.state.diagnostics, Recognizer, Model)
     app.state.worker.register("video", Task, pipeline)
-    original = (settings.llm_model, settings.summary_prompt, settings.llm_section_concurrency,
+    original = (settings.llm_model, settings.summary_prompt, 1,
                 settings.llm_request_interval_seconds)
     pipeline.run(identifier)
     assert client.get(f"/api/v1/tasks/{identifier}").json()["status"] == "failed"
-    assert "1/2" in client.get(f"/api/v1/analyses/{identifier}/notes").text
-    if legacy_prefix:
-        with app.state.sessions.begin() as session:
-            task = session.get(Task, identifier)
-            task.result = {key: value for key, value in task.result.items() if key != "segment_guides"}
+    assert f"可读 {readable}/2 章" in client.get(f"/api/v1/analyses/{identifier}/notes").text
     pipeline.get_settings = lambda snapshot=replace(settings, llm_model="changed/model", summary_prompt="changed",
-                                llm_section_concurrency=1, llm_request_interval_seconds=10): snapshot
+                                llm_section_concurrency=4, llm_request_interval_seconds=10): snapshot
     percentages = [client.get(f"/api/v1/tasks/{identifier}").json()["progress"]["percent"]]
     update = pipeline.update
     def observe(*args, **kwargs):
@@ -615,11 +619,13 @@ def test_pipeline_publishes_prefix_before_next_segment_and_retry_freezes_setting
     assert client.post(f"/api/v1/tasks/{identifier}/retry").status_code == 202
     pipeline.run(identifier)
     task = client.get(f"/api/v1/tasks/{identifier}").json()
-    assert task["status"] == "succeeded" and task["notes_revision"] == (4 if legacy_prefix else 3)
+    assert task["status"] == "succeeded" and task["notes_revision"] == 3
     assert task["progress"]["percent"] == 100 and task["notes_state"] == "ready"
     assert starts.count(("chapters", ["C1"])) == 1
-    assert starts.count(("overview", [])) == 1
+    assert starts.count(("chapters", ["C2"])) == (2 if fail_stage == "chapters" else 1)
+    assert starts.count(("overview", [])) == (2 if fail_stage == "overview" else 1)
     assert starts.count(("outline", [])) == 2
+    assert starts.count(("global_outline", [])) == 1
     assert models == [original, original] and len(transcriptions) == 1
     assert percentages == sorted(percentages)
     assert "未完成笔记" not in client.get(f"/api/v1/analyses/{identifier}/notes").text

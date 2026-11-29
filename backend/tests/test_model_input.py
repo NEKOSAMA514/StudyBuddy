@@ -40,7 +40,8 @@ def test_timed_outline_material_and_segment_plan_count_the_same_characters():
                "evidence": evidence, "timed_sources": True}
     sent = json.loads(model.messages("outline", payload)[-1]["content"])
     assert sent == {"evidence": "[0.123456789–1.25 | 语音 | 甲] 第一句\n第二句\n"
-                                "[2.5–3 | 画面] AgCl／AgC1\r\nFe²⁺ + SCN⁻\n"}
+                                "[2.5–3 | 画面] AgCl/AgC1\nFe²⁺ + SCN⁻\n"}
+    assert evidence[1]["text"] == "AgCl／AgC1\r\nFe²⁺ + SCN⁻"
     overhead = model.input_characters("outline", {**payload, "evidence": []})
     limit = model.input_characters("outline", payload)
     assert limit - overhead == sum(map(timed_source_characters, evidence)) == len(sent["evidence"])

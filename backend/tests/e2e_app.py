@@ -49,9 +49,17 @@ def factory():
                                       for chapter in payload["chapters"]]}
                 validate(value)
                 return value
-            held = holds.get(payload.get("video_title"))
-            if held and (operation == "outline" and payload["anchors"][0]["start_seconds"] >= SEGMENT_SECONDS or
-                         operation == "chapters" and payload["video_title"].startswith("e2e-outline-")):
+            title = payload.get("video_title", "")
+            held = holds.get(title)
+            if held and operation == "chapters" and title.startswith("e2e-segments-"):
+                result = await super().generate(operation, payload, validate)
+                for draft in result["chapters"]:
+                    if draft["chapter_id"] == "C2":
+                        while not held.is_set():
+                            await asyncio.sleep(0.02)
+                    await validate.accept(validate.validate_chapter(draft))
+                return result
+            if held and operation == "global_outline" and title.startswith("e2e-outline-"):
                 while not held.is_set():
                     await asyncio.sleep(0.02)
             return await super().generate(operation, payload, validate)
@@ -180,7 +188,7 @@ def factory():
 
     @app.post("/__test__/segmented/{video_id}")
     def segmented(video_id: str, preview: bool = False):
-        # 在真实Pipeline中停住第二段；只准备本轮隔离识别缓存，不调用真实识别/模型。
+        # 分别模拟全局规划等待、同批章节先后写完，使用隔离识别缓存。
         title = ("e2e-outline-" if preview else "e2e-segments-") + video_id
         holds[title] = threading.Event()
         from app.videos.analysis_service import AnalysisService

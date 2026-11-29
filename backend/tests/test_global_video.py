@@ -50,6 +50,35 @@ def test_ordered_local_sources_and_resume(tmp_path):
     assert not resumed.model.operations
 
 
+def test_oversized_simultaneous_sources_keep_their_own_time_speaker_and_original_ids(tmp_path):
+    import json
+    sources = [{"id": "raw-speech", "kind": "speech", "start_seconds": 0.125, "end_seconds": 2.2,
+                "speaker": "甲", "text": "甲讲解步骤。" * 3500},
+               {"id": "raw-frame", "kind": "frame", "start_seconds": 0.125, "end_seconds": 1.1,
+                "text": "Fe²⁺ + SCN⁻"}]
+    flow = make_flow(tmp_path, sources=sources, settings=Settings(llm_input_text_limit=5000))
+    calls = []
+    original_generate = flow.model.generate
+
+    async def generate(op, payload, validate):
+        sent = json.loads(flow.model.messages(op, payload)[-1]["content"])
+        calls.append((op, sent))
+        if op == "extract":
+            interval, = sent["chapter"]["material_ranges"]
+            assert "[0.125–2.2 | 语音 | 甲]" in interval["primary"]
+            assert "Fe²⁺" not in interval["primary"]
+            return validate({"facts": [{"text": "保留步骤。"}], "issues": []})
+        return await original_generate(op, payload, validate)
+
+    flow.model.generate = generate
+    _, items = asyncio.run(flow.collect_local_items())
+    assert len(calls) > 2 and calls[-1][0] == "outline"
+    assert "[0.125–2.2 | 语音 | 甲] 保留步骤。" in calls[-1][1]["evidence"]
+    assert "[0.125–1.1 | 画面] Fe²⁺ + SCN⁻" in calls[-1][1]["evidence"]
+    assert items[0]["evidence_ids"] == ["raw-frame", "raw-speech"]
+    assert flow.original["E2"]["text"] == sources[0]["text"]
+
+
 @pytest.mark.parametrize("times", [[7], [2, 5], [2, 8, 8], [2, 8, 2]])
 def test_reject_invented_or_unsorted_local_times(tmp_path, times):
     flow = make_flow(tmp_path)

@@ -31,6 +31,8 @@ export function TaskPanel({
   retryRead: () => void;
 }) {
   const processing = !!task && !terminal.has(task.status);
+  const chapter = task?.status === "succeeded" ? undefined : task?.progress.chapter;
+  const generationStale = task?.generation_stale;
   const outdatedRecognition =
     !!task &&
     !!health?.recognition &&
@@ -49,12 +51,14 @@ export function TaskPanel({
       <TaskActivity key={task?.id || "empty"} activity={task?.activity} status={task?.status} reconnecting={reconnecting}
         stage={task ? stageLabel(task.stage, task.progress.stage_labels) : "视频已保存，等待开始处理"}
         error={task?.error} warnings={task?.warnings || []} />
-      {task?.notes_state === "partial" && (
+      {(chapter || task?.notes_state === "partial") && (
         <div className="notice" role="status">
-          <p>{task.segment_progress
+          <p>{chapter
+            ? `可读 ${chapter.published}/${chapter.total} 章 · 已完成 ${chapter.completed}/${chapter.total} 章`
+            : task?.segment_progress
             ? `已完成 ${task.segment_progress.completed}/${task.segment_progress.total} 段，已生成的笔记可以先阅读。`
             : "已有部分笔记生成，可以先阅读。"}</p>
-          <button className="secondary" onClick={onReadNotes}>查看已生成笔记 ↓</button>
+          {task?.notes_state === "partial" && <button className="secondary" onClick={onReadNotes}>查看已生成笔记 ↓</button>}
         </div>
       )}
       {task?.config?.outline_preview && task.notes_state !== "partial" && task.notes_state !== "ready" && (
@@ -80,10 +84,16 @@ export function TaskPanel({
           {task?.status === "stopping" ? "正在停止…" : "停止处理"}
         </button>
       )}
-      {task && ["paused", "interrupted"].includes(task.status) && (
+      {generationStale && (
+        <div className="task-resume-actions">
+          <p className="muted">详尽笔记生成规则已更新，请重新生成笔记。</p>
+          <button className="secondary" disabled={busy} onClick={onStart}>重新生成笔记</button>
+        </div>
+      )}
+      {!generationStale && task && ["paused", "interrupted"].includes(task.status) && (
         <>
           <p className="muted">
-            已保存的语音、画面识别和总结片段会复用；未完成的操作会重做。
+            已保存的识别材料和生成结果会复用，处理会从未完成的步骤继续。
           </p>
           <div className="task-resume-actions">
             <button
@@ -118,10 +128,12 @@ export function TaskPanel({
             ))}
           </div>
         )}
-      {task && task.status === "failed" && (
+      {!generationStale && task && task.status === "failed" && (
         <div className="task-resume-actions">
           <button className="secondary" disabled={busy} onClick={retry}>
-            {outdatedRecognition
+            {task.error?.code === "global_input_budget"
+              ? "重试全局章节规划"
+              : outdatedRecognition
               ? "使用新版识别，重新分析"
               : "复用已有识别，重试任务"}
           </button>

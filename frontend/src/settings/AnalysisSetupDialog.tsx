@@ -125,9 +125,9 @@ export function AnalysisSetupDialog({
             : !preview.value ? <p>暂无法读取材料规模，可继续开始处理。</p>
             : preview.value.character_count === null ? <p>{preview.value.reason}</p>
             : <><p>{preview.value.character_count.toLocaleString()} 字符 · {preview.value.estimated_segments === null
-              ? "暂无法估算片段" : `预计 ${preview.value.estimated_segments} 段`}</p>
+              ? "暂无法估算片段" : `预计 ${preview.value.estimated_segments} 段${selection.note_style === "detailed" ? "局部资料" : ""}`}</p>
               {preview.value.reason && <p className="muted">{preview.value.reason}</p>}
-              <p className="muted">按已有识别文字估算，实际以本次识别结果为准；片段数不是费用或耗时估价。</p></>}
+              <p className="muted">{selection.note_style === "detailed" ? "按已有识别文字估算局部资料段数，章节由全局规划确定。" : "按已有识别文字估算，实际以本次识别结果为准；片段数不是费用或耗时估价。"}</p></>}
         </div>
         <p className="muted">
           仅用于这次任务，不修改模型设置中的默认选择。确认后开始处理，取消后文件仍会保留。

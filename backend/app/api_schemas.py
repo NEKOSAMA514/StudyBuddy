@@ -48,6 +48,7 @@ class TaskPublic(PublicRecord):
     notes_state: Literal["none", "partial", "ready"]
     notes_revision: int
     segment_progress: dict | None
+    generation_stale: bool = False
     note_style: Literal["concise", "detailed"] = "detailed"
 
 

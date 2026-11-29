@@ -82,6 +82,15 @@ class FakeModel(ModelClient):
                 value["markdown"] = f"## 核心概念 [回看](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
             else:
                 value["markdown"] = f"## 核心概念 [来源](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
+        elif operation == "outline" and payload.get("timed_sources"):
+            value = {"content_type": payload.get("content_type", CONTENT_TYPES["课程或教材"]),
+                     "video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。",
+                     "local_items": [{"topic": "慢启动", "summary": "拥塞窗口逐步增长。",
+                                      "start_seconds": payload["evidence"][0]["start_seconds"]}]}
+        elif operation == "global_outline":
+            rows = [row.split(" | ", 2) for row in payload["index"].splitlines()]
+            value = {"chapters": [{"title": topic, "core_question": summary, "topics": [topic],
+                                   "local_item_ids": [identifier]} for identifier, topic, summary in rows]}
         elif operation == "outline":
             value = {"content_type": payload.get("content_type", CONTENT_TYPES["课程或教材"]), "chapters": [{"title": "慢启动", "core_question": "拥塞窗口如何增长？",
                      "topics": ["拥塞窗口增长"], "start_anchor_id": (payload["anchors"] or [{"id": "unused"}])[0]["id"]}],

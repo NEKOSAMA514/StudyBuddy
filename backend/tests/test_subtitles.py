@@ -164,18 +164,22 @@ def subtitle_pipeline(client, app, video_file, monkeypatch, platform="youtube"):
 
 
 @pytest.mark.parametrize("platform", ["youtube", "bilibili"])
-def test_subtitle_end_to_end_speech_anchors_dedup_exports_and_resume(client, app, video_file, monkeypatch, platform):
+def test_subtitle_end_to_end_timed_sources_dedup_exports_and_resume(client, app, video_file, monkeypatch, platform):
     video, pipeline, recognizer, result = subtitle_pipeline(client, app, video_file, monkeypatch, platform)
+    result["speech"][0]["speaker"] = "讲师"
+    result["source"]["digest"] = content_digest(result["speech"])
     class DeduplicatedModel(FakeModel):
         async def generate(self, operation, payload, validate):
             if operation in {"outline", "chapters"}:
                 sent = json.loads(self.messages(operation, payload)[-1]["content"])
                 subtitle = result["speech"][0]["text"]
                 if operation == "outline":
-                    assert {row["id"]: row["text"] for row in sent["evidence"]} == {
-                        "S1": subtitle, "F1": subtitle, "F2": subtitle}
+                    assert sent["evidence"].splitlines() == [
+                        f"[0.0–0.0 | 画面] {subtitle}", f"[0.0–1.5 | 语音 | 讲师] {subtitle}",
+                        f"[1.0–1.0 | 画面] {subtitle}"]
                 else:
-                    assert sent["chapters"][0]["primary"].splitlines() == ["[New_S1]", subtitle]
+                    interval, = sent["chapters"][0]["material_ranges"]
+                    assert interval["primary"].splitlines() == [f"[E2] [0.0–1.5 | 语音 | 讲师] {subtitle}"]
             return await super().generate(operation, payload, validate)
     pipeline.model_factory = DeduplicatedModel
     monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda *args: pytest.fail("字幕不得提取音频"))
@@ -186,7 +190,7 @@ def test_subtitle_end_to_end_speech_anchors_dedup_exports_and_resume(client, app
     assert status["status"] == "succeeded", status["error"]
     assert status["progress"]["timing_labels"]["transcribing"] == "读取平台字幕"
     notes = client.get(f"/api/v1/analyses/{task_id}").json()
-    assert notes["chapters"][0]["timestamp_basis"] == "speech"
+    assert notes["chapters"][0]["time_ranges"][0]["timestamp_basis"] == "speech"
     assert notes["recognition"]["transcript_source"] == result["source"]
     transcript = client.get(f'/api/v1/videos/{video["id"]}/transcript?task_id={task_id}&format=json').json()
     assert transcript["speech"][0]["kind"] == "speech" and transcript["transcript_source"] == result["source"]

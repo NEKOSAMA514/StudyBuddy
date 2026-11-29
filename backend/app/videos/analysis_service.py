@@ -2,7 +2,7 @@ import uuid
 from sqlalchemy import select
 from ..db import Task, Evidence, now, TASK_CONTROL_STATUSES
 from ..errors import AppError
-from .versions import generation_identity, check_generation, digest
+from .versions import GLOBAL_GENERATION_VERSION, generation_identity, check_generation, digest
 from ..recognition.local_models import AnalysisInput, analysis_candidate
 from ..recognition.extraction import extraction_config
 from ..analysis.activity import in_session
@@ -131,7 +131,11 @@ class AnalysisService:
                 if active:
                     raise AppError("already_running", "同一视频已经有任务正在处理。", 409)
                 check_generation(task.config)
-                execution_profile(self.get_settings(), task.config)
+                profile = execution_profile(self.get_settings(), task.config)
+                if task.config.get("generation_version") == GLOBAL_GENERATION_VERSION and (task.error or {}).get("code") == "global_input_budget":
+                    old_limit = task.config.get("global_input_limit", task.config["llm_input_text_limit"])
+                    if profile.llm_input_text_limit > old_limit:
+                        task.config = {**task.config, "global_input_limit": profile.llm_input_text_limit}
                 task.status, task.stage, task.error = "queued", "queued", None
                 task.attempts += 1
                 task.updated_at = now()

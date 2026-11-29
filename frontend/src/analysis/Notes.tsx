@@ -117,7 +117,7 @@ export function Notes({
         </div>
       )}
       {!!overview.length && <div className="overview video-overview">
-        <span className="eyebrow">材料导览</span>
+        <span className="eyebrow">{result?.format_version === 5 ? "整体概览" : "材料导览"}</span>
         {finalOverview && <h3>{finalOverview.title}</h3>}
         {overview.map((paragraph, index) => (
           <p key={index}>{paragraph}</p>
@@ -202,7 +202,8 @@ export function Notes({
           )}
         </>
       ) : reading.loading || reading.error ? null : preview ? (
-        <p className="muted">{processing ? "材料导览已生成，章节正文正在整理。" : "材料导览已保存，章节正文尚未完成，可继续或重试任务。"}</p>
+        <p className="muted">{processing ? "材料导览已生成，章节正文正在整理。" : task?.generation_stale
+          ? "材料导览已保存。请重新生成笔记以完成章节正文。" : "材料导览已保存，章节正文尚未完成，可继续或重试任务。"}</p>
       ) : (
         <EmptyNotes processing={processing} />
       )}

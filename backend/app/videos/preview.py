@@ -7,8 +7,11 @@ from ..recognition.extraction import (extraction_signature, frame_times, line_oc
                                      ocr_cache_path, ocr_cache_signature, speech_cache_path, speech_signature, uses_line_ocr)
 from ..video_download.subtitles import SUBTITLE_KINDS, subtitle_cache, content_digest
 from .model import ModelClient
-from .segments import split_segments, outline_overhead
+from .segments import SegmentPlan
 from .concise import plan
+from .global_notes import GlobalVideoGeneration
+from .global_planning import configure_global_model
+from .model_input import timed_source_characters
 from .transcripts import with_ocr_speech
 
 
@@ -35,7 +38,8 @@ def analysis_preview(video, folder, config, settings):
             if item["text"].strip():
                 evidence.append({"id": f"{video.id}-{signature}-speech-{index}", "kind": "speech",
                     "start_seconds": start, "end_seconds": min(end, video.duration), "text": item["text"],
-                    "image_name": None, "confidence": None})
+                    "image_name": None, "confidence": None,
+                    **({"speaker": item["speaker"]} if settings.note_style == "detailed" and item.get("speaker") else {})})
         recognition_signature = ocr_cache_signature(config)
         if uses_line_ocr(config):
             rows = json.loads(line_ocr_cache_path(folder, recognition_signature).read_text("utf-8"))
@@ -57,11 +61,12 @@ def analysis_preview(video, folder, config, settings):
         if settings.note_style == "concise":
             segments = plan(evidence, model, settings.llm_input_text_limit, title)
         else:
-            # 预计段数只根据现有材料计量，实际续段还会计入生成的前段大纲。
-            overhead = outline_overhead(model, title)
-            if overhead >= settings.llm_input_text_limit:
+            # 局部整理的后续段还会计入模型生成的前段摘要。
+            configure_global_model(model)
+            room = GlobalVideoGeneration.local_outline_room(model, settings.llm_input_text_limit, title)
+            if room <= 0:
                 raise AppError("model_input_budget", "提示词与补充要求未留下材料空间，请提高生成输入上限。")
-            _, segments = split_segments(evidence, video.duration, settings.llm_input_text_limit, overhead)
+            _, segments = SegmentPlan(evidence, video.duration, measure=timed_source_characters).ranges(0.0, room)
         return {"character_count": count, "estimated_segments": len(segments), "reason": None}
     except AppError as error:
         if error.code != "model_input_budget":

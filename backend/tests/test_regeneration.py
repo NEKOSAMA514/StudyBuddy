@@ -13,7 +13,7 @@ def test_new_task_regenerates_all_notes_but_reuses_recognition(client, generatio
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     assert second != first
     pipeline.run(second)
-    assert calls == {"outline": 2, "chapters": 2, "overview": 2}
+    assert calls == {"outline": 2, "global_outline": 2, "chapters": 2, "overview": 2}
     assert recognizer.asr_calls == 1 and recognizer.ocr_calls == 2
     assert client.get(f"/api/v1/analyses/{second}").json()["title"] != old_notes["title"]
     assert client.get(f"/api/v1/analyses/{first}").json() == old_notes
@@ -24,7 +24,7 @@ def test_regeneration_after_ocr_upgrade_reads_old_notes_and_only_rechecks_frames
     previous_flow = "video-flow-v18-outline-sources-context"
     with app.state.sessions.begin() as session:
         task = session.get(Task, first)
-        task.config = {**task.config, "generation_flow": previous_flow, "extract_version": "extract-v9-video-line-ocr"}
+        task.config = {**task.config, "extract_version": "extract-v9-video-line-ocr"}
 
     old_ocr = recognizer.ocr
 
@@ -33,9 +33,7 @@ def test_regeneration_after_ocr_upgrade_reads_old_notes_and_only_rechecks_frames
         return "5\n12", confidence
 
     monkeypatch.setattr(recognizer, "ocr", read_frame)
-    with monkeypatch.context() as previous:
-        previous.setattr("app.videos.segments.FLOW_VERSION", previous_flow)
-        pipeline.run(first)
+    pipeline.run(first)
     assert client.get(f"/api/v1/tasks/{first}").json()["status"] == "succeeded"
     assert (recognizer.asr_calls, recognizer.ocr_calls) == (1, 2)
 
@@ -45,7 +43,10 @@ def test_regeneration_after_ocr_upgrade_reads_old_notes_and_only_rechecks_frames
                          if session.get(Evidence, identifier).kind == "frame")
         issue = {"id": "C1-I1", "chapter_id": "C1", "kind": "source_issue", "quote": "512",
                  "reason": "旧版引文", "evidence_ids": [old_frame], "critical": False}
-        task.result = {**task.result, "source_issues": [issue]}
+        task.config = {**task.config, "generation_version": 4, "generation_flow": previous_flow}
+        chapter = task.result["chapters"][0]
+        task.result = {**task.result, "format_version": 4, "source_issues": [issue],
+                       "chapters": [{**{k: v for k, v in chapter.items() if k != "time_ranges"}, **chapter["time_ranges"][0]}]}
 
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(second)
@@ -227,11 +228,11 @@ def test_retry_reuses_this_tasks_completed_sections(client, generation, monkeypa
     assert client.post(f"/api/v1/tasks/{task_id}/retry").status_code == 202
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
-    assert calls == {"outline": 1, "chapters": 1, "overview": 1}
+    assert calls == {"outline": 1, "global_outline": 1, "chapters": 1, "overview": 1}
     assert recognizer.asr_calls == 1 and recognizer.ocr_calls == 2
 
 
-@pytest.mark.parametrize("pause_at", ["outline", "chapters", "overview"])
+@pytest.mark.parametrize("pause_at", ["outline", "global_outline", "chapters", "overview"])
 def test_resume_reuses_this_tasks_notes_checkpoints(client, generation, monkeypatch, pause_at):
     _, task_id, pipeline, recognizer, calls, Model = generation
     method = Model.generate
@@ -250,5 +251,5 @@ def test_resume_reuses_this_tasks_notes_checkpoints(client, generation, monkeypa
     assert client.post(f"/api/v1/tasks/{task_id}/resume").status_code == 202
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
-    assert calls == {"outline": 1, "chapters": 1, "overview": 1}
+    assert calls == {"outline": 1, "global_outline": 1, "chapters": 1, "overview": 1}
     assert recognizer.asr_calls == 1 and recognizer.ocr_calls == 2

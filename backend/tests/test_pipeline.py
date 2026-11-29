@@ -28,7 +28,12 @@ def test_pipeline_grounded_result_and_checkpoint(client, app, video_file):
     assert result["title"] == "TCP 慢启动与拥塞窗口增长"
     assert result["tags"] == ["TCP", "慢启动", "拥塞窗口"]
     assert result["basis"] == ["frame"]
-    assert result["chapters"][0]["start_seconds"] == 0
+    assert result["format_version"] == 5
+    assert result["chapters"][0]["time_ranges"] == [{"start_seconds": 0, "end_seconds": video["duration"],
+                                                     "timestamp_basis": "frame"}]
+    summary = client.get(f"/api/v1/tasks/{task_id}").json()
+    assert [step["key"] for step in summary["progress"]["steps"][-4:]] == ["planning", "global_planning", "summarizing", "finalizing"]
+    assert summary["progress"]["chapter"] == {"published": 1, "completed": 1, "total": 1}
     identifier = result["chapters"][0]["evidence_ids"][0]
     evidence = client.get(f"/api/v1/evidence/{identifier}").json()
     assert evidence["video_id"] == video["id"]
@@ -67,7 +72,7 @@ def test_clipped_ocr_compacts_only_the_body_and_cites_the_original_line(client, 
             sent = json.loads(self.messages(operation, payload)[-1]["content"])
             requests.append((operation, sent))
             if operation == "chapters":
-                issue = {"kind": "source_issue", "quote": sent_whole, "reason": "需回看", "evidence_ids": ["F1"]}
+                issue = {"kind": "source_issue", "quote": sent_whole, "reason": "需回看", "evidence_ids": ["E1"]}
                 payload = {**payload, "chapters": [{**payload["chapters"][0], "issues": [issue]}]}
             return await super().generate(operation, payload, validate)
 
@@ -77,16 +82,17 @@ def test_clipped_ocr_compacts_only_the_body_and_cites_the_original_line(client, 
     new_task = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
     pipeline.run(new_task)
     assert recognizer.ocr_calls == 1
-    assert [payload["evidence"][1]["text"] for operation, payload in requests if operation == "outline"] == [
-        f"{part} Grok", f"{part} Grok"]
-    assert [payload["chapters"][0]["primary"] for operation, payload in requests if operation == "chapters"] == [
-        f"> [F1] {sent_whole}\n> [F2] Grok", f"> [F1] {sent_whole}\n> [F2] Grok"]
+    assert [payload["evidence"].splitlines()[1:] for operation, payload in requests if operation == "outline"] == [
+        [f"[0.75–0.75 | 画面] {part}", "Grok", f"[1.5–1.5 | 画面] {sent_whole}"] for _ in range(2)]
+    assert [payload["chapters"][0]["material_ranges"][0]["primary"].splitlines()
+            for operation, payload in requests if operation == "chapters"] == [
+        [f"[E1] [0.25–0.25 | 画面] {sent_whole}", "[E2] [0.75–0.75 | 画面] Grok"] for _ in range(2)]
     exported = client.get(f'/api/v1/videos/{video["id"]}/transcript?task_id={new_task}&format=json').json()
     assert [frame["text"] for frame in exported["frames"]] == [whole, f"{part}\nGrok", whole]
     result = client.get(f"/api/v1/analyses/{new_task}").json()
     issue = result["source_issues"][0]
     assert issue["quote"] == sent_whole and issue["evidence_ids"] == [exported["frames"][0]["id"]]
-    assert issue["start_seconds"] == issue["end_seconds"] == .25
+    assert issue["time_ranges"] == [{"start_seconds": .25, "end_seconds": .25, "timestamp_basis": "frame"}]
 
 
 def test_model_failure_keeps_evidence_and_retry_reuses_it(client, app, video_file):
@@ -114,6 +120,47 @@ def test_model_failure_keeps_evidence_and_retry_reuses_it(client, app, video_fil
     pipeline.run(task_id)
     assert recognizer.ocr_calls == 2
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
+
+
+def test_global_budget_retry_uses_original_connection_and_keeps_local_checkpoints(client, app, video_file):
+    from app.settings.model_profiles import ProfileInput, activate, edit, profiles
+
+    _, task_id, pipeline, recognizer = prepare(client, app, video_file)
+    original = pipeline.get_settings()
+    operations = []
+    class Model(FakeModel):
+        def input_characters(self, operation, payload):
+            if operation == "global_outline":
+                return original.llm_input_text_limit + 1000
+            return super().input_characters(operation, payload)
+
+        async def generate(self, operation, payload, validate):
+            operations.append((operation, self.settings.llm_input_text_limit))
+            return await super().generate(operation, payload, validate)
+
+    pipeline.model_factory = Model
+    pipeline.run(task_id)
+    status_url = f"/api/v1/tasks/{task_id}"
+    assert client.get(status_url).json()["error"]["code"] == "global_input_budget"
+    assert operations == [("outline", original.llm_input_text_limit)]
+    different = edit(original, ProfileInput(name="另一连接", input_text_limit=60000))
+    different = activate(different, profiles(different)[-1]["id"])
+    app.state.current_settings.replace(different)
+    assert client.post(f"{status_url}/retry").status_code == 202
+    pipeline.run(task_id)
+    assert client.get(status_url).json()["error"]["code"] == "global_input_budget"
+    assert operations == [("outline", original.llm_input_text_limit)]
+
+    limit = original.llm_input_text_limit + 5000
+    updated = edit(different, ProfileInput(name="原连接", base_url=original.llm_base_url,
+                                           input_text_limit=limit), "default")
+    app.state.current_settings.replace(updated)
+    assert client.post(f"{status_url}/retry").status_code == 202
+    pipeline.run(task_id)
+    assert client.get(status_url).json()["status"] == "succeeded"
+    assert operations == [("outline", original.llm_input_text_limit), ("global_outline", limit),
+                          ("chapters", original.llm_input_text_limit), ("overview", original.llm_input_text_limit)]
+    assert recognizer.ocr_calls == 2
 
 
 def test_old_task_transcript_export_scopes_version_and_checks_video(client, app, video_file):
@@ -238,8 +285,7 @@ def test_prompt_change_invalidates_summary_but_reuses_recognition(client, app, v
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(second)
     assert len(calls) == 2
-    from dataclasses import replace
-    client.put("/api/v1/settings/note-style", json={"summary_prompt": "请详细解释步骤。", "note_style": "detailed"})
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "请详细解释步骤。", "note_style": "detailed"}).status_code == 200
     third = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(third)
     assert len(calls) == 3
@@ -247,17 +293,25 @@ def test_prompt_change_invalidates_summary_but_reuses_recognition(client, app, v
     task = client.get(f"/api/v1/tasks/{third}").json()
     assert task["progress"]["percent"] == 100
     assert stored_task_config(app, task["id"] )["summary_prompt"] == "请详细解释步骤。"
-    client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "note_style": "detailed"})
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "note_style": "detailed"}).status_code == 200
     fourth = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(fourth)
     assert len(calls) == 4  # 新任务即使恢复相同偏好，也必须重新总结。
     assert stored_task_config(app, fourth)["summary_prompt"] == ""
-    monkeypatch.setattr("app.videos.versions.PROMPT_VERSION", "test-next-system-rules")
-    fifth = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
-    pipeline.run(fifth)
+    from app.videos import global_planning
+    from app.videos.versions import global_prompt_version
+    previous_version = global_prompt_version()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(global_planning, "GLOBAL_INSTRUCTION", global_planning.GLOBAL_INSTRUCTION + "测试的新规则")
+            global_prompt_version.cache_clear()
+            fifth = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
+            pipeline.run(fifth)
+    finally:
+        global_prompt_version.cache_clear()
     assert len(calls) == 5  # 固定系统规则版本变化必须重新总结。
     assert recognizer.ocr_calls == 2
-    assert client.get(f"/api/v1/analyses/{fifth}").json()["prompt_version"] == "test-next-system-rules"
+    assert client.get(f"/api/v1/analyses/{fifth}").json()["prompt_version"] != previous_version
 
 
 @pytest.fixture
@@ -287,14 +341,17 @@ def parallel_generation(client, app, video_file, monkeypatch):
             if operation == "outline":
                 self.calls += 1
                 starts = [item for item in payload["evidence"] if item["kind"] == "speech"]
-                value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": str(index), "core_question": "问题", "topics": ["主题"],
-                         "start_anchor_id": item["id"]} for index, item in enumerate(starts)],
+                value = {"content_type": CONTENT_TYPES["课程或教材"],
+                         "local_items": [{"topic": str(index), "summary": "问题", "start_seconds": item["start_seconds"]}
+                                         for index, item in enumerate(starts)],
                          "video_summary": "视频有六个主题。"}
                 validate(value)
                 return value
+            if operation == "global_outline":
+                return await super().generate(operation, payload, validate)
             if operation == "overview":
                 assert state["active"] == 0 and "evidence" not in payload
-                state["finalized"].append(payload["video_summaries"])
+                state["finalized"].append(payload["chapter_summaries"])
                 return await super().generate(operation, payload, validate)
             self.calls += 1
             chapter = payload["chapters"][0]
@@ -314,7 +371,7 @@ def parallel_generation(client, app, video_file, monkeypatch):
                     raise AppError("invalid_model_output", "测试章节失败")
                 state["finished"].append(index)
                 assert any(item["kind"] == "speech" and item["text"] == str(index) for item in chapter["primary"])
-                value = {"chapters": [{'chapter_id': chapter['chapter_id'], 'summary': '章节摘要', "markdown": '正文', "issues": []}]}
+                value = {"chapters": [{"chapter_id": chapter["chapter_id"], "summary": f"第 {index} 章摘要", "markdown": "正文", "issues": []}]}
                 validate(value)
                 return value
             except asyncio.CancelledError:
@@ -342,11 +399,12 @@ def test_parallel_chapters_bound_and_order_before_overview(client, parallel_gene
     task = client.get(f"/api/v1/tasks/{task_id}").json()
     assert task["status"] == "succeeded"
     assert state["peak"] == concurrency and state["active"] == 0
-    assert state["finalized"] == [["视频有六个主题。"]]
+    assert state["finalized"] == [[{"title": str(index), "core_question": "问题", "summary": f"第 {index} 章摘要"}
+                                   for index in range(6)]]
     assert [block["title"] for block in client.get(f"/api/v1/analyses/{task['id']}").json()["chapters"]] == list(map(str, range(6)))
     assert state["progress"] == [f"summarizing:{index}/6" for index in range(7)]
-    assert client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 8
-    assert all(stage in task["timings"] for stage in ("planning", "summarizing", "finalizing"))
+    assert client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 9
+    assert all(stage in task["timings"] for stage in ("planning", "global_planning", "summarizing", "finalizing"))
     assert state["closed"] == 1
 
 
@@ -365,7 +423,7 @@ def test_stop_or_failure_cancels_inflight_and_reuses_completed(client, parallel_
     assert set(state["cancelled"]) == set(state["started"]) - {0, 3}
     started_before_resume = len(state["started"])
     assert state["active"] == 0 and state["finalized"] == [] and state["closed"] == 1
-    assert len(list(folder.glob("blocks-v4-chapters-*.json"))) == cached
+    assert len(list(folder.glob("blocks-v5-chapter-*.json"))) == cached
     state["action"] = None
     pipeline.get_settings = lambda snapshot=replace(pipeline.get_settings(), llm_section_concurrency=1): snapshot
     assert client.post(f"/api/v1/tasks/{task_id}/{'resume' if action == 'stop' else 'retry'}").status_code == 202
@@ -405,16 +463,14 @@ def test_cached_blocks_need_no_model_requests(client, parallel_generation, monke
     assert len(state["started"]) == 6 and len(state["finalized"]) == 1
 
 
-def test_complete_segment_reuses_valid_body_despite_unused_chapter_cache(client, parallel_generation, monkeypatch):
+def test_chapter_batch_checkpoint_recovers_a_missing_chapter_file(client, parallel_generation, monkeypatch):
     video, task_id, pipeline, state = parallel_generation
     pause_before_final_commit(pipeline, monkeypatch)
     pipeline.run(task_id)
     folder = pipeline.get_settings().data_dir / "videos" / video["id"]
-    for cache in folder.glob("blocks-v4-chapter-*.json"):
+    for cache in folder.glob("blocks-v5-chapter-*.json"):
         data = json.loads(cache.read_text(encoding="utf-8"))
         if data["chapter_id"] == "C4":
-            cache.write_text('{}', encoding="utf-8")
-        else:
             cache.unlink()
     with pipeline.sessions.begin() as session:
         session.get(Task, task_id).status = "queued"
@@ -434,7 +490,7 @@ def test_simulated_chapter_concurrency_benchmark(client, parallel_generation, tm
             task.config = {**task.config, "llm_section_concurrency": concurrency}
         pipeline.run(task_id)
         task = client.get(f"/api/v1/tasks/{task_id}").json()
-        assert task["status"] == "succeeded" and client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 8
+        assert task["status"] == "succeeded" and client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 9
         report[str(concurrency)] = task["timings"]
     (tmp_path / "benchmark.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
@@ -802,7 +858,7 @@ def test_obsolete_notes_are_not_returned_or_exported_and_records_are_preserved(c
         assert session.get(Video, video["id"]) is not None
 
 
-@pytest.mark.parametrize("phase", ["outline", "overview"])
+@pytest.mark.parametrize("phase", ["outline", "global_outline", "overview"])
 def test_stop_wakes_single_request_in_planning_or_overview(client, app, video_file, phase):
     import threading
     import time
@@ -914,13 +970,14 @@ def test_old_paused_task_is_rejected_without_upgrading_or_touching_cache(client,
             return await super().generate(operation, payload, validate)
     pipeline.model_factory = Model
     assert client.post(f"/api/v1/tasks/{task_id}/resume").status_code == 409
+    assert client.get(f"/api/v1/tasks/{task_id}").json()["generation_stale"] is True
     with app.state.sessions.begin() as session:
         task = session.get(Task, task_id)
         assert task.config == config and task.status == "paused"
         task.status = "queued"
     pipeline.run(task_id)
     task = client.get(f"/api/v1/tasks/{task_id}").json()
-    assert task["status"] == "failed" and task["error"]["code"] == "generation_changed"
+    assert task["status"] == "failed" and task["error"]["code"] == "generation_changed" and task["generation_stale"] is True
     assert calls == [] and recognizer.ocr_calls == 2
     with app.state.sessions() as session:
         assert session.get(Task, task_id).config == config

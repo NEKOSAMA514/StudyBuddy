@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 test.beforeEach(async ({ request }) => {
   expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
@@ -10,7 +11,7 @@ test.beforeEach(async ({ request }) => {
 async function upload(page: Page, suffix: string) {
   const response = await page.request.post("/api/v1/videos", { multipart: { file: {
     name: "预估课程.mp4", mimeType: "video/mp4",
-    buffer: Buffer.concat([readFileSync(process.env.E2E_VIDEO_PATH!), Buffer.from(`${suffix}-${test.info().project.name}`)]),
+    buffer: Buffer.concat([readFileSync(join(process.env.E2E_MEDIA_DIR!, "sample-vp9.mp4")), Buffer.from(`${suffix}-${test.info().project.name}`)]),
   } } });
   expect(response.ok()).toBe(true);
   return response.json();
@@ -32,7 +33,8 @@ test("未识别提示、已有材料字符与段数，打开预估不创建任�
   await expect.poll(async () => (await (await page.request.get(`/api/v1/tasks/${created.task_id}`)).json()).status).toBe("succeeded");
   dialog = await open(page, video.id);
   const preview = await (await page.request.get(`/api/v1/videos/${video.id}/analysis-preview`)).json();
-  await expect(dialog.locator(".video-analysis-preview")).toContainText(`${preview.character_count.toLocaleString()} 字符 · 预计 ${preview.estimated_segments} 段`);
+  await expect(dialog.locator(".video-analysis-preview")).toContainText(`${preview.character_count.toLocaleString()} 字符 · 预计 ${preview.estimated_segments} 段局部资料`);
+  await expect(dialog.locator(".video-analysis-preview")).toContainText("章节由全局规划确定");
   const versions = await (await page.request.get(`/api/v1/videos/${video.id}/analyses`)).json();
   expect(versions).toHaveLength(1);
   for (const width of [1280, 375]) {

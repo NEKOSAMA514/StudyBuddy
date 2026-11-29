@@ -80,7 +80,7 @@ def generation(client, app, video_file, monkeypatch):
     with app.state.sessions.begin() as session:
         session.get(Video, video["id"]).audio_codec = "aac"
     monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda source, output, media_info=None, cancel=None: output.write_bytes(b"test audio"))
-    calls = {"outline": 0, "chapters": 0, "overview": 0}
+    calls = {"outline": 0, "global_outline": 0, "chapters": 0, "overview": 0}
 
     class Model(FakeModel):
         async def generate(self, operation, payload, validate):

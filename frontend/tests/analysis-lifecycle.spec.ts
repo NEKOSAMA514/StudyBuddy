@@ -253,6 +253,20 @@ test("正文失败后刷新仍显示大纲导览，未完成正文不请求或�
   expect(state.reads).not.toContain("/api/v1/analyses/first-task");
 });
 
+test("旧版详尽任务未完成时提示重新生成", async ({ page }) => {
+  const state = await mockWorkspace(page);
+  Object.assign(state.tasks["first-task"], { status: "paused", stage: "summarizing", notes_revision: 0,
+    notes_state: "none", generation_stale: true, config: { outline_preview: "旧版详尽材料导览。" } });
+  await page.goto("/#summary/first");
+  const panel = page.locator("#generation-progress");
+  await expect(panel).toContainText("详尽笔记生成规则已更新，请重新生成笔记。");
+  await expect(panel.getByRole("button", { name: "继续处理", exact: true })).toHaveCount(0);
+  await expect(page.locator("#video-notes")).toContainText("请重新生成笔记以完成章节正文。");
+  await panel.getByRole("button", { name: "重新生成笔记", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "选择处理模型" })).toBeVisible();
+  expect(state.writes).toEqual([]);
+});
+
 test("分段结果按版本追加，保留阅读位置和依据展开，最终补上概览", async ({ page }) => {
   const state = await mockWorkspace(page);
   const task = state.tasks["first-task"];

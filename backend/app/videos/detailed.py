@@ -418,7 +418,7 @@ class DetailedVideoGeneration:
         return chapters
 
     # 小章节直接合批，超预算章节先提取事实，并只补写缺失章节。
-    async def writing(self, chapters, video_summary):
+    async def writing(self, chapters, video_summary, completed=lambda drafts: None):
         drafts, small, jobs, rounds = {}, [], [], {}
         chapter_clips = {}
         self.body_paths = {c["chapter_id"]: self.path("chapter", {"video_summary": video_summary, "chapter": c}) for c in chapters}
@@ -437,6 +437,7 @@ class DetailedVideoGeneration:
                 logger.info("task=%s operation=chapter chapter=%s cached=true", self.common["task_id"], chapter["chapter_id"])
         if drafts:
             self.update(f"summarizing:{len(drafts)}/{len(chapters)}")
+            completed(drafts)
         def payload(group):
             sent = []
             for chapter in group:
@@ -473,6 +474,7 @@ class DetailedVideoGeneration:
                     drafts[draft["chapter_id"]] = draft
                 if changed:
                     self.update(f"summarizing:{len(drafts)}/{len(chapters)}")
+                    completed(drafts)
                 return []
             identifier = job[1]["chapter"]["chapter_id"]
             state = rounds.get(identifier)
@@ -565,13 +567,17 @@ class DetailedVideoGeneration:
             self.model.diagnostics.record(code, message, task_id=self.common["task_id"], **details)
 
     # 核对存疑项的证据归属和连续原文，必要时单独修正引文。
-    async def source_issues(self, chapters, drafts):
-        issues, repairs = [], []
+    def prepare_source_issues(self, chapters, drafts):
+        issues, repairs, chapter_anchors = [], [], {}
         for chapter, draft in zip(chapters, drafts):
-            primary = {item["id"] for item in chapter["primary"]}
+            primary_ids = [item["id"] for item in chapter["primary"]]
+            primary = set(primary_ids)
             ranges = chapter.get("material_ranges", [chapter])
             crossing = [item for interval in ranges for item in split_chapter_context(interval)[0]]
             citable = primary | {item["id"] for item in crossing}
+            if "material_ranges" in chapter:
+                chapter_anchors[chapter["chapter_id"]] = citable
+            prior_issues = len(issues) if "material_ranges" in chapter else 0
             allowed = primary | {item["id"] for item in chapter["context"]}
             for raw in draft["issues"]:
                 try:
@@ -585,8 +591,9 @@ class DetailedVideoGeneration:
                     if not issue["critical"]:
                         continue
                     # 仅保留章节层面的疑问；不把错误引文伪装成精确引用。
-                    ids, issue["quote"] = list(primary), None
-                issue.update(evidence_ids=ids, chapter_id=chapter["chapter_id"], id=f"{chapter['chapter_id']}-I{len(issues) + 1}")
+                    ids, issue["quote"] = primary_ids, None
+                issue.update(evidence_ids=ids, chapter_id=chapter["chapter_id"],
+                             id=f"{chapter['chapter_id']}-I{len(issues) - prior_issues + 1}")
                 issues.append(issue)
                 quote = issue.get("quote")
                 if quote:
@@ -594,6 +601,10 @@ class DetailedVideoGeneration:
                     if issue["quote"] is None:
                         repairs.append({"chapter_id": chapter["chapter_id"], "block_index": len(issues) - 1,
                                         "quote": quote, "reason": issue["reason"], "evidence_ids": ids})
+        return issues, repairs, chapter_anchors
+
+    async def source_issues(self, chapters, drafts):
+        issues, repairs, chapter_anchors = self.prepare_source_issues(chapters, drafts)
         if repairs:
             def make(group):
                 ids = list(dict.fromkeys(i for item in group for i in item["evidence_ids"]))
@@ -610,14 +621,19 @@ class DetailedVideoGeneration:
                     raise
                 self.diagnostic("issue_quote_repair_failed", "辅助引文修正未完成，保留正文并降级处理存疑项。",
                                 error_code=getattr(exc, "code", "invalid_model_output"))
+        return self.clean_source_issues(issues, chapter_anchors)
+
+    def clean_source_issues(self, issues, chapter_anchors):
         cleaned, seen = [], set()
-        ranged_chapters = {chapter["chapter_id"] for chapter in chapters if "material_ranges" in chapter}
         for issue in issues:
             quote = issue.get("quote")
-            if quote and issue["chapter_id"] in ranged_chapters:
+            anchors = chapter_anchors.get(issue["chapter_id"])
+            if quote and anchors is not None:
                 matches = [i for i in issue["evidence_ids"] if find_source_quote(quote, (self.original[i],))]
                 invalid = not matches
                 if matches:
+                    if not anchors.intersection(matches):
+                        matches.extend(i for i in issue["evidence_ids"] if i in anchors)
                     issue["evidence_ids"] = matches
             else:
                 invalid = quote and find_source_quote(quote, (self.original[i] for i in issue["evidence_ids"])) is None

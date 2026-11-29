@@ -12,8 +12,9 @@ from sqlalchemy import select, update as sql_update
 from ..db import Evidence, Task, Video, now
 from ..errors import AppError, TaskInterrupted, TaskPaused
 from .model import ModelClient
-from .versions import check_generation
-from .detailed import DetailedVideoGeneration
+from .versions import GLOBAL_GENERATION_VERSION, check_generation
+from .global_notes import GlobalVideoGeneration
+from .serialization import GLOBAL_STAGE_LABELS
 from .notes import retain_two_notes
 from ..note_versions import is_complete_note
 from ..analysis.checkpoints import CheckpointCleanup
@@ -74,7 +75,9 @@ class Pipeline:
             if task:
                 session.refresh(task)
                 if "status" in values or "stage" in values:
-                    in_session(session, task, self.diagnostics)
+                    label = (GLOBAL_STAGE_LABELS.get(task.stage.split(":", 1)[0])
+                             if task.config.get("generation_version") == GLOBAL_GENERATION_VERSION else None)
+                    in_session(session, task, self.diagnostics, **({"message": label} if label and task.status == "running" else {}))
 
     def release_recognizer(self):
         self.recognizer = None
@@ -282,7 +285,8 @@ class Pipeline:
                         continue
                     evidence.append({"id": f"{video.id}-{signature}-speech-{index}", "kind": "speech",
                                      "start_seconds": start, "end_seconds": min(end, video.duration),
-                                     "text": item["text"], "image_name": None, "confidence": None})
+                                     "text": item["text"], "image_name": None, "confidence": None,
+                                     **({"speaker": item["speaker"]} if settings.note_style == "detailed" and item.get("speaker") else {})})
             self.persist_evidence(video.id, evidence)
             save_transcript(folder, signature, evidence, filename=video.filename, duration=video.duration,
                             transcript_source=config.get("transcript_source"))
@@ -412,54 +416,34 @@ class Pipeline:
                             config["request_count"] = config.get("request_count", 0) + 1
                             self.update(task_id, config=dict(config))
                         model.before_request = reserve_request
-                        def publish_outline(summary):
-                            config["outline_preview"] = summary
-                            self.update(task_id, config=dict(config))
-
-                        def update_segment(progress):
-                            old = config.get("segment_progress", {})
-                            if old.get("generation_key") == progress["generation_key"]:
-                                phases = {"planning": 0, "summarizing": 1, "issues": 2, "completed": 3, "overview": 4}
-                                position = lambda item: (item["completed"], item["current"], phases[item["phase"]])
-                                if position(old) > position(progress):
-                                    return
-                            if old.get("current") == progress["current"] and old.get("phase") == progress["phase"]:
-                                progress = {**old, **progress}
-                            config.update(segmented=True, segment_progress=progress)
-                            self.update(task_id, config=dict(config))
-
                         def publish_notes(notes):
                             with self.sessions.begin() as session:
+                                session.connection().exec_driver_sql("BEGIN IMMEDIATE")
                                 current = session.get(Task, task_id)
                                 old = current.result or {}
                                 if old.get("generation_key") == notes["generation_key"]:
-                                    covered = old.get("covered_until_seconds", -1)
-                                    if (settings.note_style == "concise" and old.get("completed_segments", 0) >= notes["completed_segments"]):
-                                        return
-                                    if settings.note_style != "concise" and (covered > notes["covered_until_seconds"] or
-                                            covered == notes["covered_until_seconds"] and
-                                            old.get("segment_guides", []) == notes.get("segment_guides", [])):
-                                        return
+                                    if settings.note_style == "concise":
+                                        if old.get("completed_segments", 0) >= notes["completed_segments"]:
+                                            return
+                                    else:
+                                        published = old.get("published_chapters", 0)
+                                        completed = old.get("completed_chapters", 0)
+                                        incoming = notes["published_chapters"], notes["completed_chapters"]
+                                        if (incoming[0] < published or incoming[1] < completed or
+                                                incoming == (published, completed) and
+                                                old.get("source_issues") == notes["source_issues"]):
+                                            return
                                 snapshot = result_values(notes, dict(model.usage), model.calls)
                                 snapshot["title"] = notes["title"] if settings.note_style == "concise" else video.filename
                                 snapshot["notes_revision"] = old.get("notes_revision", 0) + 1
                                 session.execute(sql_update(Task).where(Task.id == task_id, Task.status.in_(["running", "stopping"]))
                                                 .values(result=snapshot, updated_at=now()))
-                            activity("saved", message="本段笔记已校验并保存")
+                            activity("saved", message="本段笔记已校验并保存" if settings.note_style == "concise"
+                                     else "可读章节已校验并保存")
 
                         def update_model_stage(value):
                             nonlocal stage
                             stage = value.split(":", 1)[0]
-                            if config.get("segmented") and stage in {"planning", "summarizing"}:
-                                if stage == "summarizing" and ":" in value:
-                                    done, total = map(int, value.split(":", 1)[1].split("/"))
-                                    saved = config["segment_progress"]
-                                    if saved.get("chapter_total") == total:
-                                        done = max(done, saved.get("chapter_processed", 0))
-                                    config["segment_progress"] = {**config["segment_progress"],
-                                                                  "chapter_processed": done, "chapter_total": total}
-                                stage, value = "segments", "segments"
-                                self.update(task_id, config=dict(config))
                             self.update(task_id, stage=value, warnings=warnings, timings=timings)
                         if settings.note_style == "concise":
                             from .concise import ConciseVideoGeneration
@@ -467,11 +451,10 @@ class Pipeline:
                                 stopped, lambda: self.checkpoint(task_id), update_model_stage, publish_notes,
                                 config["video_title"])
                         else:
-                            generation = DetailedVideoGeneration(task_id, model, settings, folder, evidence, video.duration,
-                                                        stopped, lambda: self.checkpoint(task_id), update_model_stage, timings,
-                                                        publish=publish_notes, segment_update=update_segment,
-                                                        video_title=config["video_title"], outline_ready=publish_outline,
-                                                        clipped_lines=clipped_lines)
+                            generation = GlobalVideoGeneration(task_id, model, settings, folder, evidence, video.duration,
+                                stopped, lambda: self.checkpoint(task_id), update_model_stage, timings, publish=publish_notes,
+                                video_title=config["video_title"], clipped_lines=clipped_lines,
+                                global_input_limit=config.get("global_input_limit"))
                         active, stopping = asyncio.create_task(generation.run()), asyncio.create_task(stopped.wait())
                         try:
                             await asyncio.wait([active, stopping], return_when=asyncio.FIRST_COMPLETED)
@@ -571,4 +554,4 @@ class Pipeline:
         with self.sessions.begin() as session:
             for item in evidence:
                 if not session.get(Evidence, item["id"]):
-                    session.add(Evidence(video_id=video_id, **item))
+                    session.add(Evidence(video_id=video_id, **{key: value for key, value in item.items() if key != "speaker"}))

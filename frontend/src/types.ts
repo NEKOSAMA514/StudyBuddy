@@ -101,6 +101,7 @@ export type Task = {
     total: number | null;
     segmented?: boolean;
     segment?: SegmentProgress | null;
+    chapter?: { published: number; completed: number; total: number };
   };
   config: { extract_version?: string; outline_preview?: string; transcript_source?: TranscriptSource };
   id: string;
@@ -111,6 +112,7 @@ export type Task = {
   notes_state: "ready" | "partial" | "none";
   notes_revision: number;
   segment_progress?: SegmentProgress | null;
+  generation_stale?: boolean;
   stage: string;
   error: {
     code: string;
