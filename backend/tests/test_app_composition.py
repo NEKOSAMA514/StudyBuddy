@@ -65,30 +65,44 @@ def test_video_list_retains_complete_latest_task(client, app, video_file):
     listed = client.get("/api/v1/videos").json()[0]["latest_task"]
     assert listed == detail
     assert set(listed) == {"id", "video_id", "status", "stage", "attempts", "config", "created_at", "updated_at",
-                           "error", "warnings", "timings", "progress", "notes_state", "notes_revision", "segment_progress", "note_style", "activity"}
-    assert listed["note_style"] == "detailed"
+                           "error", "warnings", "timings", "progress", "notes_state", "notes_revision", "segment_progress",
+                           "generation_stale", "note_style", "activity"}
+    assert listed["note_style"] == "detailed" and listed["generation_stale"] is False
     assert set(listed["config"]) <= {"extract_version", "outline_preview"}
     assert "fingerprint" not in client.get("/api/v1/videos").json()[0]
     assert listed["progress"]["processed"] == 1 and listed["progress"]["total"] == 3
+    assert listed["progress"]["chapter"] == {"published": 0, "completed": 1, "total": 3}
     assert "result" not in listed and listed["notes_state"] == "none"
     with app.state.sessions() as session:
         assert session.get(Task, task_id).result == {"test": "retained"}
 
 
-@pytest.mark.parametrize("segmented", [False, True])
-def test_progress_contract_has_independent_steps_stage_and_timing_labels(client, app, video_file, segmented):
+@pytest.mark.parametrize("flow,writing_steps", [
+    ("global", ["planning", "global_planning", "summarizing", "finalizing"]),
+    ("legacy", ["planning", "summarizing", "finalizing"]),
+    ("legacy_segmented", ["segments", "finalizing"]),
+])
+def test_progress_contract_has_independent_steps_stage_and_timing_labels(client, app, video_file, flow, writing_steps):
     video = upload(client, video_file)
     identifier = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
     with app.state.sessions.begin() as session:
         task = session.get(Task, identifier)
-        task.config = {**task.config, "segmented": segmented}
+        if flow != "global":
+            task.config = {**task.config, "generation_version": 4, "generation_flow": "video-flow-v20-30-minute-segments",
+                           "segmented": flow == "legacy_segmented"}
         task.stage = "ocr:3/12"
     result = client.get(f"/api/v1/tasks/{identifier}").json()
     progress = result["progress"]
-    assert [step["key"] for step in progress["steps"]] == (["checking", "transcribing", "ocr", "segments", "finalizing"]
-        if segmented else ["checking", "transcribing", "ocr", "planning", "summarizing", "finalizing"])
-    assert set(progress["stage_labels"]) == {"queued", "checking", "transcribing", "ocr", "planning", "summarizing", "segments", "finalizing", "completed"}
-    assert set(progress["timing_labels"]) == {"checking", "transcribing", "ocr", "planning", "summarizing", "finalizing", "total"}
+    assert [step["key"] for step in progress["steps"]] == ["checking", "transcribing", "ocr", *writing_steps]
+    timing_keys = {"checking", "transcribing", "ocr", "planning", "summarizing", "finalizing"}
+    if flow == "global":
+        timing_keys.add("global_planning")
+        assert progress["stage_labels"]["planning"] == "整理局部资料"
+        assert progress["timing_labels"]["global_planning"] == "全局章节规划"
+    else:
+        assert progress["stage_labels"]["planning"] == "规划视频章节"
+    assert set(progress["stage_labels"]) == timing_keys | {"queued", "segments", "completed"}
+    assert set(progress["timing_labels"]) == timing_keys | {"total"}
     assert progress["timing_labels"]["checking"] == "检查视频"
     assert progress["stage_labels"]["completed"] == "分析完成"
     assert progress["timing_labels"]["total"] == "本次总耗时"
