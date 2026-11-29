@@ -174,9 +174,10 @@ def test_subtitle_end_to_end_timed_sources_dedup_exports_and_resume(client, app,
                 sent = json.loads(self.messages(operation, payload)[-1]["content"])
                 subtitle = result["speech"][0]["text"]
                 if operation == "outline":
+                    frame_text = "TCP 慢启动:拥塞窗口增长"
                     assert sent["evidence"].splitlines() == [
-                        f"[0.0–0.0 | 画面] {subtitle}", f"[0.0–1.5 | 语音 | 讲师] {subtitle}",
-                        f"[1.0–1.0 | 画面] {subtitle}"]
+                        f"[0.0–0.0 | 画面] {frame_text}", f"[0.0–1.5 | 语音 | 讲师] {subtitle}",
+                        f"[1.0–1.0 | 画面] {frame_text}"]
                 else:
                     interval, = sent["chapters"][0]["material_ranges"]
                     assert interval["primary"].splitlines() == [f"[E2] [0.0–1.5 | 语音 | 讲师] {subtitle}"]
@@ -194,6 +195,7 @@ def test_subtitle_end_to_end_timed_sources_dedup_exports_and_resume(client, app,
     assert notes["recognition"]["transcript_source"] == result["source"]
     transcript = client.get(f'/api/v1/videos/{video["id"]}/transcript?task_id={task_id}&format=json').json()
     assert transcript["speech"][0]["kind"] == "speech" and transcript["transcript_source"] == result["source"]
+    assert transcript["speech"][0]["text"] == transcript["frames"][0]["text"] == result["speech"][0]["text"]
     assert "平台字幕" in client.get(f'/api/v1/videos/{video["id"]}/transcript?task_id={task_id}').text
     config = stored_task_config(app, task_id)
     assert extraction_signature(config) != extraction_signature({k: v for k, v in config.items() if k != "transcript_source"})

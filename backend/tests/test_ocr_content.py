@@ -1,3 +1,5 @@
+import json
+
 from .fakes import FakeModel, FakeRecognizer
 
 from app.db import Video
@@ -33,10 +35,9 @@ def test_pipeline_keeps_ocr_only_content_and_uses_speech_for_time(client, app, v
             return SCOPE, 99
     class Model(FakeModel):
         async def generate(self, operation, payload, validate):
-            inputs.append((operation, payload))
+            inputs.append((operation, json.loads(self.messages(operation, payload)[-1]["content"])))
             if operation == "chapters":
                 chapter = payload["chapters"][0]
-                frame = next(item for item in chapter["primary"] if item["kind"] == "frame")
                 value = {"chapters": [{"chapter_id": chapter["chapter_id"], "summary": "流程与适用范围",
                          "markdown": SCOPE, "issues": []}]}
                 validate(value)
@@ -45,12 +46,12 @@ def test_pipeline_keeps_ocr_only_content_and_uses_speech_for_time(client, app, v
     Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics, Recognizer, Model).run(task_id)
     response = client.get("/api/v1/analyses/" + task_id)
     assert response.status_code == 200, response.text
-    assert [operation for operation, _ in inputs] == ["outline", "chapters", "overview"]
-    assert any(item["text"] == SCOPE for item in inputs[0][1]["evidence"])
-    assert any(item["text"] == SCOPE for item in inputs[1][1]["chapters"][0]["primary"])
-    assert "evidence" not in inputs[2][1]
+    assert [operation for operation, _ in inputs] == ["outline", "global_outline", "chapters", "overview"]
+    assert f"画面] {SCOPE}" in inputs[0][1]["evidence"]
+    assert f"画面] {SCOPE}" in inputs[2][1]["chapters"][0]["material_ranges"][0]["primary"]
+    assert "evidence" not in inputs[3][1]
     block = response.json()["chapters"][0]
-    assert block["start_seconds"] == 0 and block["end_seconds"] == video["duration"]
-    assert block["markdown"] == SCOPE and block["timestamp_basis"] == "speech"
+    assert block["time_ranges"] == [{"start_seconds": 0, "end_seconds": video["duration"], "timestamp_basis": "speech"}]
+    assert block["markdown"] == SCOPE
     assert any("-frame-" in identifier for identifier in block["evidence_ids"])
     assert SCOPE in client.get("/api/v1/analyses/" + task_id + "/notes").text

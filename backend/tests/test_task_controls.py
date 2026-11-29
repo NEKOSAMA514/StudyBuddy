@@ -81,7 +81,7 @@ def test_old_task_rejoins_mixed_queue_and_remains_current_after_restart(client, 
     assert listed[0]['latest_task']['id'] == max(first, second)
 
 
-@pytest.mark.parametrize("pause_at", ["ocr", "outline", "chapters", "overview"])
+@pytest.mark.parametrize("pause_at", ["ocr", "outline", "global_outline", "chapters", "overview"])
 def test_resume_reuses_checkpoints_and_keeps_snapshot(client, app, video_file, monkeypatch, pause_at):
     video = upload(client, video_file)
     with app.state.sessions.begin() as session:
@@ -92,7 +92,7 @@ def test_resume_reuses_checkpoints_and_keeps_snapshot(client, app, video_file, m
     with app.state.sessions.begin() as session:
         task = session.get(Task, task_id)
         task.config = {**task.config, "extract_version": LEGACY_EXTRACT_VERSION, "frame_interval": 15}
-    counts = {"ocr": 0, "outline": 0, "chapters": 0, "overview": 0}
+    counts = {"ocr": 0, "outline": 0, "global_outline": 0, "chapters": 0, "overview": 0}
     models = []
 
     def stop(stage):
@@ -130,12 +130,12 @@ def test_resume_reuses_checkpoints_and_keeps_snapshot(client, app, video_file, m
     assert state["progress"]["percent"] > 0
     assert client.get(f'/api/v1/videos/{video["id"]}/transcript', params={"task_id": task_id}).status_code == 200
     if pause_at == "ocr":
-        assert counts == {"ocr": 1, "outline": 0, "chapters": 0, "overview": 0}
+        assert counts == {"ocr": 1, "outline": 0, "global_outline": 0, "chapters": 0, "overview": 0}
     pipeline.get_settings = lambda snapshot=replace(pipeline.get_settings(), llm_model="changed/default", summary_prompt="Changed prompt"): snapshot
     assert client.post(f'/api/v1/tasks/{task_id}/resume').status_code == 202
     pipeline.run(task_id)
     assert client.get(f'/api/v1/tasks/{task_id}').json()["status"] == "succeeded"
-    assert counts == {"ocr": 24, "outline": 1, "chapters": 1, "overview": 1}
+    assert counts == {"ocr": 24, "outline": 1, "global_outline": 1, "chapters": 1, "overview": 1}
     assert all(model == original for model in models)
     assert client.post(f'/api/v1/tasks/{task_id}/stop').status_code == 409
     assert client.post(f'/api/v1/tasks/{task_id}/resume').status_code == 409
