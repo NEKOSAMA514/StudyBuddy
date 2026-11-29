@@ -38,8 +38,7 @@ def analysis_preview(video, folder, config, settings):
             if item["text"].strip():
                 evidence.append({"id": f"{video.id}-{signature}-speech-{index}", "kind": "speech",
                     "start_seconds": start, "end_seconds": min(end, video.duration), "text": item["text"],
-                    "image_name": None, "confidence": None,
-                    **({"speaker": item["speaker"]} if settings.note_style == "detailed" and item.get("speaker") else {})})
+                    "image_name": None, "confidence": None})
         recognition_signature = ocr_cache_signature(config)
         if uses_line_ocr(config):
             rows = json.loads(line_ocr_cache_path(folder, recognition_signature).read_text("utf-8"))

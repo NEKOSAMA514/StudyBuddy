@@ -30,8 +30,7 @@ def evidence_request_text(item):
 
 def timed_source_line(item):
     kind = "画面" if item["kind"] == "frame" else "语音"
-    speaker = f" | {item['speaker']}" if item.get("speaker") else ""
-    return f"[{item['start_seconds']}–{item['end_seconds']} | {kind}{speaker}] {quote_source_text(item)}"
+    return f"[{item['start_seconds']}–{item['end_seconds']} | {kind}] {quote_source_text(item)}"
 
 
 def timed_source_text(records):

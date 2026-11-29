@@ -176,11 +176,11 @@ def test_subtitle_end_to_end_timed_sources_dedup_exports_and_resume(client, app,
                 if operation == "outline":
                     frame_text = "TCP 慢启动:拥塞窗口增长"
                     assert sent["evidence"].splitlines() == [
-                        f"[0.0–0.0 | 画面] {frame_text}", f"[0.0–1.5 | 语音 | 讲师] {subtitle}",
+                        f"[0.0–0.0 | 画面] {frame_text}", f"[0.0–1.5 | 语音] {subtitle}",
                         f"[1.0–1.0 | 画面] {frame_text}"]
                 else:
                     interval, = sent["chapters"][0]["material_ranges"]
-                    assert interval["primary"].splitlines() == [f"[E2] [0.0–1.5 | 语音 | 讲师] {subtitle}"]
+                    assert interval["primary"].splitlines() == [f"[E2] [0.0–1.5 | 语音] {subtitle}"]
             return await super().generate(operation, payload, validate)
     pipeline.model_factory = DeduplicatedModel
     monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda *args: pytest.fail("字幕不得提取音频"))

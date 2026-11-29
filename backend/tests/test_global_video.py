@@ -65,7 +65,7 @@ def test_oversized_simultaneous_sources_keep_their_own_time_speaker_and_original
         calls.append((op, sent))
         if op == "extract":
             interval, = sent["chapter"]["material_ranges"]
-            assert "[0.125–2.2 | 语音 | 甲]" in interval["primary"]
+            assert "[0.125–2.2 | 语音]" in interval["primary"]
             assert "Fe²⁺" not in interval["primary"]
             return validate({"facts": [{"text": "保留步骤。"}], "issues": []})
         return await original_generate(op, payload, validate)
@@ -73,7 +73,7 @@ def test_oversized_simultaneous_sources_keep_their_own_time_speaker_and_original
     flow.model.generate = generate
     _, items = asyncio.run(flow.collect_local_items())
     assert len(calls) > 2 and calls[-1][0] == "outline"
-    assert "[0.125–2.2 | 语音 | 甲] 保留步骤。" in calls[-1][1]["evidence"]
+    assert "[0.125–2.2 | 语音] 保留步骤。" in calls[-1][1]["evidence"]
     assert "[0.125–1.1 | 画面] Fe²⁺ + SCN⁻" in calls[-1][1]["evidence"]
     assert items[0]["evidence_ids"] == ["raw-frame", "raw-speech"]
     assert flow.original["E2"]["text"] == sources[0]["text"]

@@ -47,9 +47,9 @@ def test_global_body_sends_only_owned_ranges_and_their_local_context(tmp_path):
     assert "New_S1" not in messages[0]["content"]
     assert "无关间隔材料" not in messages[-1]["content"]
     first, later = json.loads(messages[-1]["content"])["chapters"][0]["material_ranges"]
-    assert first["primary"] == "[E1] [0.125–2.5 | 语音 | 甲] 甲说明第一个问题。\n[E2] [10–11 | 画面] Fe²⁺ + SCN⁻\n0.01mL\n"
+    assert first["primary"] == "[E1] [0.125–2.5 | 语音] 甲说明第一个问题。\n[E2] [10–11 | 画面] Fe²⁺ + SCN⁻\n0.01mL\n"
     assert first["context"] == ""
-    assert later["primary"] == "[E5] [195–205 | 画面] 章首仍可见的实验图\n[E6] [200–205 | 语音 | 乙] 乙补充条件和例外。\n"
+    assert later["primary"] == "[E5] [195–205 | 画面] 章首仍可见的实验图\n[E6] [200–205 | 语音] 乙补充条件和例外。\n"
     assert later["context"] == "[160–161 | 语音] 用于了解前情\n"
 
 

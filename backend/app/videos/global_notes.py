@@ -7,7 +7,7 @@ from time import monotonic
 
 from ..errors import AppError
 from ..util.json_io import atomic_json
-from .detailed import DetailedVideoGeneration
+from .segment_planning import SegmentPlanning
 from .global_material import build_final_chapters
 from .global_planning import LocalOutline, configure_global_model, global_inputs, validate_global_plan
 from .model_input import timed_source_characters
@@ -16,7 +16,7 @@ from .segments import SegmentPlan
 from .versions import GLOBAL_FLOW_VERSION, digest, global_prompt_version
 
 
-class GlobalVideoGeneration(DetailedVideoGeneration):
+class GlobalVideoGeneration(SegmentPlanning):
     checkpoint_version = 5
 
     def __init__(self, *args, global_input_limit=None, **kwargs):
@@ -45,43 +45,6 @@ class GlobalVideoGeneration(DetailedVideoGeneration):
         if any(a >= b for a, b in pairwise(starts)):
             raise ValueError("局部单元起点必须严格递增，同一时刻的记录共同归属")
         return outline
-
-    async def local_outline(self, primary, previous):
-        payload = {"timed_sources": True, "evidence": primary, "context": previous}
-        extracted = set()
-        while not self.fits("outline", payload):
-            # 同一时刻不能再切段。按来源分别压缩，防止把同期画面或其他人的回答标成第一位说话人的话。
-            if primary[0]["start_seconds"] != primary[-1]["start_seconds"]:
-                raise AppError("model_input_budget", "局部整理材料超过输入上限，请提高输入预算。")
-            evidence = payload["evidence"]
-            index = max(range(len(evidence)), key=lambda i: len(evidence[i]["text"]))
-            source = evidence[index]
-            field = "facts" if source["id"] in extracted else "primary"
-
-            def make(records):
-                interval = {"range_id": source["id"], "start_seconds": source["start_seconds"],
-                            "end_seconds": source["end_seconds"], "context": [], field: records}
-                return {"chapter": {"chapter_id": "local", "title": "局部资料", "core_question": "此处有哪些观点和依据？",
-                                    "topics": [], "material_ranges": [interval]}}
-
-            records = [{"text": source["text"]}] if field == "facts" else [source]
-            groups = self.batches("extract", records, make)
-            values = await self.pool([("extract", make(group)) for group in groups])
-            short = "\n".join(fact["text"] for value in values for fact in value["facts"])
-            if not short or len(short) >= len(source["text"]):
-                raise AppError("model_input_budget", "同一时间点的超长材料提取后仍超限，检查点已保留。")
-            payload["evidence"] = [*evidence[:index], {**source, "text": short}, *evidence[index + 1:]]
-            extracted.add(source["id"])
-        return (await self.pool([("outline", payload)]))[0]
-
-    @staticmethod
-    def local_outline_room(model, input_limit, title="", context="", content_type=None):
-        payload = {"timed_sources": True, "evidence": [], "context": context}
-        if title:
-            payload["video_title"] = title
-        if content_type:
-            payload["content_type"] = content_type
-        return input_limit - model.repair_input_reserve - model.input_characters("outline", payload)
 
     async def collect_local_items(self):
         evidence = self.all_evidence
