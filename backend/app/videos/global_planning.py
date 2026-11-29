@@ -95,4 +95,10 @@ def global_inputs(guides, items):
 def configure_global_model(model):
     model.schemas = {**SCHEMAS, "outline": LocalOutline, "global_outline": GlobalOutline}
     model.instructions = {**VIDEO_INSTRUCTIONS, "outline": LOCAL_INSTRUCTION, "global_outline": GLOBAL_INSTRUCTION,
-                          "chapters": GLOBAL_CHAPTER_INSTRUCTION, "extract": GLOBAL_EXTRACT_INSTRUCTION}
+                          "chapters": GLOBAL_CHAPTER_INSTRUCTION, "extract": GLOBAL_EXTRACT_INSTRUCTION,
+                          "overview": GLOBAL_OVERVIEW_INSTRUCTION}
+
+
+GLOBAL_OVERVIEW_INSTRUCTION = """依据按阅读顺序排列的 chapter_summaries 生成 title、tags 和 overview_paragraphs。
+从每章的标题、核心问题和正文摘要中提炼全片结论，说明最重要的跨章关系及其依据。长片分批汇总时沿用输入摘要的顺序。
+沿用已确定的 content_type。概览写一至两段，避免逐章复述或添加材料之外的点评。标题概括主题，标签有代表性且不重复。"""

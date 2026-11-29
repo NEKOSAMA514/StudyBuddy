@@ -105,3 +105,21 @@ class GlobalVideoGeneration(DetailedVideoGeneration):
                 plan = (await self.pool([("global_outline", payload)]))[0]
                 return [{**chapter, "chapter_id": f"C{i}"} for i, chapter in enumerate(plan["chapters"], 1)]
         raise AppError("global_input_budget", "全部局部资料已保存。请提高原模型连接的输入上限，然后重试此任务。")
+
+    async def chapter_overview(self, chapters, drafts):
+        records = [{"title": chapter["title"], "core_question": chapter["core_question"], "text": draft["summary"]}
+                   for chapter, draft in zip(chapters, drafts, strict=True)]
+
+        def payload(items):
+            return {"chapter_summaries": [{**{k: v for k, v in item.items() if k != "text"}, "summary": item["text"]}
+                                          for item in items]}
+
+        while not self.fits("overview", payload(records)):
+            before = self.model.input_characters("overview", self.input_payload("overview", payload(records)))
+            batches = self.batches("overview", records, payload)
+            parts = await self.pool([("overview", payload(group)) for group in batches])
+            records = [{"text": "\n\n".join(part["overview_paragraphs"])} for part in parts]
+            after = self.model.input_characters("overview", self.input_payload("overview", payload(records)))
+            if after >= before:
+                raise AppError("model_input_budget", "概览分批汇总后仍超限，全部章节正文已保存。")
+        return (await self.pool([("overview", payload(records))]))[0]
