@@ -7,6 +7,7 @@ from pydantic import Field, field_validator
 
 from ..analysis.content_types import CONTENT_TYPES, complete_content_type
 from ..analysis.schemas import Record
+from .global_material import GLOBAL_CHAPTER_INSTRUCTION, GLOBAL_EXTRACT_INSTRUCTION
 from .prompts import VIDEO_INSTRUCTIONS
 from .schemas import SCHEMAS
 
@@ -93,4 +94,5 @@ def global_inputs(guides, items):
 
 def configure_global_model(model):
     model.schemas = {**SCHEMAS, "outline": LocalOutline, "global_outline": GlobalOutline}
-    model.instructions = {**VIDEO_INSTRUCTIONS, "outline": LOCAL_INSTRUCTION, "global_outline": GLOBAL_INSTRUCTION}
+    model.instructions = {**VIDEO_INSTRUCTIONS, "outline": LOCAL_INSTRUCTION, "global_outline": GLOBAL_INSTRUCTION,
+                          "chapters": GLOBAL_CHAPTER_INSTRUCTION, "extract": GLOBAL_EXTRACT_INSTRUCTION}

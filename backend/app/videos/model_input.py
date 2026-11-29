@@ -334,7 +334,7 @@ def _chapter_frame_texts(items, speech_blocks, seen_frames, clipped_lines):
             if repeated:
                 text = _join_ocr_parts((row, part) for row, part in parts if part.strip() not in repeated).strip("\n")
         if text.strip():
-            yield item, ocr_request_text(text)
+            yield item, text
 
 
 def _pack_chapter_primary(records, sources, seen_frames, clipped_lines):
@@ -360,7 +360,7 @@ def _pack_chapter_primary(records, sources, seen_frames, clipped_lines):
         anchor = item["id"]
         if index >= 0 and start <= timed_speech[index]["end_seconds"]:
             anchor = timed_speech[index]["id"]
-        frames_at[anchor].append(f"> [{identifier}] {text}")
+        frames_at[anchor].append(f"> [{identifier}] {ocr_request_text(text)}")
 
     lines, spoken = [], []
     for item in items:
@@ -397,7 +397,7 @@ def split_chapter_context(chapter):
 def _chapter_context_text(records, seen_frames, clipped_lines):
     items = sorted(records, key=_start_order)
     speech = [item for item in items if item["kind"] == "speech" and item["text"].strip()]
-    frames = {item["id"]: text for item, text in _chapter_frame_texts(
+    frames = {item["id"]: ocr_request_text(text) for item, text in _chapter_frame_texts(
         items, _speech_blocks(speech), seen_frames, clipped_lines)}
     parts, previous_kind = [], None
     for item in items:
@@ -423,3 +423,18 @@ def pack_chapter_material(chapter):
     if "context" in chapter:
         sent["context"] = _chapter_context_text(preceding, seen_frames, clipped_lines)
     return sent, sources
+
+
+def pack_timed_evidence(records, seen_frames, clipped_lines, *, cite=False):
+    """保留每条证据时间与 OCR 行结构，复用正文的语音和画面去重。"""
+    items = sorted(records, key=_start_order)
+    speech = [item for item in items if item["kind"] == "speech" and item["text"].strip()]
+    frames = {item["id"]: text for item, text in _chapter_frame_texts(
+        items, _speech_blocks(speech), seen_frames, clipped_lines)}
+    lines = []
+    for item in items:
+        text = frames.pop(item["id"], "") if item["kind"] == "frame" else item["text"]
+        if text.strip():
+            prefix = f"[{item['id']}] " if cite else ""
+            lines.append(prefix + timed_source_line({**item, "text": text}) + "\n")
+    return "".join(lines)

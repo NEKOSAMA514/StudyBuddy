@@ -7,6 +7,7 @@ from .prompts import SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_RU
 from .schemas import SCHEMAS
 from .model_input import (deduplicate_ocr, evidence_request_text, nearby_speech_ids, outline_source_aliases,
                           pack_chapter_material, quote_source_text, timed_source_text)
+from .global_material import pack_global_chapter
 from .versions import digest
 
 
@@ -19,7 +20,10 @@ class ModelClient(BaseModelClient):
 
     def messages(self, operation, payload):
         if operation == "chapters" and "chapters" in payload:
-            payload = {**payload, "chapters": [pack_chapter_material(chapter)[0] for chapter in payload["chapters"]]}
+            payload = {**payload, "chapters": [pack_global_chapter(chapter) if "material_ranges" in chapter
+                                               else pack_chapter_material(chapter)[0] for chapter in payload["chapters"]]}
+        elif operation == "extract" and "material_ranges" in payload.get("chapter", {}):
+            payload = {**payload, "chapter": pack_global_chapter(payload["chapter"])}
         elif operation != "outline":
             payload = deduplicate_ocr(payload)
         if operation in {"extract", "concise"}:
@@ -38,7 +42,7 @@ class ModelClient(BaseModelClient):
                             record["nearby_speech_id"] = links[item["id"]]
                         sent[key].append(record)
                 return sent
-            if operation == "extract" and "chapter" in payload:
+            if operation == "extract" and "chapter" in payload and "material_ranges" not in payload["chapter"]:
                 payload = {**payload, "chapter": compact(payload["chapter"])}
             elif operation == "concise":
                 payload = compact(payload)

@@ -16,6 +16,7 @@ from ..analysis.schemas import SourceIssue
 from ..analysis.budgets import OUTPUT_TOKENS, MAX_BATCH_CHAPTERS
 from ..analysis.markdown import validate_markdown
 from .model_input import find_source_quote, outline_source_aliases, pack_chapter_material, split_chapter_context
+from .global_material import extract_fact_sources
 from .segments import FLOW_VERSION, SegmentPlan, preceding_context, outline_overhead
 from ..errors import AppError, TaskPaused
 
@@ -157,7 +158,7 @@ class DetailedVideoGeneration:
                 raise ValueError("chapter_ids_must_match_request_order")
             for request, chapter in zip(payload["chapters"], value["chapters"]):
                 validate_markdown(chapter["markdown"])
-                if chapter["issues"]:
+                if chapter["issues"] and "material_ranges" not in request:
                     _, sources = pack_chapter_material(request)
                     for issue in chapter["issues"]:
                         identifiers = []
@@ -447,6 +448,23 @@ class DetailedVideoGeneration:
         def extracting(chapter, requests, previous=None):
             rounds[chapter["chapter_id"]] = (chapter, [self.path(*job) for job in requests], {}, previous)
             return requests
+        def range_requests(chapter, field):
+            base = {key: chapter[key] for key in ("chapter_id", "title", "core_question", "topics")}
+            if clips := chapter_clips.get(chapter["chapter_id"]):
+                base["clipped_lines"] = clips
+            requests = []
+            for interval in chapter["material_ranges"]:
+                if not interval[field]:
+                    continue
+                interval_base = {key: value for key, value in interval.items() if key not in {"primary", "facts"}}
+
+                def make(items):
+                    return {"video_summary": video_summary,
+                            "chapter": {**base, "material_ranges": [{**interval_base, field: items}]}}
+
+                requests.extend(("extract", make(group)) for group in self.batches("extract", interval[field], make))
+            return requests
+
         def received(job, value):
             if job[0] == "chapters":
                 changed = False
@@ -462,6 +480,9 @@ class DetailedVideoGeneration:
             if state is None or key not in state[1]:
                 return []
             chapter, paths, values, previous = state
+            if "material_ranges" in chapter:
+                interval = job[1]["chapter"]["material_ranges"][0]
+                value = extract_fact_sources(interval, value)
             values[key] = value
             if any(path not in values for path in paths):
                 return []
@@ -469,6 +490,15 @@ class DetailedVideoGeneration:
             reduced = {key: value for key, value in chapter.items() if key != "primary"}
             reduced.update(facts=[fact for path in paths for fact in values[path]["facts"]],
                            issues=[*chapter.get("issues", []), *[issue for path in paths for issue in values[path]["issues"]]])
+            if "material_ranges" in chapter:
+                by_range = {}
+                for path in paths:
+                    by_range.setdefault(values[path]["range_id"], []).extend(values[path]["facts"])
+                reduced["material_ranges"] = [
+                    {**{key: value for key, value in interval.items() if key != "primary"},
+                     "facts": by_range.get(interval["range_id"], [])}
+                    for interval in chapter["material_ranges"]
+                ]
             estimate = self.model.input_characters("chapters", self.input_payload("chapters", payload([reduced])))
             if previous is not None and estimate >= previous:
                 raise AppError("model_input_budget", "章节信息仍超过预算，已保存检查点，请增大输入预算后重试。")
@@ -476,6 +506,8 @@ class DetailedVideoGeneration:
                 return [("chapters", payload([reduced]))]
             if not reduced["facts"]:
                 raise AppError("model_input_budget", "章节信息仍超过预算，已保存检查点，请增大输入预算后重试。")
+            if "material_ranges" in reduced:
+                return extracting(reduced, range_requests(reduced, "facts"), estimate)
             make = lambda items: {"video_summary": video_summary, "chapter": {**reduced, "facts": items}}
             groups = self.batches("extract", reduced["facts"], make)
             return extracting(reduced, [("extract", make(group)) for group in groups], estimate)
@@ -493,6 +525,9 @@ class DetailedVideoGeneration:
                 small.append(chapter)
             else:
                 flush()
+                if "material_ranges" in chapter:
+                    jobs.extend(extracting(chapter, range_requests(chapter, "primary")))
+                    continue
                 make = lambda items, c=chapter: {"video_summary": video_summary, "chapter": {**c, "primary": items, "context":
                     preceding_context(self.all_evidence, items[0]["start_seconds"]) if items else c["context"]}}
                 groups = self.batches("extract", chapter["primary"], make)
@@ -534,7 +569,8 @@ class DetailedVideoGeneration:
         issues, repairs = [], []
         for chapter, draft in zip(chapters, drafts):
             primary = {item["id"] for item in chapter["primary"]}
-            crossing, _ = split_chapter_context(chapter)
+            ranges = chapter.get("material_ranges", [chapter])
+            crossing = [item for interval in ranges for item in split_chapter_context(interval)[0]]
             citable = primary | {item["id"] for item in crossing}
             allowed = primary | {item["id"] for item in chapter["context"]}
             for raw in draft["issues"]:
@@ -575,9 +611,16 @@ class DetailedVideoGeneration:
                 self.diagnostic("issue_quote_repair_failed", "辅助引文修正未完成，保留正文并降级处理存疑项。",
                                 error_code=getattr(exc, "code", "invalid_model_output"))
         cleaned, seen = [], set()
+        ranged_chapters = {chapter["chapter_id"] for chapter in chapters if "material_ranges" in chapter}
         for issue in issues:
             quote = issue.get("quote")
-            invalid = quote and find_source_quote(quote, (self.original[i] for i in issue["evidence_ids"])) is None
+            if quote and issue["chapter_id"] in ranged_chapters:
+                matches = [i for i in issue["evidence_ids"] if find_source_quote(quote, (self.original[i],))]
+                invalid = not matches
+                if matches:
+                    issue["evidence_ids"] = matches
+            else:
+                invalid = quote and find_source_quote(quote, (self.original[i] for i in issue["evidence_ids"])) is None
             if invalid or not quote:
                 if not issue["critical"]:
                     continue
