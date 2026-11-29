@@ -1,4 +1,5 @@
 """详尽视频的预算分段、资料整理与原文定位。"""
+from dataclasses import replace
 from typing import Annotated
 from pydantic import Field, field_validator
 
@@ -7,6 +8,7 @@ from ..analysis.schemas import Record
 from ..errors import AppError
 from ..util.json_io import atomic_json
 from .detailed import DetailedVideoGeneration
+from .global_planning import SEGMENT_GLOBAL_INSTRUCTION, SegmentGlobalOutline, segment_inputs, validate_segment_plan
 from .model_input import timed_source_characters
 from .segments import SegmentPlan
 
@@ -34,12 +36,16 @@ topic_suggestions 列出本段支持的视频主题建议。content_type_suggest
 class SegmentPlanning(DetailedVideoGeneration):
     checkpoint_version = 5
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, global_input_limit=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.model.schemas = {**self.model.schemas, "outline": SegmentSummary}
-        self.model.instructions = {**self.model.instructions, "outline": SEGMENT_INSTRUCTION}
+        self.global_input_limit = global_input_limit
+        self.model.schemas = {**self.model.schemas, "outline": SegmentSummary, "global_outline": SegmentGlobalOutline}
+        self.model.instructions = {**self.model.instructions, "outline": SEGMENT_INSTRUCTION,
+                                   "global_outline": SEGMENT_GLOBAL_INSTRUCTION}
 
     def validate(self, operation, payload, value):
+        if operation == "global_outline":
+            return validate_segment_plan(value, payload["segments"])
         if operation == "outline":
             return SegmentSummary.model_validate(value).model_dump()
         return super().validate(operation, payload, value)
@@ -102,3 +108,20 @@ class SegmentPlanning(DetailedVideoGeneration):
             previous, start = summary["video_summary"], end
         self.update(f"planning:{len(segments)}/{len(segments)}")
         return segments
+
+    async def plan_segments(self, segments):
+        self.update("global_planning")
+        settings, model_settings = self.settings, self.model.settings
+        if self.global_input_limit and self.global_input_limit > settings.llm_input_text_limit:
+            self.settings = self.model.settings = replace(settings, llm_input_text_limit=self.global_input_limit)
+        try:
+            for payload in segment_inputs(segments):
+                if self.video_title:
+                    payload["video_title"] = self.video_title
+                if self.fits("global_outline", payload):
+                    plan, = await self.pool([("global_outline", payload)])
+                    return {**plan, "chapters": [{**c, "chapter_id": f"C{i}"}
+                                                 for i, c in enumerate(plan["chapters"], 1)]}
+            raise AppError("global_input_budget", "局部资料已保存。请提高原模型连接的输入上限，然后重试此任务。")
+        finally:
+            self.settings, self.model.settings = settings, model_settings

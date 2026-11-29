@@ -104,3 +104,66 @@ def configure_global_model(model):
 GLOBAL_OVERVIEW_INSTRUCTION = """依据按阅读顺序排列的 chapter_summaries 生成 title、tags 和 overview_paragraphs。
 从每章的标题、核心问题和正文摘要中提炼全片结论，说明最重要的跨章关系及其依据。长片分批汇总时沿用输入摘要的顺序。
 沿用已确定的 content_type。概览写一至两段，避免逐章复述或添加材料之外的点评。标题概括主题，标签有代表性且不重复。"""
+
+
+class SegmentChapter(Record):
+    title: str = Field(min_length=1)
+    core_question: str = Field(min_length=1)
+    topics: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    source_segment_refs: list[str] = Field(min_length=1)
+
+
+class SegmentGlobalOutline(Record):
+    video_title: str = Field(min_length=1)
+    content_type: str = Field(json_schema_extra={"enum": list(CONTENT_TYPES)})
+    tags: list[Annotated[str, Field(min_length=1)]]
+    overview: str = Field(min_length=1)
+    chapters: list[SegmentChapter] = Field(min_length=1)
+
+    @field_validator("content_type")
+    @classmethod
+    def normalize_type(cls, value):
+        return complete_content_type(value)
+
+
+SEGMENT_GLOBAL_INSTRUCTION = """综合 segments 的全部导览、主题和类型建议，确定整部视频的主题、主要内容类型和阅读顺序。
+每个 ref 表示一个预算处理段。同一段可供多章读取，一章也可引用相隔较远的多段。按具体问题归组，收齐直接相关的主张、
+论据和补充，区分独立问题和不同观点。问答保持题目边界，教程遵循步骤依赖。给出章节标题、核心问题、子主题和
+source_segment_refs。引用本章需要重读的所有处理段；精确回看时间由正文决定。第一段的类型仅是建议。
+video_title 概括全片，tags 列代表主题，overview 用一个简短段落介绍主题、覆盖内容和组织关系，可简述主要结论。
+不要展开案例、条件或细节，也不用逐章复述。"""
+
+
+def validate_segment_plan(value, segments):
+    plan = SegmentGlobalOutline.model_validate(value).model_dump()
+    known = {segment["ref"] for segment in segments}
+    for chapter in plan["chapters"]:
+        refs = chapter["source_segment_refs"]
+        if set(refs) - known or len(set(refs)) != len(refs):
+            raise ValueError("每章的 source_segment_refs 只能引用已有处理段，同一章内不可重复")
+    return plan
+
+
+def segment_inputs(segments):
+    rows = [{k: value for k, value in segment.items() if k not in {"left", "right"}} for segment in segments]
+    yield {"segments": rows}
+    # 只压缩相同表述，保留独有的问题和每段的出处。
+    compact = []
+    for row in rows:
+        clauses = dict.fromkeys(s for s in re.split(r"(?<=[。！？；])", row["video_summary"]) if s)
+        summary = "".join(clauses)
+        topics = [t for t in dict.fromkeys(row["topic_suggestions"]) if t not in summary]
+        compact.append({**row, "video_summary": summary, "topic_suggestions": topics,
+                        "content_type_suggestions": list(dict.fromkeys(row["content_type_suggestions"]))})
+    yield {"segments": compact}
+    # 用前一处原文所在段的引用表示重复导览，所有不同导览均保留一次。
+    first = {}
+    concise = []
+    for row in compact:
+        summary = row["video_summary"]
+        if summary in first:
+            concise.append({**row, "video_summary": f"同 {first[summary]} 的导览"})
+        else:
+            first[summary] = row["ref"]
+            concise.append(row)
+    yield {"segments": concise}
