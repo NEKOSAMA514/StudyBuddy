@@ -72,7 +72,7 @@ def test_clipped_ocr_compacts_only_the_body_and_cites_the_original_line(client, 
             sent = json.loads(self.messages(operation, payload)[-1]["content"])
             requests.append((operation, sent))
             if operation == "chapters":
-                issue = {"kind": "source_issue", "quote": sent_whole, "reason": "需回看", "evidence_ids": ["E1"]}
+                issue = {"kind": "source_issue", "quote": sent_whole, "reason": "需回看", "source_seconds": .25}
                 payload = {**payload, "chapters": [{**payload["chapters"][0], "issues": [issue]}]}
             return await super().generate(operation, payload, validate)
 
@@ -86,7 +86,7 @@ def test_clipped_ocr_compacts_only_the_body_and_cites_the_original_line(client, 
         [f"[0.75–0.75 | 画面] {part}", "Grok", f"[1.5–1.5 | 画面] {sent_whole}"] for _ in range(2)]
     assert [payload["chapters"][0]["material_ranges"][0]["primary"].splitlines()
             for operation, payload in requests if operation == "chapters"] == [
-        [f"[E1] [0.25–0.25 | 画面] {sent_whole}", "[E2] [0.75–0.75 | 画面] Grok"] for _ in range(2)]
+        [f"[0.25–0.25 | 画面] {sent_whole}", "[0.75–0.75 | 画面] Grok"] for _ in range(2)]
     exported = client.get(f'/api/v1/videos/{video["id"]}/transcript?task_id={new_task}&format=json').json()
     assert [frame["text"] for frame in exported["frames"]] == [whole, f"{part}\nGrok", whole]
     result = client.get(f"/api/v1/analyses/{new_task}").json()

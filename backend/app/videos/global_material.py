@@ -1,75 +1,98 @@
 """详尽正文按实际回看范围取原文，保留跨范围章节的证据归属。"""
-from .model_input import pack_timed_evidence, split_chapter_context
+from .model_input import compact_timed_records, timed_source_text
 from .prompts import CHAPTER_CITATIONS, CHAPTER_CONTEXT, CHAPTER_MATERIAL, EXTRACT_MATERIAL, VIDEO_INSTRUCTIONS
 from .segments import preceding_context
 
 
-RANGE_MATERIAL = """material_ranges按原片顺序列出本章负责的各个回看范围，可能相隔甚远。每个范围的primary有证据编号、真实起止秒、来源类型及已有说话人；同一范围的facts由该范围原文提取。用时间关联画面与语音，保留不同说话人的归属。"""
-RANGE_CONTEXT = """每个范围的context取该范围开始前一分钟，只辅助理解和衔接。primary开头可能包含范围开始时仍可见的画面。只将本章各范围的新增内容写入正文，不补写间隔里的材料。"""
+RANGE_MATERIAL = """material_ranges 是本章可读取的处理段。按核心问题筛选相关原文和同期画面。
+其他章节也可读取相同处理段；间隔中的无关讨论必须跳过。context 仅作前文，不作为可选范围。"""
+RANGE_CONTEXT = """用实际使用的材料确定回看范围。在 chapter 标记后另起一行写
+<!-- ranges:[{"segment_ref":"P01","first":1.25,"last":3.5}] -->
+每个回看入口应覆盖可独立观看的一段完整问答、论证、步骤演示或事件经过，保留理解它所需的铺垫与收束。
+零散引语或一句相关的话可用于补充正文或存疑定位，不单设回看入口；同一完整讨论中的短暂插话无需拆开。
+只有另一处形成了可独立观看的完整片段才另列范围。不要把两处之间的无关讨论并入同一范围。
+first 和 last 分别复制同一处理段首条和末条相关原文的起始秒，包含两端。完整片段恰好只有一条材料时两值可相等。
+facts 使用其 first、last 定位。独立的非连续片段分开列出，每章至少一个范围。"""
+ISSUE_TIME = """存疑只摘取连续原文，用 source_seconds 指出该条原文的起始秒。已有 issues 的短编号可沿用。"""
 GLOBAL_CHAPTER_INSTRUCTION = (VIDEO_INSTRUCTIONS["chapters"]
     .replace(CHAPTER_MATERIAL, RANGE_MATERIAL)
     .replace(CHAPTER_CONTEXT, RANGE_CONTEXT)
-    .replace(CHAPTER_CITATIONS, "证据编号只用于存疑项。evidence_ids填本章primary内真实的E编号或已有issues的证据编号。facts不是连续原文。")
-    .replace('"New_S1"', '"E1"'))
-GLOBAL_EXTRACT_INSTRUCTION = VIDEO_INSTRUCTIONS["extract"].replace(
-    EXTRACT_MATERIAL, RANGE_MATERIAL + "\n" + RANGE_CONTEXT + """
-如有video_summary，用它理解主线与重点，不作为事实依据。material_ranges只含一条范围，从该范围primary或facts中提取。
-若没有material_ranges，则是局部整理的超长材料预提取，读取顶层primary或facts。存疑项只引用实际原文的E编号；已有facts可以进一步压缩，不将其当作连续原文。""")
+    .replace(CHAPTER_CITATIONS, ISSUE_TIME)
+    .replace('"evidence_ids":["New_S1"]', '"source_seconds":1.25'))
+GLOBAL_EXTRACT_INSTRUCTION = VIDEO_INSTRUCTIONS["extract"].replace(EXTRACT_MATERIAL, RANGE_MATERIAL).replace(
+    "每项fact只含text", "每项 fact 给出 text、first、last，后两项复制本条内容涉及的首末原文起始秒。"
+    "提取时保留可独立观看的论证、问答或操作的上下文，区分完整片段与零散佐证。处理已有 facts 时沿用其真实边界；中间有无关讨论须拆成不同 facts。局部整理的预提取只需 text"
+).replace("evidence_ids绑定来源", ISSUE_TIME)
 
 
-def build_final_chapters(plan, items, all_evidence, original):
-    local = {item["id"]: item for item in items}
-    primary_by_id = {original[item["id"]]["id"]: item for item in all_evidence}
+def build_final_chapters(plan, segments, evidence, clipped_lines=None):
+    material = {}
+    for segment in segments:
+        start, end = segment["start_seconds"], segment["end_seconds"]
+        ref = segment["ref"]
+        primary = evidence[segment["left"]:segment["right"]]
+        material[ref] = {"range_id": ref, "start_seconds": start, "end_seconds": end,
+                         "primary": compact_timed_records(primary, clipped_lines or {}),
+                         "context": preceding_context(evidence, start)}
     chapters = []
     for chapter in plan:
-        ranges = []
-        for unit in sorted((local[identifier] for identifier in chapter["local_item_ids"]),
-                           key=lambda item: item["start_seconds"]):
-            start, end = unit["start_seconds"], unit["end_seconds"]
-            primary = [primary_by_id[identifier] for identifier in unit["evidence_ids"]]
-            if ranges and ranges[-1]["end_seconds"] == start:
-                ranges[-1]["end_seconds"] = end
-                ranges[-1]["primary"].extend(primary)
-            else:
-                ranges.append({"range_id": f"R{len(ranges) + 1}", "start_seconds": start, "end_seconds": end,
-                               "primary": primary, "context": preceding_context(all_evidence, start)})
-        time_ranges = [{"start_seconds": interval["start_seconds"], "end_seconds": interval["end_seconds"],
-                        "timestamp_basis": "speech" if any(item["kind"] == "speech" for item in interval["primary"])
-                        else "frame"} for interval in ranges]
-        primary = [item for interval in ranges for item in interval["primary"]]
-        context = {item["id"]: item for interval in ranges for item in interval["context"]}
-        chapters.append({**chapter, "time_ranges": time_ranges, "material_ranges": ranges,
-                         "primary": primary, "context": list(context.values())})
+        ranges = sorted((material[ref] for ref in chapter["source_segment_refs"]), key=lambda r: r["start_seconds"])
+        chapters.append({**chapter, "material_ranges": ranges, "primary": [e for r in ranges for e in r["primary"]],
+                         "context": list({e["id"]: e for r in ranges for e in r["context"]}.values())})
     return chapters
 
 
 def pack_global_chapter(chapter):
     packed = {key: chapter[key] for key in ("chapter_id", "title", "core_question", "topics", "issues") if key in chapter}
     packed["material_ranges"] = []
-    clipped_lines = chapter.get("clipped_lines", {})
     for interval in chapter["material_ranges"]:
         sent = {key: interval[key] for key in ("range_id", "start_seconds", "end_seconds")}
-        seen_frames = set()
         if "facts" in interval:
-            sent["facts"] = interval["facts"]
-            preceding = interval["context"]
+            sent["facts"] = [{k: v for k, v in fact.items() if k != "evidence_ids"} for fact in interval["facts"]]
         else:
-            crossing, preceding = split_chapter_context(interval)
-            sent["primary"] = pack_timed_evidence([*crossing, *interval["primary"]], seen_frames, clipped_lines, cite=True)
-        sent["context"] = pack_timed_evidence(preceding, seen_frames, clipped_lines)
+            sent["primary"] = timed_source_text(interval["primary"])
+        sent["context"] = timed_source_text(interval["context"])
         packed["material_ranges"].append(sent)
     return packed
 
 
-def extract_fact_sources(interval, value):
+def interval_sources(interval, first, last):
+    """仅允许复制当前输入中的真实起点；多轮提取也必须保留这些锚点。"""
     if "facts" in interval:
-        ids = list(dict.fromkeys(identifier for fact in interval["facts"] for identifier in fact["evidence_ids"]))
+        rows = [(f["first"], f["last"], f["evidence_ids"]) for f in interval["facts"]]
     else:
-        crossing, _ = split_chapter_context(interval)
-        ids = list(dict.fromkeys(item["id"] for item in [*crossing, *interval["primary"]]))
-    allowed = set(ids)
-    issues = [issue for issue in value["issues"]
-              if (identifiers := issue.get("evidence_ids")) and isinstance(identifiers, list)
-              and all(isinstance(identifier, str) and identifier in allowed for identifier in identifiers)]
-    return {"range_id": interval["range_id"], "issues": issues,
-            "facts": [{**fact, "evidence_ids": ids} for fact in value["facts"]]}
+        rows = [(e["start_seconds"], e["start_seconds"], [e["id"]]) for e in interval["primary"]]
+    selected = [(a, b, ids) for a, b, ids in rows if first <= a <= b <= last]
+    if not selected or min(a for a, _, _ in selected) != first or max(b for _, b, _ in selected) != last:
+        raise ValueError("范围须使用当前处理段材料中可见的首末起始秒")
+    return list(dict.fromkeys(i for _, _, ids in selected for i in ids))
+
+
+def extract_fact_sources(interval, value):
+    return {"range_id": interval["range_id"], "issues": value["issues"],
+            "facts": [{**f, "evidence_ids": interval_sources(interval, f["first"], f["last"])} for f in value["facts"]]}
+
+
+def resolve_chapter(chapter, spans):
+    intervals = {r["range_id"]: r for r in chapter["material_ranges"]}
+    material, times = [], []
+    for span in spans:
+        interval = intervals[span["segment_ref"]]
+        records = [e for e in interval["primary"] if span["first"] <= e["start_seconds"] <= span["last"]]
+        end = max(e["end_seconds"] for e in records)
+        # 跨越后续无关材料的长字幕或画面在下一条原文起点截住。
+        following = next((e["start_seconds"] for e in interval["primary"] if e["start_seconds"] > span["last"]), interval["end_seconds"])
+        end = min(end, following)
+        basis = "speech" if any(e["kind"] == "speech" for e in records) else "frame"
+        times.append({"start_seconds": span["first"], "end_seconds": end, "timestamp_basis": basis})
+        material.extend(records)
+    merged = []
+    for span in sorted(times, key=lambda r: r["start_seconds"]):
+        if merged and span["start_seconds"] <= merged[-1]["end_seconds"]:
+            merged[-1]["end_seconds"] = max(merged[-1]["end_seconds"], span["end_seconds"])
+            if span["timestamp_basis"] == "speech":
+                merged[-1]["timestamp_basis"] = "speech"
+        else:
+            merged.append(span.copy())
+    primary = list({e["id"]: e for e in material}.values())
+    return {**chapter, "time_ranges": merged, "primary": primary, "context": [], "material_ranges": []}

@@ -1,36 +1,12 @@
 """详尽视频的预算分段、资料整理与原文定位。"""
 from dataclasses import replace
-from typing import Annotated
-from pydantic import Field, field_validator
 
-from ..analysis.content_types import CONTENT_TYPES
-from ..analysis.schemas import Record
 from ..errors import AppError
 from ..util.json_io import atomic_json
 from .detailed import DetailedVideoGeneration
-from .global_planning import SEGMENT_GLOBAL_INSTRUCTION, SegmentGlobalOutline, segment_inputs, validate_segment_plan
+from .global_planning import SegmentSummary, configure_global_model, segment_inputs, validate_segment_plan
 from .model_input import timed_source_characters
 from .segments import SegmentPlan
-
-
-class SegmentSummary(Record):
-    video_summary: str = Field(min_length=1)
-    topic_suggestions: list[Annotated[str, Field(min_length=1)]]
-    content_type_suggestions: list[Annotated[str, Field(json_schema_extra={"enum": list(CONTENT_TYPES)})]]
-
-    @field_validator("content_type_suggestions")
-    @classmethod
-    def supported_types(cls, values):
-        if any(value not in CONTENT_TYPES for value in values):
-            raise ValueError("内容类型建议须使用给定的类型名称")
-        return values
-
-
-SEGMENT_INSTRUCTION = """整理当前处理段的 evidence，context 只提供上一段导览。合并重复的语音与画面信息，
-用简洁的 video_summary 保留本段各独立问题、主要观点、理由、步骤和有价值的补充，忠实保留原文中明确的归属。
-topic_suggestions 列出本段支持的视频主题建议。content_type_suggestions 从给定名称中选择可能的类型，
-由后续全局规划判断全片主题和类型。只整理本段，不划章或输出时间边界。
-可选类型：""" + "、".join(CONTENT_TYPES)
 
 
 class SegmentPlanning(DetailedVideoGeneration):
@@ -39,9 +15,7 @@ class SegmentPlanning(DetailedVideoGeneration):
     def __init__(self, *args, global_input_limit=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.global_input_limit = global_input_limit
-        self.model.schemas = {**self.model.schemas, "outline": SegmentSummary, "global_outline": SegmentGlobalOutline}
-        self.model.instructions = {**self.model.instructions, "outline": SEGMENT_INSTRUCTION,
-                                   "global_outline": SEGMENT_GLOBAL_INSTRUCTION}
+        configure_global_model(self.model)
 
     def validate(self, operation, payload, value):
         if operation == "global_outline":
@@ -79,12 +53,10 @@ class SegmentPlanning(DetailedVideoGeneration):
         return (await self.pool([("outline", payload)]))[0]
 
     @staticmethod
-    def local_outline_room(model, input_limit, title="", context="", content_type=None):
+    def local_outline_room(model, input_limit, title="", context=""):
         payload = {"timed_sources": True, "evidence": [], "context": context}
         if title:
             payload["video_title"] = title
-        if content_type:
-            payload["content_type"] = content_type
         return input_limit - model.repair_input_reserve - model.input_characters("outline", payload)
 
     async def collect_segments(self):

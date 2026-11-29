@@ -1,5 +1,5 @@
 """视频大纲、结果版本与时间戳依据校验。"""
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 import math
 from pydantic import Field, field_validator
 from ..errors import AppError
@@ -79,6 +79,8 @@ def ground_chapters(chapters, issues, evidence, duration, *, start=0.0, end=None
 
 
 def ground_detailed_result(result, evidence, duration, complete):
+    selective = result.get("range_selection") == "chapter"
+    stop_at = bisect_right if selective else bisect_left
     chapters = result["chapters"]
     primary_ids, chapter_ranges, primary_ends = set(), [], {}
     grounded = []
@@ -86,7 +88,7 @@ def ground_detailed_result(result, evidence, duration, complete):
     for number, chapter in enumerate(chapters, 1):
         ids = chapter["evidence_ids"]
         validate_evidence_timestamps(ids, evidence, duration)
-        if chapter["chapter_id"] != f"C{number}" or len(set(ids)) != len(ids) or primary_ids.intersection(ids):
+        if chapter["chapter_id"] != f"C{number}" or len(set(ids)) != len(ids) or (not selective and primary_ids.intersection(ids)):
             raise AppError("invalid_evidence", "笔记章节编号或主依据重复。")
         ordered = sorted(ids, key=lambda i: evidence[i]["start_seconds"])
         times = [evidence[i]["start_seconds"] for i in ordered]
@@ -99,10 +101,10 @@ def ground_detailed_result(result, evidence, duration, complete):
         for interval in chapter["time_ranges"]:
             left, right = interval.get("start_seconds"), interval.get("end_seconds")
             if (not isinstance(left, (int, float)) or not isinstance(right, (int, float))
-                    or not previous <= left < right <= duration
+                    or not previous <= left <= right <= duration or (not selective and left == right)
                     or interval.get("timestamp_basis") not in {"speech", "frame"}):
                 raise AppError("invalid_timestamp", "笔记章节回看范围无效。")
-            first, stop = bisect_left(times, left), bisect_left(times, right)
+            first, stop = bisect_left(times, left), stop_at(times, right)
             if first != used or stop == first:
                 raise AppError("invalid_evidence", "章节主依据与回看范围不一致。")
             members = ordered[first:stop]
@@ -121,17 +123,18 @@ def ground_detailed_result(result, evidence, duration, complete):
         if used != len(ids):
             raise AppError("invalid_evidence", "章节主依据落在回看范围之外。")
         for span in ranges:
-            first, stop = bisect_left(times, span["start_seconds"]), bisect_left(times, span["end_seconds"])
-            primary_ends.update((i, span["end_seconds"]) for i in ordered[first:stop])
+            first, stop = bisect_left(times, span["start_seconds"]), stop_at(times, span["end_seconds"])
+            primary_ends.update(((chapter["chapter_id"], i), span["end_seconds"]) for i in ordered[first:stop])
         grounded.append({**chapter, "time_ranges": ranges})
         issue_locations[chapter["chapter_id"]] = (set(ids), [span["start_seconds"] for span in ranges])
     previous = 0
-    for left, right in sorted(chapter_ranges):
-        if left < previous or complete and left != previous:
-            raise AppError("invalid_timestamp", "笔记章节回看范围重叠或覆盖不完整。")
-        previous = right
-    if complete and previous != duration:
-        raise AppError("invalid_timestamp", "笔记章节没有覆盖视频末尾。")
+    if not selective:
+        for left, right in sorted(chapter_ranges):
+            if left < previous or complete and left != previous:
+                raise AppError("invalid_timestamp", "笔记章节回看范围重叠或覆盖不完整。")
+            previous = right
+        if complete and previous != duration:
+            raise AppError("invalid_timestamp", "笔记章节没有覆盖视频末尾。")
     if primary_ids != set(result["evidence_ids"]):
         raise AppError("invalid_evidence", "笔记主依据与章节不一致。")
 
@@ -143,7 +146,7 @@ def ground_detailed_result(result, evidence, duration, complete):
         owned, starts = issue_locations.get(issue["chapter_id"], (set(), []))
         citable = bool(owned.intersection(ids))
         for source in sources:
-            if source["id"] in owned:
+            if selective or source["id"] in owned:
                 continue
             left, right = source["start_seconds"], source["end_seconds"]
             if not any(left < start and (left >= start - CONTEXT_SECONDS or right > start - CONTEXT_SECONDS)
@@ -151,12 +154,12 @@ def ground_detailed_result(result, evidence, duration, complete):
                 raise AppError("invalid_evidence", "存疑引用超出本章材料与前文范围。")
             if source["kind"] == "frame" and any(left < start <= right for start in starts):
                 citable = True
-        if not citable or issue.get("quote") and find_source_quote(issue["quote"], sources) is None:
+        if (not selective and not citable) or issue.get("quote") and find_source_quote(issue["quote"], sources) is None:
             raise AppError("invalid_evidence", "存疑原文与对应证据不一致。")
         ranges = []
         for item in sorted(sources, key=lambda source: (source["start_seconds"], source["end_seconds"])):
             left = item["start_seconds"]
-            right = min(item["end_seconds"], primary_ends.get(item["id"], duration))
+            right = min(item["end_seconds"], primary_ends.get((issue["chapter_id"], item["id"]), duration))
             basis = "speech" if item["kind"] == "speech" else "frame"
             if ranges and left <= ranges[-1]["end_seconds"]:
                 ranges[-1]["end_seconds"] = max(right, ranges[-1]["end_seconds"])

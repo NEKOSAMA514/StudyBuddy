@@ -16,16 +16,6 @@ class GlobalModel(FakeModel):
 
     async def generate(self, operation, payload, validate):
         self.operations.append((operation, deepcopy(payload)))
-        if operation == "outline":
-            times = dict.fromkeys(item["start_seconds"] for item in payload["evidence"])
-            return validate({"video_summary": "介绍三个议题", "content_type": CONTENT_TYPES["课程或教材"],
-                             "local_items": [{"topic": "求职" if i != 1 else "独立问题", "summary": f"观点及理由 {i}",
-                                              "start_seconds": t} for i, t in enumerate(times)]})
-        if operation == "global_outline":
-            ids = [row.split(" | ")[0] for row in payload["index"].splitlines()]
-            groups = [ids[::2], ids[1::2]]
-            return validate({"chapters": [{"title": "问题" + group[0], "core_question": "原因", "topics": ["解释"],
-                                           "local_item_ids": group} for group in groups if group]})
         return await super().generate(operation, payload, validate)
 
 
@@ -40,17 +30,17 @@ def make_flow(folder, *, model_type=GlobalModel, settings=None, sources=None, **
 
 def test_ordered_local_sources_and_resume(tmp_path):
     flow = make_flow(tmp_path)
-    guides, items = asyncio.run(flow.collect_local_items())
-    assert len(guides) == 2
-    assert [(i["id"], i["start_seconds"], i["end_seconds"], i["evidence_ids"]) for i in items] == [
-        ("L1", 0, 8, ["a", "b"]), ("L2", 8, 1801, ["c"]), ("L3", 1801, 1810, ["d"])]
-    assert flow.model.operations[1][1]["content_type"] == CONTENT_TYPES["课程或教材"]
+    segments = asyncio.run(flow.collect_segments())
+    assert [(s["ref"], s["start_seconds"], s["end_seconds"], s["left"], s["right"]) for s in segments] == [
+        ("P01", 0, 1801, 0, 3), ("P02", 1801, 1810, 3, 4)]
+    second = flow.model.operations[1][1]
+    assert second["context"] == segments[0]["video_summary"] and "content_type" not in second
     resumed = make_flow(tmp_path)
-    assert asyncio.run(resumed.collect_local_items()) == (guides, items)
+    assert asyncio.run(resumed.collect_segments()) == segments
     assert not resumed.model.operations
 
 
-def test_oversized_simultaneous_sources_keep_their_own_time_speaker_and_original_ids(tmp_path):
+def test_oversized_simultaneous_sources_keep_their_own_time_and_original_text(tmp_path):
     import json
     sources = [{"id": "raw-speech", "kind": "speech", "start_seconds": 0.125, "end_seconds": 2.2,
                 "speaker": "甲", "text": "甲讲解步骤。" * 3500},
@@ -71,61 +61,53 @@ def test_oversized_simultaneous_sources_keep_their_own_time_speaker_and_original
         return await original_generate(op, payload, validate)
 
     flow.model.generate = generate
-    _, items = asyncio.run(flow.collect_local_items())
+    segments = asyncio.run(flow.collect_segments())
     assert len(calls) > 2 and calls[-1][0] == "outline"
     assert "[0.125–2.2 | 语音] 保留步骤。" in calls[-1][1]["evidence"]
     assert "[0.125–1.1 | 画面] Fe²⁺ + SCN⁻" in calls[-1][1]["evidence"]
-    assert items[0]["evidence_ids"] == ["raw-frame", "raw-speech"]
+    assert (segments[0]["left"], segments[0]["right"]) == (0, 2)
     assert flow.original["E2"]["text"] == sources[0]["text"]
 
 
-@pytest.mark.parametrize("times", [[7], [2, 5], [2, 8, 8], [2, 8, 2]])
-def test_reject_invented_or_unsorted_local_times(tmp_path, times):
+def test_global_plan_reuses_checkpoint_and_selects_type(tmp_path):
     flow = make_flow(tmp_path)
-    with pytest.raises(ValueError):
-        flow.validate("outline", {"evidence": flow.evidence}, {
-            "video_summary": "摘要", "content_type": CONTENT_TYPES["课程或教材"],
-            "local_items": [{"start_seconds": s, "topic": "主题", "summary": "说明"} for s in times]})
-
-
-def test_global_plan_reorders_units_once_and_reuses_checkpoint(tmp_path):
-    flow = make_flow(tmp_path)
-    guides, units = asyncio.run(flow.collect_local_items())
-    plan = asyncio.run(flow.plan_chapters(guides, units))
-    assert [(c["chapter_id"], c["local_item_ids"]) for c in plan] == [("C1", ["L1", "L3"]), ("C2", ["L2"])]
+    segments = asyncio.run(flow.collect_segments())
+    plan = asyncio.run(flow.plan_segments(segments))
+    assert [(c["chapter_id"], c["source_segment_refs"]) for c in plan["chapters"]] == [("C1", ["P01"]), ("C2", ["P02"])]
+    assert plan["content_type"] == CONTENT_TYPES["课程或教材"]
     assert [op for op, _ in flow.model.operations] == ["outline", "outline", "global_outline"]
-    assert asyncio.run(flow.plan_chapters(guides, units)) == plan
+    assert asyncio.run(flow.plan_segments(segments)) == plan
     assert len(flow.model.operations) == 3
 
 
-@pytest.mark.parametrize("wrong", [["L1"], ["L1", "L1"], ["L1", "X"], []])
+@pytest.mark.parametrize("wrong", [["P01", "P01"], ["X"], []])
 def test_global_validation_and_real_repair(tmp_path, wrong):
     import json
     flow = make_flow(tmp_path)
-    flow.local_ids = ["L1", "L2"]
     attempts = []
     async def request(operation, messages):
         attempts.append(messages)
-        ids = wrong if len(attempts) == 1 else flow.local_ids
-        return json.dumps({"chapters": [{"title": "章", "core_question": "问题", "topics": ["观点"], "local_item_ids": ids}]})
+        refs = wrong if len(attempts) == 1 else ["P01"]
+        chapter = {"title": "章", "core_question": "问题", "topics": ["观点"], "source_segment_refs": refs}
+        return json.dumps({"video_title": "题目", "content_type": "课程或教材", "tags": [], "overview": "导览",
+                           "chapters": [chapter, chapter]})
     flow.model.stage_request = request
-    payload = {"index": "L1 | 甲\nL2 | 乙"}
+    payload = {"segments": [{"ref": "P01"}]}
     value = asyncio.run(flow.model.generate_stage("global_outline", payload,
                         lambda v: flow.validate("global_outline", payload, v)))
-    assert len(attempts) == 2 and value["chapters"][0]["local_item_ids"] == flow.local_ids
+    assert len(attempts) == 2 and len(value["chapters"]) == 2
 
 
-def test_global_overbudget_keeps_local_checkpoints_without_request(tmp_path):
+def test_overbudget_keeps_segment_checkpoints_without_request(tmp_path):
     from app.errors import AppError
     flow = make_flow(tmp_path)
-    guides, units = asyncio.run(flow.collect_local_items())
-    for item in units:
-        item["summary"] = "保留有区分度的独立观点" * 5000
+    segments = asyncio.run(flow.collect_segments())
+    segments[0]["video_summary"] = "保留有区分度的独立观点" * 5000
     with pytest.raises(AppError) as err:
-        asyncio.run(flow.plan_chapters(guides, units))
+        asyncio.run(flow.plan_segments(segments))
     assert err.value.code == "global_input_budget"
     assert all(op == "outline" for op, _ in flow.model.operations)
-    assert list(tmp_path.glob("blocks-v5-local_items-*.json"))
+    assert list(tmp_path.glob("blocks-v5-segment_summary-*.json"))
 
 
 def test_overview_uses_final_reading_order_and_written_summaries(tmp_path):

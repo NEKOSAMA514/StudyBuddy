@@ -424,16 +424,15 @@ def pack_chapter_material(chapter):
     return sent, sources
 
 
-def pack_timed_evidence(records, seen_frames, clipped_lines, *, cite=False):
+def compact_timed_records(records, clipped_lines):
     """保留每条证据时间与 OCR 行结构，复用正文的语音和画面去重。"""
     items = sorted(records, key=_start_order)
     speech = [item for item in items if item["kind"] == "speech" and item["text"].strip()]
     frames = {item["id"]: text for item, text in _chapter_frame_texts(
-        items, _speech_blocks(speech), seen_frames, clipped_lines)}
-    lines = []
+        items, _speech_blocks(speech), set(), clipped_lines)}
+    result = []
     for item in items:
         text = frames.pop(item["id"], "") if item["kind"] == "frame" else item["text"]
         if text.strip():
-            prefix = f"[{item['id']}] " if cite else ""
-            lines.append(prefix + timed_source_line({**item, "text": text}) + "\n")
-    return "".join(lines)
+            result.append({**item, "text": text})
+    return result

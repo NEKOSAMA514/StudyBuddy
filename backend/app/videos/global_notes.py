@@ -1,107 +1,69 @@
 """详尽 v5：整片规划、逐章保存正文，再汇总概览。"""
 import json
-from bisect import bisect_left
-from dataclasses import replace
-from itertools import pairwise
 from time import monotonic
 
 from ..errors import AppError
 from ..util.json_io import atomic_json
+from .global_material import build_final_chapters, interval_sources, resolve_chapter
+from .global_planning import TimedDraft, TimedExtract
 from .segment_planning import SegmentPlanning
-from .global_material import build_final_chapters
-from .global_planning import LocalOutline, configure_global_model, global_inputs, validate_global_plan
-from .model_input import timed_source_characters
+from .model_input import find_source_quote
 from .schemas import ground_detailed_result
-from .segments import SegmentPlan
 from .versions import GLOBAL_FLOW_VERSION, digest, global_prompt_version
 
 
 class GlobalVideoGeneration(SegmentPlanning):
-    checkpoint_version = 5
-
-    def __init__(self, *args, global_input_limit=None, **kwargs):
+    def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        configure_global_model(self.model)
         self.common.update(flow=GLOBAL_FLOW_VERSION, prompt=global_prompt_version())
-        self.global_input_limit = global_input_limit
-        for item in self.evidence:
-            speaker = self.original[item["id"]].get("speaker")
-            if speaker:
-                item["speaker"] = speaker
+
+    def timed_issues(self, issues, ids):
+        result = []
+        for issue in issues:
+            if "source_seconds" in issue:
+                issue = dict(issue)
+                start = issue.pop("source_seconds")
+                candidates = [i for i in ids if self.original[i]["start_seconds"] == start]
+                matches = [i for i in candidates if find_source_quote(issue.get("quote") or "", [self.original[i]])]
+                issue["evidence_ids"] = matches or candidates
+            result.append(issue)
+        return result
 
     def validate(self, operation, payload, value):
-        if operation == "global_outline":
-            return validate_global_plan(value, self.local_ids)
-        if operation != "outline":
+        if operation == "extract":
+            result = TimedExtract.model_validate(value).model_dump(exclude_none=True)
+            chapter = payload["chapter"]
+            if chapter["chapter_id"] != "local":
+                interval, = chapter["material_ranges"]
+                for fact in result["facts"]:
+                    if "first" not in fact or "last" not in fact:
+                        raise ValueError("提取信息必须保留首末原文起始秒")
+                    interval_sources(interval, fact["first"], fact["last"])
+                ids = ([e["id"] for e in interval["primary"]] if "primary" in interval else
+                       [i for f in interval["facts"] for i in f["evidence_ids"]])
+                result["issues"] = self.timed_issues(result["issues"], ids)
+            return result
+        if operation != "chapters":
             return super().validate(operation, payload, value)
-        outline = LocalOutline.model_validate(value).model_dump()
-        if payload.get("content_type") and outline["content_type"] != payload["content_type"]:
-            raise ValueError("content_type 必须沿用首段类型")
-        starts = [item["start_seconds"] for item in outline["local_items"]]
-        evidence = payload["evidence"]
-        available = {item["start_seconds"] for item in evidence}
-        if starts[0] != evidence[0]["start_seconds"] or any(s not in available for s in starts):
-            raise ValueError("首项必须从首条原文开始，各 start_seconds 必须复制当前材料的真实起始秒")
-        if any(a >= b for a, b in pairwise(starts)):
-            raise ValueError("局部单元起点必须严格递增，同一时刻的记录共同归属")
-        return outline
-
-    async def collect_local_items(self):
-        evidence = self.all_evidence
-        plan = SegmentPlan(evidence, self.duration, measure=timed_source_characters)
-        segments, items = [], []
-        start, previous = 0.0, ""
-        while start < self.duration:
-            self.check()
-            room = self.local_outline_room(self.model, self.settings.llm_input_text_limit, self.video_title,
-                                           previous, self.content_type)
-            if room <= 0:
-                raise AppError("model_input_budget", "局部整理没有剩余材料空间，请提高输入上限。")
-            _, pending = plan.ranges(start, room)
-            _, end, left, right = pending[0]
-            self.update(f"planning:{len(segments)}/{len(segments) + len(pending)}")
-            primary = evidence[left:right]
-            outline = await self.local_outline(primary, previous)
-            self.content_type = outline["content_type"]
-            times = [item["start_seconds"] for item in primary]
-            local = outline["local_items"]
-            offsets = [bisect_left(times, item["start_seconds"]) for item in local] + [len(primary)]
-            positions = [start, *[item["start_seconds"] for item in local[1:]], end]
-            segment_items = []
-            for i, unit in enumerate(local):
-                item = {**unit, "id": f"L{len(items) + 1}", "start_seconds": positions[i], "end_seconds": positions[i+1],
-                        "evidence_ids": [self.original[e["id"]]["id"] for e in primary[offsets[i]:offsets[i+1]]]}
-                segment_items.append(item)
-                items.append(item)
-            previous = outline["video_summary"]
-            segments.append(previous)
-            atomic_json(self.path("local_items", {"start": start, "end": end}), segment_items)
-            start = end
-        self.update(f"planning:{len(segments)}/{len(segments)}")
-        return segments, items
-
-    async def plan_chapters(self, guides, items):
-        self.local_ids = [item["id"] for item in items]
-        self.update("global_planning")
-        settings, model_settings = self.settings, self.model.settings
-        if self.global_input_limit and self.global_input_limit > settings.llm_input_text_limit:
-            self.settings = self.model.settings = replace(settings, llm_input_text_limit=self.global_input_limit)
-        try:
-            fit = None
-            for payload in global_inputs(guides, items):
-                if self.video_title:
-                    payload["video_title"] = self.video_title
-                if self.path("global_outline", payload).exists():
-                    fit = payload
-                    break
-                if fit is None and self.fits("global_outline", payload):
-                    fit = payload
-            if fit is None:
-                raise AppError("global_input_budget", "全部局部资料已保存。请提高原模型连接的输入上限，然后重试此任务。")
-            plan = (await self.pool([("global_outline", fit)]))[0]
-            return [{**chapter, "chapter_id": f"C{i}"} for i, chapter in enumerate(plan["chapters"], 1)]
-        finally:
-            self.settings, self.model.settings = settings, model_settings
+        drafts = [TimedDraft.model_validate(d).model_dump() for d in value["chapters"]]
+        if len(drafts) != len(payload["chapters"]):
+            raise ValueError("正文必须包含请求中的每章")
+        selections = []
+        for draft, chapter in zip(drafts, payload["chapters"]):
+            by_ref = {r["range_id"]: r for r in chapter["material_ranges"]}
+            spans = draft.pop("source_ranges")
+            for span in spans:
+                if span["segment_ref"] not in by_ref:
+                    raise ValueError("回看范围引用了本章未读取的处理段")
+                interval_sources(by_ref[span["segment_ref"]], span["first"], span["last"])
+            ids = dict.fromkeys(i for r in by_ref.values() for i in (
+                [e["id"] for e in r["primary"]] if "primary" in r else [i for f in r["facts"] for i in f["evidence_ids"]]))
+            draft["issues"] = self.timed_issues(draft["issues"], ids)
+            selections.append(spans)
+        result = super().validate(operation, payload, {"chapters": drafts})
+        for draft, spans in zip(result["chapters"], selections):
+            draft["source_ranges"] = spans
+        return result
 
     async def run(self):
         async def timed(stage, work, *args):
@@ -113,28 +75,33 @@ class GlobalVideoGeneration(SegmentPlanning):
 
         self.check()
         self.content_type, self.outline_digest = None, None
-        guides, items = await timed("planning", self.collect_local_items)
-        plan = await timed("global_planning", self.plan_chapters, guides, items)
-        self.outline_digest = digest({"chapters": plan, "local_items": items})
+        segments = await timed("planning", self.collect_segments)
+        plan = await timed("global_planning", self.plan_segments, segments)
+        self.content_type = plan["content_type"]
+        self.outline_digest = digest({"plan": plan, "segments": segments})
         generation_key = digest({"common": self.common, "outline": self.outline_digest})
         evidence = {item["id"]: item for item in self.original.values()}
-        chapters = build_final_chapters(plan, items, self.all_evidence, self.original)
-        planned = [{"chapter_id": chapter["chapter_id"], "title": chapter["title"], "time_ranges": chapter["time_ranges"],
-                    "evidence_ids": [self.original[item["id"]]["id"] for item in chapter["primary"]]} for chapter in chapters]
-        expected = [identifier for chapter in planned for identifier in chapter["evidence_ids"]]
-        if len(expected) != len(self.original) or set(expected) != evidence.keys():
-            raise AppError("invalid_evidence", "最终章节的原文归属未覆盖整部视频。")
-        ground_detailed_result({"chapters": planned, "evidence_ids": expected, "source_issues": []},
-                               evidence, self.duration, True)
+        chapters = build_final_chapters(plan["chapters"], segments, self.all_evidence, self.clipped_lines)
+        selected = {}
+
+        def chapter_for(chapter, draft):
+            key = chapter["chapter_id"]
+            if key not in selected:
+                selected[key] = resolve_chapter(chapter, draft["source_ranges"])
+            return selected[key]
 
         def snapshot(drafts, issues, completed, complete=False):
-            body = [{**chapter, "markdown": draft["markdown"]} for chapter, draft in zip(planned, drafts)]
-            ids = [identifier for chapter in body for identifier in chapter["evidence_ids"]]
+            body = []
+            for chapter, draft in zip(chapters, drafts):
+                used = chapter_for(chapter, draft)
+                body.append({"chapter_id": chapter["chapter_id"], "title": chapter["title"], "markdown": draft["markdown"],
+                             "time_ranges": used["time_ranges"], "evidence_ids": [self.original[e["id"]]["id"] for e in used["primary"]]})
+            ids = list(dict.fromkeys(i for chapter in body for i in chapter["evidence_ids"]))
             references = [identifier for issue in issues for identifier in issue["evidence_ids"]]
             result = {"format_version": self.checkpoint_version, "note_style": "detailed", "content_type": self.content_type,
                       "title": self.video_title, "tags": [], "overview_paragraphs": [], "chapters": body,
                       "source_issues": issues, "evidence_ids": ids, "source_ids": list(dict.fromkeys([*ids, *references])),
-                      "complete": complete,
+                      "complete": complete, "range_selection": "chapter",
                       "published_chapters": len(body), "completed_chapters": completed, "total_chapters": len(chapters),
                       "generation_key": generation_key}
             result["chapters"], result["source_issues"] = ground_detailed_result(result, evidence, self.duration, complete)

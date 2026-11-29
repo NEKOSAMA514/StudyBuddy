@@ -83,14 +83,13 @@ class FakeModel(ModelClient):
             else:
                 value["markdown"] = f"## 核心概念 [来源](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
         elif operation == "outline" and payload.get("timed_sources"):
-            value = {"content_type": payload.get("content_type", CONTENT_TYPES["课程或教材"]),
-                     "video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。",
-                     "local_items": [{"topic": "慢启动", "summary": "拥塞窗口逐步增长。",
-                                      "start_seconds": payload["evidence"][0]["start_seconds"]}]}
+            value = {"video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "topic_suggestions": ["慢启动"],
+                     "content_type_suggestions": ["课程或教材"]}
         elif operation == "global_outline":
-            rows = [row.split(" | ", 2) for row in payload["index"].splitlines()]
-            value = {"chapters": [{"title": topic, "core_question": summary, "topics": [topic],
-                                   "local_item_ids": [identifier]} for identifier, topic, summary in rows]}
+            value = {"video_title": "TCP 慢启动与拥塞窗口增长", "content_type": "课程或教材", "tags": ["TCP", "慢启动", "拥塞窗口"],
+                     "overview": "这是自动化测试返回的总结：视频介绍 TCP 慢启动。拥塞窗口逐步增长。",
+                     "chapters": [{"title": "慢启动", "core_question": "拥塞窗口如何增长？", "topics": ["拥塞窗口增长"],
+                                   "source_segment_refs": [s["ref"]]} for s in payload["segments"]]}
         elif operation == "outline":
             value = {"content_type": payload.get("content_type", CONTENT_TYPES["课程或教材"]), "chapters": [{"title": "慢启动", "core_question": "拥塞窗口如何增长？",
                      "topics": ["拥塞窗口增长"], "start_anchor_id": (payload["anchors"] or [{"id": "unused"}])[0]["id"]}],
@@ -104,6 +103,10 @@ class FakeModel(ModelClient):
             for chapter in payload["chapters"]:
                 drafts.append({"chapter_id": chapter["chapter_id"], "summary": "介绍慢启动中的拥塞窗口增长。",
                                "markdown": "窗口在慢启动阶段增长。", "issues": chapter.get("issues", [])})
+                if "source_segment_refs" in chapter:
+                    drafts[-1]["source_ranges"] = [{"segment_ref": r["range_id"],
+                        "first": r["primary"][0]["start_seconds"], "last": r["primary"][-1]["start_seconds"]}
+                        for r in chapter["material_ranges"]]
             value = {"chapters": drafts}
         else:
             value = {"title": "TCP 慢启动与拥塞窗口增长", "tags": ["TCP", "慢启动", "拥塞窗口"],

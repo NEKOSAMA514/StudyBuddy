@@ -424,7 +424,7 @@ class ModelClient:
             problems = []
             acknowledgements = []
             try:
-                drafts = parse_chapters(self.unwrap(content))["chapters"]
+                drafts = parse_chapters(self.unwrap(content), source_ranges="source_segment_refs" in remaining[0])["chapters"]
                 ids = [item["chapter_id"] for item in drafts]
                 for request in remaining:
                     identifier = request["chapter_id"]

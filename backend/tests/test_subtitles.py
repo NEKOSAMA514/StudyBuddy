@@ -180,7 +180,7 @@ def test_subtitle_end_to_end_timed_sources_dedup_exports_and_resume(client, app,
                         f"[1.0–1.0 | 画面] {frame_text}"]
                 else:
                     interval, = sent["chapters"][0]["material_ranges"]
-                    assert interval["primary"].splitlines() == [f"[E2] [0.0–1.5 | 语音] {subtitle}"]
+                    assert interval["primary"].splitlines() == [f"[0.0–1.5 | 语音] {subtitle}"]
             return await super().generate(operation, payload, validate)
     pipeline.model_factory = DeduplicatedModel
     monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda *args: pytest.fail("字幕不得提取音频"))

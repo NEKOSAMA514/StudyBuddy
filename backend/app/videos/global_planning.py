@@ -1,109 +1,34 @@
-"""详尽视频的局部语义单元和全局章节规划协议。"""
-from collections import Counter
+"""详尽视频的分段整理和全局章节规划协议。"""
 import re
 from typing import Annotated
 
 from pydantic import Field, field_validator
 
 from ..analysis.content_types import CONTENT_TYPES, complete_content_type
-from ..analysis.schemas import Record
+from ..analysis.schemas import ChapterDraft, Extracted, Fact, Record
 from .global_material import GLOBAL_CHAPTER_INSTRUCTION, GLOBAL_EXTRACT_INSTRUCTION
 from .prompts import VIDEO_INSTRUCTIONS
 from .schemas import SCHEMAS
 
 
-class LocalItem(Record):
-    start_seconds: float
-    topic: str = Field(min_length=1)
-    summary: str = Field(min_length=1)
-
-
-class LocalOutline(Record):
+class SegmentSummary(Record):
     video_summary: str = Field(min_length=1)
-    content_type: str = Field(json_schema_extra={"enum": list(CONTENT_TYPES.values())})
-    local_items: list[LocalItem] = Field(min_length=1)
+    topic_suggestions: list[Annotated[str, Field(min_length=1)]]
+    content_type_suggestions: list[Annotated[str, Field(json_schema_extra={"enum": list(CONTENT_TYPES)})]]
 
-    @field_validator("content_type")
+    @field_validator("content_type_suggestions")
     @classmethod
-    def normalize_type(cls, value):
-        return complete_content_type(value)
+    def supported_types(cls, values):
+        if any(value not in CONTENT_TYPES for value in values):
+            raise ValueError("内容类型建议须使用给定的类型名称")
+        return values
 
 
-LOCAL_INSTRUCTION = """按时间整理当前片段连续讨论的资料单元，返回 local_items、video_summary 和 content_type。
-每个单元的 start_seconds 原样复制本段一行材料的起始秒，首项使用第一行的起始秒，之后严格递增。
-合并同一问题的连续解释、论据与案例；独立问题分开，话题中断后重现另起单元。
-topic 写具体问题；summary 简要保留观点、不同回答者、理由、例子及步骤依赖。重复介绍简写，有增量的信息要保留。
-context 是上一段导览，只整理 evidence 中的材料。已有 content_type 原样沿用，首次从下列类型选取完整文字：\n""" + "\n".join(CONTENT_TYPES.values())
-
-
-class PlannedChapter(Record):
-    title: str = Field(min_length=1)
-    core_question: str = Field(min_length=1)
-    topics: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
-    local_item_ids: list[str] = Field(min_length=1)
-
-
-class GlobalOutline(Record):
-    chapters: list[PlannedChapter] = Field(min_length=1)
-
-
-GLOBAL_INSTRUCTION = """一次规划整部视频最终笔记的阅读顺序。index 中每行 L 编号是一段连续讨论。
-先阅读全文，再为每章写一个能独立回答的核心问题。段导览仅供理解背景。对每个问题回查整份 index，收齐提问、各方回答、解释和点评。
-讨论和评论中，前段提出的现象与后段对同一现象给出的原因、机制、反例或后果应归入同一论证章，两处之间的其他问题留在各自章节。一个单元同时回顾上文并引出新话题时，按它对哪个问题提供了更直接的论据决定归属。
-逐章核对每个单元是否直接回答本章核心问题。相邻的几段若分别回应不同质疑、依赖不同证据或推导不同结论，应各自成章。避免用“围绕某人/某作品的争议”等笼统问题捆绑多项反驳。引文、插叙或补充例子按实际用途归属。
-完成归组后再排阅读顺序。教程遵循操作依赖，问答保留每题独立边界和不同回答者的观点，论证可以先给出主张再呈现各处支撑材料。只有具体问题和论据确有联系时才跨段归并。
-每章给出 title、core_question、topics 和 local_item_ids。每个输入编号必须恰好出现一次，不生成章号或时间。"""
-
-
-def validate_global_plan(value, expected):
-    plan = GlobalOutline.model_validate(value).model_dump()
-    found = Counter(i for chapter in plan["chapters"] for i in chapter["local_item_ids"])
-    required = set(expected)
-    if set(found) != required or any(n != 1 for n in found.values()):
-        raise ValueError(f"local_item_ids 漏号 {sorted(required-found.keys())}，未知 {sorted(found.keys()-required)}，"
-                         f"重复 {[i for i, n in found.items() if n > 1]}")
-    return plan
-
-
-def global_inputs(guides, items):
-    def payload(rows, summaries=None):
-        result = {"index": "\n".join(f"{item['id']} | {row}" for item, row in zip(items, rows))}
-        if summaries:
-            result["segment_guides"] = summaries
-        return result
-
-    def short(text, limit):
-        # 保留完整语意分句；无自然分界时保留原句。
-        parts = re.split(r"(?<=[。！？；，、])", text)
-        result = parts[0]
-        for part in parts[1:]:
-            if len(result) + len(part) > limit:
-                break
-            result += part
-        return result
-
-    full = [f"{i['topic']} | {i['summary']}" for i in items]
-    yield payload(full, guides)
-    yield payload(full)
-    for limit in (160, 80, 40):
-        rows = [f"{short(i['topic'], limit)} | {short(i['summary'].removeprefix(i['topic']).lstrip('：， '), limit)}"
-                for i in items]
-        variants = {}
-        for row, original in zip(rows, full):
-            variants.setdefault(row, set()).add(original)
-        yield payload([row if len(variants[row]) == 1 else original for row, original in zip(rows, full)])
-
-
-def configure_global_model(model):
-    model.schemas = {**SCHEMAS, "outline": LocalOutline, "global_outline": GlobalOutline}
-    model.instructions = {**VIDEO_INSTRUCTIONS, "outline": LOCAL_INSTRUCTION, "global_outline": GLOBAL_INSTRUCTION,
-                          "chapters": GLOBAL_CHAPTER_INSTRUCTION, "extract": GLOBAL_EXTRACT_INSTRUCTION,
-                          "overview": GLOBAL_OVERVIEW_INSTRUCTION}
-
-
-GLOBAL_OVERVIEW_INSTRUCTION = """依据按阅读顺序排列的 chapter_summaries 生成 title、tags 和 overview_paragraphs。
-从每章的标题、核心问题和正文摘要中提炼全片结论，说明最重要的跨章关系及其依据。长片分批汇总时沿用输入摘要的顺序。
-沿用已确定的 content_type。概览写一至两段，避免逐章复述或添加材料之外的点评。标题概括主题，标签有代表性且不重复。"""
+SEGMENT_INSTRUCTION = """整理当前处理段的 evidence，context 只提供上一段导览。合并重复的语音与画面信息，
+用简洁的 video_summary 保留本段各独立问题、主要观点、理由、步骤和有价值的补充，忠实保留原文中明确的归属。
+topic_suggestions 列出本段支持的视频主题建议。content_type_suggestions 从给定名称中选择可能的类型，
+由后续全局规划判断全片主题和类型。只整理本段，不划章或输出时间边界。
+可选类型：""" + "、".join(CONTENT_TYPES)
 
 
 class SegmentChapter(Record):
@@ -167,3 +92,28 @@ def segment_inputs(segments):
             first[summary] = row["ref"]
             concise.append(row)
     yield {"segments": concise}
+
+
+class SourceRange(Record):
+    segment_ref: str
+    first: float = Field(ge=0, allow_inf_nan=False)
+    last: float = Field(ge=0, allow_inf_nan=False)
+
+
+class TimedDraft(ChapterDraft):
+    source_ranges: list[SourceRange] = Field(min_length=1)
+
+
+class TimedFact(Fact):
+    first: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    last: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class TimedExtract(Extracted):
+    facts: list[TimedFact]
+
+
+def configure_global_model(model):
+    model.schemas = {**SCHEMAS, "outline": SegmentSummary, "global_outline": SegmentGlobalOutline, "extract": TimedExtract}
+    model.instructions = {**VIDEO_INSTRUCTIONS, "outline": SEGMENT_INSTRUCTION, "global_outline": SEGMENT_GLOBAL_INSTRUCTION,
+                          "chapters": GLOBAL_CHAPTER_INSTRUCTION, "extract": GLOBAL_EXTRACT_INSTRUCTION}

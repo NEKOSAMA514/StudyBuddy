@@ -193,7 +193,7 @@ def markdown_text(markdown, *, include_link_urls=True):
 
 
 # 解析章节与摘要协议标记，将唯一 Markdown 正文交给后续结构校验。
-def parse_chapters(content):
+def parse_chapters(content, *, source_ranges=False):
     lines = content.splitlines(keepends=True)
     chapters, current, cursor = [], None, 0
 
@@ -207,7 +207,8 @@ def parse_chapters(content):
     for token in parser.parse(content):
         if token.type != "html_block" or token.level != 0:
             continue
-        marker = re.fullmatch(r"<!--\s*(chapter|summary|issue)\s*:(.*?)\s*-->",
+        kinds = "chapter|summary|issue|ranges" if source_ranges else "chapter|summary|issue"
+        marker = re.fullmatch(rf"<!--\s*({kinds})\s*:(.*?)\s*-->",
                               token.content.strip(), re.S)
         if marker is None:
             continue
@@ -218,6 +219,13 @@ def parse_chapters(content):
             chapters.append(current)
         elif current is None:
             raise ValueError("markdown_requires_chapter_marker")
+        elif kind == "ranges":
+            try:
+                if "source_ranges" in current:
+                    raise ValueError("duplicate_ranges")
+                current["source_ranges"] = json.loads(value)
+            except ValueError:
+                current["protocol_error"] = "invalid_ranges_marker"
         elif kind == "summary":
             if current["summary"] or current["markdown"]:
                 current["protocol_error"] = "markdown_summary_must_precede_body_once"
