@@ -415,7 +415,8 @@ class ModelClient:
             current = {**payload, "chapters": remaining}
             messages = self.messages("chapters", current)
             if repair:
-                instruction = self._repair_instruction("只重写本次输入中尚未完成的章节，保持chapter/summary标记。错误：",
+                markers = "chapter/ranges" if "source_segment_refs" in remaining[0] else "chapter/summary"
+                instruction = self._repair_instruction(f"只重写本次输入中尚未完成的章节，保持{markers}标记。错误：",
                                                        json.dumps(problems, ensure_ascii=False))
                 messages.append({"role": "user", "content": instruction})
                 if message_characters(messages) > self.settings.llm_input_text_limit:

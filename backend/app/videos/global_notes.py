@@ -1,8 +1,8 @@
-"""详尽 v5：整片规划、逐章保存正文，再汇总概览。"""
+"""详尽 v5：整片规划、逐章保存正文，沿用规划中的整体概览。"""
 import json
 from time import monotonic
 
-from ..errors import AppError
+from ..analysis.markdown import validate_markdown
 from ..util.json_io import atomic_json
 from .global_material import build_final_chapters, interval_sources, resolve_chapter
 from .global_planning import TimedDraft, TimedExtract
@@ -45,13 +45,16 @@ class GlobalVideoGeneration(SegmentPlanning):
             return result
         if operation != "chapters":
             return super().validate(operation, payload, value)
-        drafts = [TimedDraft.model_validate(d).model_dump() for d in value["chapters"]]
+        drafts = [TimedDraft.model_validate({k: v for k, v in d.items() if k != "summary"}).model_dump()
+                  for d in value["chapters"]]
         if len(drafts) != len(payload["chapters"]):
             raise ValueError("正文必须包含请求中的每章")
-        selections = []
         for draft, chapter in zip(drafts, payload["chapters"]):
+            if draft["chapter_id"] != chapter["chapter_id"]:
+                raise ValueError("正文的章号和顺序必须与请求一致")
+            validate_markdown(draft["markdown"])
             by_ref = {r["range_id"]: r for r in chapter["material_ranges"]}
-            spans = draft.pop("source_ranges")
+            spans = draft["source_ranges"]
             for span in spans:
                 if span["segment_ref"] not in by_ref:
                     raise ValueError("回看范围引用了本章未读取的处理段")
@@ -59,11 +62,7 @@ class GlobalVideoGeneration(SegmentPlanning):
             ids = dict.fromkeys(i for r in by_ref.values() for i in (
                 [e["id"] for e in r["primary"]] if "primary" in r else [i for f in r["facts"] for i in f["evidence_ids"]]))
             draft["issues"] = self.timed_issues(draft["issues"], ids)
-            selections.append(spans)
-        result = super().validate(operation, payload, {"chapters": drafts})
-        for draft, spans in zip(result["chapters"], selections):
-            draft["source_ranges"] = spans
-        return result
+        return {"chapters": drafts}
 
     async def run(self):
         async def timed(stage, work, *args):
@@ -99,7 +98,7 @@ class GlobalVideoGeneration(SegmentPlanning):
             ids = list(dict.fromkeys(i for chapter in body for i in chapter["evidence_ids"]))
             references = [identifier for issue in issues for identifier in issue["evidence_ids"]]
             result = {"format_version": self.checkpoint_version, "note_style": "detailed", "content_type": self.content_type,
-                      "title": self.video_title, "tags": [], "overview_paragraphs": [], "chapters": body,
+                      "title": plan["video_title"], "tags": plan["tags"], "overview_paragraphs": [plan["overview"]], "chapters": body,
                       "source_issues": issues, "evidence_ids": ids, "source_ids": list(dict.fromkeys([*ids, *references])),
                       "complete": complete, "range_selection": "chapter",
                       "published_chapters": len(body), "completed_chapters": completed, "total_chapters": len(chapters),
@@ -147,27 +146,7 @@ class GlobalVideoGeneration(SegmentPlanning):
                 final = snapshot(drafts, checked_issues, len(drafts), complete=True)
             if final["source_issues"] != published_issues:
                 self.publish({**final, "complete": False})
-            return drafts, final
+            return final
 
-        drafts, final = await timed("summarizing", write_body)
-        self.update("finalizing")
-        metadata = await timed("finalizing", self.chapter_overview, chapters, drafts)
-        return {**final, **metadata}
-
-    async def chapter_overview(self, chapters, drafts):
-        records = [{"title": chapter["title"], "core_question": chapter["core_question"], "text": draft["summary"]}
-                   for chapter, draft in zip(chapters, drafts, strict=True)]
-
-        def payload(items):
-            return {"chapter_summaries": [{**{k: v for k, v in item.items() if k != "text"}, "summary": item["text"]}
-                                          for item in items]}
-
-        while not self.fits("overview", payload(records)):
-            before = self.model.input_characters("overview", self.input_payload("overview", payload(records)))
-            batches = self.batches("overview", records, payload)
-            parts = await self.pool([("overview", payload(group)) for group in batches])
-            records = [{"text": "\n\n".join(part["overview_paragraphs"])} for part in parts]
-            after = self.model.input_characters("overview", self.input_payload("overview", payload(records)))
-            if after >= before:
-                raise AppError("model_input_budget", "概览分批汇总后仍超限，全部章节正文已保存。")
-        return (await self.pool([("overview", payload(records))]))[0]
+        self.publish(snapshot([], [], 0))
+        return await timed("summarizing", write_body)

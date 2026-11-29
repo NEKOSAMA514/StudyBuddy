@@ -5,9 +5,9 @@ from typing import Annotated
 from pydantic import Field, field_validator
 
 from ..analysis.content_types import CONTENT_TYPES, complete_content_type
-from ..analysis.schemas import ChapterDraft, Extracted, Fact, Record
+from ..analysis.schemas import Extracted, Fact, Record
 from .global_material import GLOBAL_CHAPTER_INSTRUCTION, GLOBAL_EXTRACT_INSTRUCTION
-from .prompts import VIDEO_INSTRUCTIONS
+from .prompts import SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS
 from .schemas import SCHEMAS
 
 
@@ -100,7 +100,10 @@ class SourceRange(Record):
     last: float = Field(ge=0, allow_inf_nan=False)
 
 
-class TimedDraft(ChapterDraft):
+class TimedDraft(Record):
+    chapter_id: str = Field(min_length=1)
+    markdown: str = Field(min_length=1)
+    issues: list[dict] = Field(default_factory=list)
     source_ranges: list[SourceRange] = Field(min_length=1)
 
 
@@ -114,6 +117,7 @@ class TimedExtract(Extracted):
 
 
 def configure_global_model(model):
+    model.system_prompt = SYSTEM_SUMMARY_PROMPT.replace("首次规划确定", "全局章节规划确定")
     model.schemas = {**SCHEMAS, "outline": SegmentSummary, "global_outline": SegmentGlobalOutline, "extract": TimedExtract}
     model.instructions = {**VIDEO_INSTRUCTIONS, "outline": SEGMENT_INSTRUCTION, "global_outline": SEGMENT_GLOBAL_INSTRUCTION,
                           "chapters": GLOBAL_CHAPTER_INSTRUCTION, "extract": GLOBAL_EXTRACT_INSTRUCTION}

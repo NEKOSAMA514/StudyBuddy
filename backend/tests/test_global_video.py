@@ -110,29 +110,12 @@ def test_overbudget_keeps_segment_checkpoints_without_request(tmp_path):
     assert list(tmp_path.glob("blocks-v5-segment_summary-*.json"))
 
 
-def test_overview_uses_final_reading_order_and_written_summaries(tmp_path):
-    import json
-    flow = make_flow(tmp_path)
-    chapters = [{"title": name, "core_question": question} for name, question in [("结论", "为什么？"), ("起因", "何时？")]]
-    drafts = [{"summary": summary} for summary in ("两处证据支持结论", "起因及最初条件")]
-    value = asyncio.run(flow.chapter_overview(chapters, drafts))
-    assert value["overview_paragraphs"]
-    assert flow.model.operations == [("overview", {"chapter_summaries": [
-        {"title": "结论", "core_question": "为什么？", "summary": "两处证据支持结论"},
-        {"title": "起因", "core_question": "何时？", "summary": "起因及最初条件"}]})]
-    operation, payload = flow.model.operations[0]
-    messages = flow.model.messages(operation, payload)
-    assert "chapter_summaries" in messages[0]["content"] and "video_summaries" not in messages[0]["content"]
-    assert json.loads(messages[-1]["content"]) == payload
-    assert asyncio.run(flow.chapter_overview(chapters, drafts)) == value
-    assert len(flow.model.operations) == 1
-
-
-def test_long_chapter_summaries_reduce_in_order(tmp_path):
-    flow = make_flow(tmp_path, settings=Settings(llm_input_text_limit=4000))
-    chapters = [{"title": str(i), "core_question": "为什么"} for i in range(8)]
-    drafts = [{"summary": f"第{i}章。" * 450} for i in range(8)]
-    assert asyncio.run(flow.chapter_overview(chapters, drafts))["title"]
-    calls = [p["chapter_summaries"] for op, p in flow.model.operations if op == "overview"]
-    assert len(calls) > 1
-    assert [c["title"] for batch in calls[:-1] for c in batch] == [c["title"] for c in chapters]
+def test_overview_is_available_when_planning_finishes(tmp_path):
+    snapshots = []
+    flow = make_flow(tmp_path, publish=snapshots.append)
+    result = asyncio.run(flow.run())
+    assert snapshots[0]["chapters"] == []
+    assert snapshots[0]["title"] == result["title"] and result["title"]
+    assert snapshots[0]["tags"] == result["tags"] and result["tags"]
+    assert snapshots[0]["overview_paragraphs"] == result["overview_paragraphs"] and len(result["overview_paragraphs"]) == 1
+    assert "overview" not in [op for op, _ in flow.model.operations]

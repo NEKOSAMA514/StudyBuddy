@@ -17,6 +17,7 @@ ISSUE_TIME = """存疑只摘取连续原文，用 source_seconds 指出该条原
 GLOBAL_CHAPTER_INSTRUCTION = (VIDEO_INSTRUCTIONS["chapters"]
     .replace(CHAPTER_MATERIAL, RANGE_MATERIAL)
     .replace(CHAPTER_CONTEXT, RANGE_CONTEXT)
+    .replace("<!-- summary:本章核心内容、重要结论及必要前提 -->", "")
     .replace(CHAPTER_CITATIONS, ISSUE_TIME)
     .replace('"evidence_ids":["New_S1"]', '"source_seconds":1.25'))
 GLOBAL_EXTRACT_INSTRUCTION = VIDEO_INSTRUCTIONS["extract"].replace(EXTRACT_MATERIAL, RANGE_MATERIAL).replace(

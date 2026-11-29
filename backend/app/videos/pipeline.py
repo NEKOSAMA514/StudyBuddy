@@ -434,7 +434,8 @@ class Pipeline:
                                                 old.get("source_issues") == notes["source_issues"]):
                                             return
                                 snapshot = result_values(notes, dict(model.usage), model.calls)
-                                snapshot["title"] = notes["title"] if settings.note_style == "concise" else video.filename
+                                if settings.note_style != "concise" and notes.get("range_selection") != "chapter":
+                                    snapshot["title"] = video.filename
                                 snapshot["notes_revision"] = old.get("notes_revision", 0) + 1
                                 session.execute(sql_update(Task).where(Task.id == task_id, Task.status.in_(["running", "stopping"]))
                                                 .values(result=snapshot, updated_at=now()))
