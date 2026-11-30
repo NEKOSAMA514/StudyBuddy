@@ -31,7 +31,11 @@ def model_content(value):
         return json.dumps(value, ensure_ascii=False)
     lines = []
     for chapter in value["chapters"]:
-        lines.extend([f'<!-- chapter:{chapter["chapter_id"]} -->', f'<!-- summary:{chapter.get("summary", "")} -->'])
+        lines.append(f'<!-- chapter:{chapter["chapter_id"]} -->')
+        if "source_ranges" in chapter:
+            lines.append('<!-- ranges:' + json.dumps(chapter["source_ranges"]) + ' -->')
+        else:
+            lines.append(f'<!-- summary:{chapter.get("summary", "")} -->')
         lines.append(chapter.get("markdown", ""))
         for issue in chapter.get("issues", []):
             lines.append('<!-- issue:' + json.dumps({k: v for k, v in issue.items() if k != "kind"}, ensure_ascii=False) + ' -->')

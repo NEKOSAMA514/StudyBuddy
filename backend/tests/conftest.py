@@ -86,7 +86,9 @@ def generation(client, app, video_file, monkeypatch):
         async def generate(self, operation, payload, validate):
             calls[operation] += 1
             value = await super().generate(operation, payload, validate)
-            return {**value, "title": f"测试笔记 {calls['overview']}"} if operation == "overview" else value
+            if operation == "global_outline":
+                value["video_title"] = f"测试笔记 {calls['global_outline']}"
+            return value
 
     recognizer = FakeRecognizer(None)
     pipeline = Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics, lambda settings: recognizer, Model)

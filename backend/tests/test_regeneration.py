@@ -13,9 +13,10 @@ def test_new_task_regenerates_all_notes_but_reuses_recognition(client, generatio
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     assert second != first
     pipeline.run(second)
-    assert calls == {"outline": 2, "global_outline": 2, "chapters": 2, "overview": 2}
+    assert calls == {"outline": 2, "global_outline": 2, "chapters": 2, "overview": 0}
     assert recognizer.asr_calls == 1 and recognizer.ocr_calls == 2
-    assert client.get(f"/api/v1/analyses/{second}").json()["title"] != old_notes["title"]
+    assert old_notes["title"] == "测试笔记 1"
+    assert client.get(f"/api/v1/analyses/{second}").json()["title"] == "测试笔记 2"
     assert client.get(f"/api/v1/analyses/{first}").json() == old_notes
 
 
@@ -46,7 +47,8 @@ def test_regeneration_after_ocr_upgrade_reads_old_notes_and_only_rechecks_frames
         task.config = {**task.config, "generation_version": 4, "generation_flow": previous_flow}
         chapter = task.result["chapters"][0]
         task.result = {**task.result, "format_version": 4, "source_issues": [issue],
-                       "chapters": [{**{k: v for k, v in chapter.items() if k != "time_ranges"}, **chapter["time_ranges"][0]}]}
+                       "chapters": [{**{k: v for k, v in chapter.items() if k != "time_ranges"}, "start_seconds": 0,
+                                    "end_seconds": session.get(Video, video_id).duration}]}
 
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(second)
@@ -205,7 +207,13 @@ def test_versions_keep_their_own_recognition_sources_and_downloads(client, app, 
     assert client.get(f"/api/v1/videos/{video_id}/evidence?task_id={first}").json() == old_sources
     for task_id, notes in ((first, old_notes), (second, new_notes)):
         sources = client.get(f"/api/v1/videos/{video_id}/evidence?task_id={task_id}").json()
-        assert {source["id"] for source in sources} == set(notes["evidence_ids"])
+        transcript = client.get(f"/api/v1/videos/{video_id}/transcript?task_id={task_id}&format=json").json()
+        ids = {source["id"] for source in sources}
+        assert ids == {e["id"] for e in [*transcript["speech"], *transcript["frames"]]}
+        assert set(notes["evidence_ids"]) == {i for c in notes["chapters"] for i in c["evidence_ids"]}
+        assert set(notes["evidence_ids"]).issubset(ids)
+        if task_id == second:
+            assert ids.isdisjoint(s["id"] for s in old_sources)
         assert client.get(f"/api/v1/analyses/{task_id}/notes?format=md").status_code == 200
         assert client.get(f"/api/v1/videos/{video_id}/transcript?task_id={task_id}").status_code == 200
         frame = next(source for source in sources if source["kind"] == "frame")
@@ -213,29 +221,38 @@ def test_versions_keep_their_own_recognition_sources_and_downloads(client, app, 
 
 
 def test_retry_reuses_this_tasks_completed_sections(client, generation, monkeypatch):
-    _, task_id, pipeline, recognizer, calls, Model = generation
-    generate = Model.generate
+    _, task_id, pipeline, recognizer, calls, _ = generation
+    update = pipeline.update
 
-    async def fail(self, operation, payload, validate):
-        if operation == "overview":
-            raise AppError("model_access_denied", "test model failure")
-        return await generate(self, operation, payload, validate)
+    def fail_before_success(identifier, **values):
+        if values.get("status") == "succeeded":
+            raise AppError("processing_failed", "simulated failure before success")
+        return update(identifier, **values)
 
-    monkeypatch.setattr(Model, "generate", fail)
-    pipeline.run(task_id)
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, "update", fail_before_success)
+        pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "failed"
-    monkeypatch.setattr(Model, "generate", generate)
+    partial = client.get(f"/api/v1/analyses/{task_id}").json()
+    assert partial["complete"] is False and partial["chapters"] and partial["overview_paragraphs"]
+    expected = {"outline": 1, "global_outline": 1, "chapters": 1, "overview": 0}
+    assert calls == expected
     assert client.post(f"/api/v1/tasks/{task_id}/retry").status_code == 202
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
-    assert calls == {"outline": 1, "global_outline": 1, "chapters": 1, "overview": 1}
+    assert calls == expected
+    notes = client.get(f"/api/v1/analyses/{task_id}").json()
+    assert notes["complete"] is True
+    for key in ("title", "tags", "overview_paragraphs", "chapters"):
+        assert notes[key] == partial[key]
     assert recognizer.asr_calls == 1 and recognizer.ocr_calls == 2
 
 
-@pytest.mark.parametrize("pause_at", ["outline", "global_outline", "chapters", "overview"])
+@pytest.mark.parametrize("pause_at", ["outline", "global_outline", "chapters", "before_success"])
 def test_resume_reuses_this_tasks_notes_checkpoints(client, generation, monkeypatch, pause_at):
     _, task_id, pipeline, recognizer, calls, Model = generation
     method = Model.generate
+    update = pipeline.update
 
     async def stop_after_generation(self, operation, payload, validate):
         result = await method(self, operation, payload, validate)
@@ -244,12 +261,20 @@ def test_resume_reuses_this_tasks_notes_checkpoints(client, generation, monkeypa
         assert client.post(f"/api/v1/tasks/{task_id}/stop").json()["status"] == "stopping"
         return result
 
-    monkeypatch.setattr(Model, "generate", stop_after_generation)
-    pipeline.run(task_id)
+    def stop_before_success(identifier, **values):
+        if values.get("status") == "succeeded":
+            assert client.post(f"/api/v1/tasks/{identifier}/stop").json()["status"] == "stopping"
+        return update(identifier, **values)
+
+    with monkeypatch.context() as patch:
+        if pause_at == "before_success":
+            patch.setattr(pipeline, "update", stop_before_success)
+        else:
+            patch.setattr(Model, "generate", stop_after_generation)
+        pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "paused"
-    monkeypatch.setattr(Model, "generate", method)
     assert client.post(f"/api/v1/tasks/{task_id}/resume").status_code == 202
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
-    assert calls == {"outline": 1, "global_outline": 1, "chapters": 1, "overview": 1}
+    assert calls == {"outline": 1, "global_outline": 1, "chapters": 1, "overview": 0}
     assert recognizer.asr_calls == 1 and recognizer.ocr_calls == 2

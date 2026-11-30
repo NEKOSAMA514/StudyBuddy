@@ -209,28 +209,35 @@ def test_restart_preserves_interrupted_task_checkpoints(client, generation):
 
 
 @pytest.mark.parametrize("stop", [False, True])
-def test_failure_or_pause_keeps_recent_until_resumed_success(client, generation, stop):
-    _, task_id, pipeline, _, _, model_type = generation
-    class FailingModel(model_type):
-        async def generate(self, operation, payload, validate):
-            if operation == "overview":
-                if stop:
-                    from app.errors import TaskPaused
-                    raise TaskPaused()
-                raise AppError("model_access_denied", "simulated failure")
-            return await super().generate(operation, payload, validate)
-    pipeline.model_factory = FailingModel
-    pipeline.run(task_id)
+def test_failure_or_pause_keeps_recent_until_resumed_success(client, generation, monkeypatch, stop):
+    _, task_id, pipeline, _, calls, _ = generation
+    update = pipeline.update
+
+    def stop_before_success(identifier, **values):
+        if values.get("status") == "succeeded":
+            if not stop:
+                raise AppError("processing_failed", "simulated failure before success")
+            assert client.post(f"/api/v1/tasks/{identifier}/stop").json()["status"] == "stopping"
+        return update(identifier, **values)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pipeline, "update", stop_before_success)
+        pipeline.run(task_id)
     folder = folder_for(generation)
-    files = {p: p.read_bytes() for p in checkpoints(folder)}
-    assert files and all("-recent" in p.name for p in files)
-    assert client.get(f"/api/v1/analyses/{task_id}").json()["complete"] is False
+    files = {p: p.read_bytes() for p in checkpoints(folder, task_id)}
+    assert all("-recent" in p.name for p in files)
+    assert any("-global_outline-" in p.name for p in files)
+    assert any("-chapter-" in p.name for p in files)
+    assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == ("paused" if stop else "failed")
+    partial = client.get(f"/api/v1/analyses/{task_id}").json()
+    assert partial["complete"] is False and partial["chapters"]
+    model_calls = dict(calls)
     pipeline.retry_checkpoint_cleanup()
     assert all(p.read_bytes() == value for p, value in files.items())
     assert client.post(f"/api/v1/tasks/{task_id}/{'resume' if stop else 'retry'}").status_code == 202
-    pipeline.model_factory = model_type
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
+    assert calls == model_calls
     assert not checkpoints(folder)
 
 

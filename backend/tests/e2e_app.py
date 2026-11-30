@@ -43,12 +43,11 @@ def factory():
     class BrowserModel(FakeModel):
         async def generate(self, operation, payload, validate):
             if operation == "chapters" and payload.get("video_title") == "e2e-chemistry-list":
-                self.calls += 1
+                result = await super().generate(operation, payload, validate)
                 body = (Path(__file__).parent / "fixtures/chemistry-lists.md").read_text(encoding="utf-8")
-                value = {"chapters": [{"chapter_id": chapter["chapter_id"], "summary": "列表内反应式。", "markdown": body, "issues": []}
-                                      for chapter in payload["chapters"]]}
-                validate(value)
-                return value
+                for draft in result["chapters"]:
+                    draft["markdown"] = body
+                return validate(result)
             title = payload.get("video_title", "")
             held = holds.get(title)
             if held and operation == "chapters" and title.startswith("e2e-segments-"):
