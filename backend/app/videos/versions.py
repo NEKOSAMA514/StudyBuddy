@@ -13,9 +13,9 @@ PROMPT_VERSION = "video-notes-v14-styles-characters-" + hashlib.sha256(
 
 # 拒绝不兼容的生成流程或提示词快照，避免用新版逻辑续写旧任务。
 def check_generation(config):
-    from .segments import FLOW_VERSION
+    from .segments import generation_flow
     from ..errors import AppError
-    if config.get("generation_flow") != FLOW_VERSION or config.get("prompt_version") != PROMPT_VERSION:
+    if config.get("generation_flow") != generation_flow(config.get("note_style")) or config.get("prompt_version") != PROMPT_VERSION:
         raise AppError("generation_changed", "笔记生成规则已更新，请重新生成笔记。", 409)
 
 

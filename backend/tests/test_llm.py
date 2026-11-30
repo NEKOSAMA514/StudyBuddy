@@ -15,6 +15,7 @@ import pytest
 from app.config import Settings
 from app.errors import AppError
 from app.videos.model import ModelClient
+from app.videos.model_input import clean_detailed_evidence
 from app.analysis.budgets import OUTPUT_TOKENS
 from app.videos.detailed import DetailedVideoGeneration
 from pathlib import Path
@@ -204,14 +205,14 @@ def test_nonwriting_requests_preserve_evidence_and_anchor_times(operation):
     assert json.loads(model.messages(operation, payload)[-1]["content"]) == payload
 
 
-def test_planning_requests_and_repair_send_only_ids_and_original_text(monkeypatch):
+def test_planning_requests_and_repair_send_only_ids_and_cleaned_text(monkeypatch):
     operation = "outline"
     from copy import deepcopy
     model = configured()
     coordinator = generation(model)
     frame = {"id": "E7", "kind": "frame", "start_seconds": 0.5, "end_seconds": 0.5,
              "text": '画面原文：Ag+，保留符号、"引号"和\n换行。'}
-    evidence = [coordinator.evidence[0], frame, *coordinator.evidence[1:]]
+    evidence = clean_detailed_evidence([coordinator.evidence[0], frame, *coordinator.evidence[1:]])
     payload = {"anchors": coordinator.anchor_payload(), "evidence": evidence}
     before, cache = deepcopy(payload), coordinator.path(operation, payload)
     good = outline()
@@ -236,6 +237,7 @@ def test_planning_requests_and_repair_send_only_ids_and_original_text(monkeypatc
     assert sent["evidence"] == [{"id": identifier, "text": item["text"].replace("\n", " ")
                                 if item["kind"] == "frame" else item["text"]}
                                for identifier, item in zip(identifiers, evidence, strict=True)]
+    assert sent["evidence"][1] == {"id": "F1", "text": '画面原文:Ag+,保留符号、"引号"和 换行。'}
     assert "start_seconds" not in captured[0][-1]["content"]
     assert "end_seconds" not in captured[0][-1]["content"]
     assert "ocr_texts" not in sent
@@ -837,7 +839,7 @@ def test_outline_boundaries_use_visible_material_and_are_validated_locally(tmp_p
                    {"title": "前段主题", "core_question": "前段问题", "topics": ["前段要点"]}]}}
     value, captured = outline(), []
     first_chapter = value["chapters"][0]
-    value["chapters"].append({**first_chapter, "title": "随后讲解", "start_anchor_id": "E3"})
+    value["chapters"].append({**first_chapter, "title": "随后讲解", "start_anchor_id": "E4"})
     first_chapter.pop("start_anchor_id")
     first_chapter.update(first_anchor)
 
@@ -851,16 +853,18 @@ def test_outline_boundaries_use_visible_material_and_are_validated_locally(tmp_p
     assert "从第二章开始选择起点" in captured[0][0]["content"]
     sent = json.loads(captured[0][-1]["content"])
     assert "anchors" not in sent
+    assert [item["id"] for item in coordinator.evidence] == ["E1", "E2", "E4", "E5"]
+    assert coordinator.original["E3"]["id"] == "repeat"
     assert sent["evidence"] == [{"id": identifier, "text": item["text"]} for identifier, item in
-                                zip(("F1", "F2", "F3", "S1", "S2"), coordinator.evidence, strict=True)]
+                                zip(("F1", "F2", "S1", "S2"), coordinator.evidence, strict=True)]
     assert result["chapters"] == [{**first_chapter, "start_anchor_id": "E1"}, value["chapters"][1]]
     chapters = coordinator.assign(result)
-    assert [(chapter["start_seconds"], chapter["end_seconds"]) for chapter in chapters] == [(60, 64), (64, 90)]
-    for identifier in ["previous", "unknown", None]:
+    assert [(chapter["start_seconds"], chapter["end_seconds"]) for chapter in chapters] == [(60, 66), (66, 90)]
+    for identifier in ["previous", "unknown", "E3", None]:
         invalid = {**result, "chapters": [result["chapters"][0], {**result["chapters"][1], "start_anchor_id": identifier}]}
         with pytest.raises(ValueError, match="invalid_boundary_anchor"):
             coordinator.validate("outline", payload, invalid)
-    for identifiers in [("E1", "E2"), ("E1", "E3", "E3"), ("E1", "E4", "E3")]:
+    for identifiers in [("E1", "E2"), ("E1", "E4", "E4"), ("E1", "E5", "E4")]:
         invalid = {**result, "chapters": [{**first_chapter, "start_anchor_id": identifier} for identifier in identifiers]}
         with pytest.raises(ValueError, match="chapter_boundaries_must_increase_from_first_anchor"):
             coordinator.validate("outline", payload, invalid)

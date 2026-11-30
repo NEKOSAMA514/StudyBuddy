@@ -7,6 +7,7 @@ from ..recognition.extraction import (extraction_signature, frame_times, line_oc
                                      ocr_cache_path, ocr_cache_signature, speech_cache_path, speech_signature, uses_line_ocr)
 from ..video_download.subtitles import SUBTITLE_KINDS, subtitle_cache, content_digest
 from .model import ModelClient
+from .cleaned_material import detailed_material
 from .segments import split_segments, outline_overhead
 from .concise import plan
 from .transcripts import with_ocr_speech
@@ -48,6 +49,8 @@ def analysis_preview(video, folder, config, settings):
     except (OSError, ValueError, KeyError, TypeError):
         return pending
     evidence.sort(key=lambda e: (e["start_seconds"], e["end_seconds"], e["id"]))
+    if settings.note_style == "detailed":
+        evidence = detailed_material(folder, evidence, persist=False)
     count = sum(len(item["text"]) for item in evidence)
     if not evidence:
         return {"character_count": 0, "estimated_segments": 0, "reason": "未识别到有效文字，本次处理将重新检查材料。"}

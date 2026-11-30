@@ -4,7 +4,7 @@ from ..db import Task, Evidence, now, TASK_CONTROL_STATUSES
 from ..errors import AppError
 from .versions import PROMPT_VERSION, check_generation, digest
 from .schemas import FORMAT_VERSION
-from .segments import FLOW_VERSION
+from .segments import FLOW_VERSION, generation_flow
 from ..recognition.local_models import AnalysisInput, analysis_candidate
 from ..recognition.extraction import extraction_config
 from ..analysis.activity import in_session
@@ -29,7 +29,7 @@ class AnalysisService:
         settings = settings or self.get_settings()
         return {**extraction_config(settings), **task_model_config(settings),
             "generation_version": FORMAT_VERSION, "prompt_version": PROMPT_VERSION,
-            "subtitle_policy": "platform-first-v2", "generation_flow": FLOW_VERSION}
+            "subtitle_policy": "platform-first-v2", "generation_flow": generation_flow(settings.note_style)}
 
     # 固定本次连接与识别配置，复用相同活动任务，提交记录后才入队。
     def analyze(self, video_id: str, value: AnalysisInput | None = None):
@@ -161,7 +161,8 @@ class AnalysisService:
             else:
                 flow = task.config.get("generation_flow")
                 chapters = ground_chapters(task.result["chapters"], issues, evidence, video.duration, end=covered,
-                                           legacy_ocr_line_join=flow not in {FLOW_VERSION, "video-flow-v19-ocr-evidence-accuracy"})
+                                           legacy_ocr_line_join=flow not in {FLOW_VERSION, "video-flow-v20-30-minute-segments",
+                                                                            "video-flow-v19-ocr-evidence-accuracy"})
                 issues = [
                     {**issue, "start_seconds": min(evidence[i]["start_seconds"] for i in issue["evidence_ids"]),
                      "end_seconds": max(evidence[i]["end_seconds"] for i in issue["evidence_ids"])}

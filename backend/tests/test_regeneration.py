@@ -6,10 +6,14 @@ from app.errors import AppError
 from .conftest import upload, stored_task_config
 
 
-def test_new_task_regenerates_all_notes_but_reuses_recognition(client, generation):
+def test_new_task_regenerates_all_notes_but_reuses_recognition_and_cleaned_material(client, generation, monkeypatch):
     video_id, first, pipeline, recognizer, calls, _ = generation
     pipeline.run(first)
     old_notes = client.get(f"/api/v1/analyses/{first}").json()
+    folder = pipeline.get_settings().data_dir / "videos" / video_id
+    assert len(list(folder.glob("cleaned-material-*.json"))) == 1
+    monkeypatch.setattr("app.videos.cleaned_material.clean_detailed_evidence",
+                        lambda _: pytest.fail("重新生成应从视频目录复用清洗材料"))
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     assert second != first
     pipeline.run(second)

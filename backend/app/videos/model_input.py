@@ -1,4 +1,4 @@
-"""只精简模型发送副本；重复 OCR 直接省略，原始识别和依据保留。"""
+"""准备视频笔记材料并组装模型请求，原始识别记录保留供引用。"""
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
@@ -109,10 +109,11 @@ def _literal_in_speech(candidate, speech):
     return False
 
 
-def _without_repeated_lines(lines, current, previous, gap):
+def _without_repeated_lines(lines, current, previous, gap, *, preserve_labels=False):
     minimum = 6 if gap <= OCR_REPEAT_SECONDS else 12
     repeats = {line for line, count in current.items()
-               if previous[line] == count and len(_normalized(line)) >= minimum}
+               if previous[line] == count and len(_normalized(line)) >= minimum
+               and not (preserve_labels and _short_ocr_label("".join(line.split())))}
     if gap <= OCR_REPEAT_SECONDS or (len(repeats) >= 2 and
             2 * sum(map(len, repeats)) >= sum(map(len, current))):
         return [line for line in lines if line.strip() not in repeats]
@@ -272,28 +273,24 @@ def _without_spoken_lines(text, spoken, normalized_speech):
     return _join_ocr_parts(retained).strip("\n")
 
 
-def _chapter_frame_texts(items, speech_blocks, seen_frames, clipped_lines):
+def clean_detailed_evidence(records):
+    """在完整时间线上匹配口播和相邻画面，输出带原始 ID、时间和换行的材料。"""
+    speech_blocks = _speech_blocks([item for item in records if item["kind"] == "speech" and item["text"].strip()])
     blocks_at = _overlap_lookup(speech_blocks)
     speech_texts = {}
     for block in speech_blocks:
         spoken = _ocr_line_endings("\n".join(fragment["text"] for fragment in block["fragments"])).translate(OCR_SYMBOLS)
         speech_texts[block["fragments"][0]["id"]] = (spoken, _speech_comparison_text(spoken))
     previous_parts = {}
-    available = {item["id"] for item in items} - seen_frames if clipped_lines else set()
-    for item in items:
-        if item["kind"] != "frame" or item["id"] in seen_frames:
+    previous_start, previous_block, previous_text, previous_lines = None, None, None, Counter()
+    retained = []
+    for item in records:
+        if item["kind"] != "frame":
+            retained.append(item)
             continue
-        seen_frames.add(item["id"])
         start, end = item.get("start_seconds"), item.get("end_seconds")
         timed = start is not None and end is not None
-        text = _ocr_line_endings(item["text"]).translate(OCR_SYMBOLS)
-        if clips := clipped_lines.get(item["id"]):
-            # 前后完整读数必须同时在这一组材料中，跨章或仅在章前的读数不能替代。
-            removed = {line for line, before, after in clips if before in available and after in available}
-            if removed:
-                text = "\n".join(line for index, line in enumerate(text.split("\n")) if index not in removed)
-        if timed:
-            text = text.strip("\r\n")
+        text = quote_source_text(item).strip("\n")
         overlapping = blocks_at(start, end) if timed else []
         block_id = None
         if overlapping:
@@ -301,9 +298,10 @@ def _chapter_frame_texts(items, speech_blocks, seen_frames, clipped_lines):
             block = next((block for block in reversed(overlapping) if block["start_seconds"] <= start), overlapping[0])
             block_id = block["fragments"][0]["id"]
             text = _without_spoken_lines(text, *speech_texts[block_id])
-        if not text.strip():
-            continue
         if timed:
+            lines = text.splitlines(keepends=True)
+            current = Counter(line.strip() for line in lines)
+            gap = start - previous_start if previous_start is not None and previous_block == block_id else float("inf")
             parts = _ocr_text_parts(text)
             repeated = set()
             for part, count in Counter(part.strip() for _, part in parts).items():
@@ -317,8 +315,31 @@ def _chapter_frame_texts(items, speech_blocks, seen_frames, clipped_lines):
                 if previous and previous[0] < start <= previous[1] + OCR_REPEAT_SECONDS and previous[2] == count:
                     repeated.add(part)
                 previous_parts[key] = (start, end, count)
-            if repeated:
-                text = _join_ocr_parts((row, part) for row, part in parts if part.strip() not in repeated).strip("\n")
+            visible = text
+            if 0 <= gap <= OCR_REPEAT_SECONDS and visible == previous_text:
+                text = ""
+            elif 0 <= gap <= SLIDE_REPEAT_SECONDS:
+                text = "".join(_without_repeated_lines(lines, current, previous_lines, gap, preserve_labels=True)).strip("\n")
+            previous_start, previous_block, previous_text, previous_lines = start, block_id, visible, current
+            if text and repeated:
+                text = _join_ocr_parts((row, part) for row, part in _ocr_text_parts(text)
+                                       if part.strip() not in repeated).strip("\n")
+        if text.strip():
+            retained.append({**item, "text": text})
+    return retained
+
+
+def _chapter_frame_texts(items, seen_frames, clipped_lines):
+    available = {item["id"] for item in items} - seen_frames if clipped_lines else set()
+    for item in items:
+        if item["kind"] != "frame" or item["id"] in seen_frames:
+            continue
+        seen_frames.add(item["id"])
+        text = item["text"]
+        if clips := clipped_lines.get(item["id"]):
+            # 只有前后完整读数都进入本组时才省略中间的裁切残片。
+            removed = {line for line, before, after in clips if before in available and after in available}
+            text = "\n".join(line for index, line in enumerate(text.split("\n")) if index not in removed)
         if text.strip():
             yield item, ocr_request_text(text)
 
@@ -337,7 +358,7 @@ def _pack_chapter_primary(records, sources, seen_frames, clipped_lines):
     timed_speech = [cue for cue in speech if cue.get("start_seconds") is not None and cue.get("end_seconds") is not None]
     speech_starts = [cue["start_seconds"] for cue in timed_speech]
     frames_at = defaultdict(list)
-    for number, (item, text) in enumerate(_chapter_frame_texts(items, blocks, seen_frames, clipped_lines), 1):
+    for number, (item, text) in enumerate(_chapter_frame_texts(items, seen_frames, clipped_lines), 1):
         identifier = f"F{number}"
         sources[identifier] = [item]
         # 画面出现在最近一句中时放到句前，停顿中的画面保留自己的时间顺序。
@@ -382,9 +403,7 @@ def split_chapter_context(chapter):
 
 def _chapter_context_text(records, seen_frames, clipped_lines):
     items = sorted(records, key=_start_order)
-    speech = [item for item in items if item["kind"] == "speech" and item["text"].strip()]
-    frames = {item["id"]: text for item, text in _chapter_frame_texts(
-        items, _speech_blocks(speech), seen_frames, clipped_lines)}
+    frames = {item["id"]: text for item, text in _chapter_frame_texts(items, seen_frames, clipped_lines)}
     parts, previous_kind = [], None
     for item in items:
         kind = item["kind"]

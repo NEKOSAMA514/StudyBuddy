@@ -60,7 +60,7 @@ def test_segment_trigger_boundaries(seconds, characters, segmented):
     assert parts[0]["start_seconds"] == 0 and parts[-1]["end_seconds"] == seconds
 
 
-def test_repeated_ocr_counts_in_outline_and_preserves_chemical_changes(tmp_path):
+def test_repeated_ocr_is_cleaned_before_segmentation_and_preserves_chemical_changes(tmp_path):
     repeated = "酸性条件下以铁铵矾为指示剂，使用标准溶液进行滴定。\n" * 350
     changes = ["AgCl；Fe2+；0.1mL", "AgC1；Fe3+；0.01mL", "SCN−；温度20℃", "SCN+；温度30℃"]
     evidence = [{"id": f"frame{i}", "kind": "frame", "start_seconds": seconds,
@@ -68,21 +68,25 @@ def test_repeated_ocr_counts_in_outline_and_preserves_chemical_changes(tmp_path)
                 for i, (seconds, text) in enumerate(zip((0, 1, 130, 131), changes))]
     original = deepcopy(evidence)
     assert sum(len(item["text"]) for item in evidence) > DEFAULT_INPUT_TEXT_LIMIT
-    segmented, parts = split_segments(evidence, 650)
-    assert segmented and [part["primary"] for part in parts] == [original[:2], original[2:]]
     coordinator, model, _, progress = flow(tmp_path, evidence, duration=650)
+    expected = [repeated + changes[0], changes[1], repeated + changes[2], changes[3]]
+    expected = [text.replace("，", ",").replace("；", ";") for text in expected]
+    assert [item["text"] for item in coordinator.evidence] == expected
+    segmented, parts = split_segments(coordinator.evidence, 650)
+    assert not segmented and parts == [
+        {"index": 1, "start_seconds": 0, "end_seconds": 650, "primary": coordinator.evidence}]
     result = asyncio.run(coordinator.run())
     outlines = [json.loads(model.messages(op, payload)[-1]["content"]) for op, payload in model.inputs if op == "outline"]
-    assert [item["text"] for outline in outlines for item in outline["evidence"]] == [
-        item["text"].replace("\n", " ") for item in original]
+    assert len(outlines) == 1
+    assert [item["text"] for item in outlines[0]["evidence"]] == [text.replace("\n", " ") for text in expected]
     assert [(chapter["start_seconds"], chapter["end_seconds"], chapter["timestamp_basis"])
-            for chapter in result["chapters"]] == [(0, 130, "frame"), (130, 650, "frame")]
+            for chapter in result["chapters"]] == [(0, 650, "frame")]
     assert [item for chapter in result["chapters"] for item in chapter["evidence_ids"]] == [i["id"] for i in evidence]
-    assert progress and len(result["segment_guides"]) == 2
+    assert progress == [] and result["segment_guides"] == []
     assert evidence == original
     calls = model.calls
     assert asyncio.run(coordinator.run()) == result and model.calls == calls
-    assert split_segments(evidence, SEGMENT_SECONDS + 1)[0]
+    assert split_segments(coordinator.evidence, SEGMENT_SECONDS + 1)[0]
 
 
 def test_unique_ocr_still_counts_towards_segment_budget():

@@ -12,6 +12,7 @@ from app.video_download.subtitles import SUBTITLE_KINDS, content_digest, subtitl
 from app.videos.preview import analysis_preview
 from app.videos.transcripts import with_ocr_speech
 from app.videos.detailed import DetailedVideoGeneration
+from app.videos.cleaned_material import detailed_material
 from app.videos.concise import ConciseVideoGeneration
 from .conftest import upload
 from .fakes import FakeModel
@@ -108,6 +109,41 @@ def test_speech_uses_only_valid_timestamps(tmp_path):
     evidence = caches(tmp_path, video, config, speech)
     expected = len(speech[0]["text"]) + sum(len(item["text"]) for item in evidence if item["kind"] == "frame")
     assert analysis_preview(video, tmp_path, config, settings)["character_count"] == expected
+
+
+def test_detailed_preview_and_generation_share_cleaned_material(tmp_path, monkeypatch):
+    settings = Settings(note_style="detailed")
+    video = SimpleNamespace(id="preview", filename="配置.mp4", duration=12, audio_codec="aac")
+    config = extraction_config(settings)
+    caption = "这里介绍课程使用的缓存配置。"
+    speech = [{"text": caption, "start_seconds": 0., "end_seconds": 8.}]
+    evidence = caches(tmp_path, video, config, speech)[:1]
+    bound = with_ocr_speech(config, speech)
+    signature = ocr_cache_signature(bound)
+    rows = [{"text": text, "start_seconds": float(i), "end_seconds": float(i), "confidence": 95}
+            for i, text in enumerate((caption, caption + "\nTTL = 300 秒", caption + "\nTTL = 300 秒"), 1)]
+    cache = line_ocr_cache_path(tmp_path, signature)
+    cache.write_text(json.dumps(rows), "utf-8")
+    evidence.extend(line_ocr_evidence(rows, video.id, extraction_signature(bound), signature))
+
+    info = analysis_preview(video, tmp_path, config, settings)
+    assert info == {"character_count": len(caption + "TTL = 300 秒"), "estimated_segments": 1, "reason": None}
+    assert not list(tmp_path.glob("cleaned-material-*.json"))
+    material = detailed_material(tmp_path, evidence, persist=True)
+    assert [(row["id"], row["text"]) for row in material] == [
+        (evidence[0]["id"], caption), (evidence[2]["id"], "TTL = 300 秒")]
+    with monkeypatch.context() as patch:
+        patch.setattr("app.videos.cleaned_material.clean_detailed_evidence", lambda _: pytest.fail("预览应命中缓存"))
+        assert analysis_preview(video, tmp_path, config, settings) == info
+    assert json.loads(cache.read_text("utf-8")) == rows
+
+    saved, = tmp_path.glob("cleaned-material-*.json")
+    saved.write_text("{", "utf-8")
+    assert detailed_material(tmp_path, evidence, persist=True) == material
+    assert json.loads(saved.read_text("utf-8"))["materials"] == material
+    updated = [{**evidence[0], "text": "这里没有讲到屏幕的内容。"}, *evidence[1:]]
+    assert detailed_material(tmp_path, updated, persist=True)[1]["text"] == caption
+    assert len(list(tmp_path.glob("cleaned-material-*.json"))) == 2
 
 
 def test_preview_api_is_read_only_validates_options_and_recomputes_profile(client, app, video_file):

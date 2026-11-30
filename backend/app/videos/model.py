@@ -19,18 +19,22 @@ class ModelClient(BaseModelClient):
     def messages(self, operation, payload):
         if operation == "chapters" and "chapters" in payload:
             payload = {**payload, "chapters": [pack_chapter_material(chapter)[0] for chapter in payload["chapters"]]}
-        elif operation != "outline":
+        elif operation == "concise":
             payload = deduplicate_ocr(payload)
         if operation in {"extract", "concise"}:
             # 根据完整时间关联同期语音，发送副本只带来源编号。
             def compact(chapter):
                 sent = {key: value for key, value in chapter.items() if key not in {"start_seconds", "end_seconds"}}
                 links = nearby_speech_ids(chapter.get("primary", []), chapter.get("context", []))
+                primary_frames = {(i["id"], i["text"]) for i in chapter.get("primary", [])
+                                  if operation == "extract" and i["kind"] == "frame"}
                 for key in ("primary", "context"):
                     if key not in chapter:
                         continue
                     sent[key] = []
                     for item in chapter[key]:
+                        if key == "context" and item["kind"] == "frame" and (item["id"], item["text"]) in primary_frames:
+                            continue
                         record = {field: value for field, value in item.items() if field not in {"start_seconds", "end_seconds"}}
                         record["text"] = evidence_request_text(item)
                         if key == "primary" and item["id"] in links:

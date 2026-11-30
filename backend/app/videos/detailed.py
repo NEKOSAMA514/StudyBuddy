@@ -8,6 +8,7 @@ from collections import deque
 from contextlib import nullcontext
 from copy import copy
 from .versions import PROMPT_VERSION, digest
+from .cleaned_material import CLEANING_VERSION, detailed_material
 from ..analysis.checkpoints import checkpoint_path
 from ..util.json_io import atomic_json
 from ..analysis.activity import emit
@@ -15,7 +16,7 @@ from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
 from ..analysis.budgets import OUTPUT_TOKENS, MAX_BATCH_CHAPTERS
 from ..analysis.markdown import validate_markdown
-from .model_input import find_source_quote, outline_source_aliases, pack_chapter_material, split_chapter_context
+from .model_input import find_source_quote, outline_source_aliases, pack_chapter_material, quote_source_text, split_chapter_context
 from .segments import FLOW_VERSION, SegmentPlan, preceding_context, outline_overhead
 from ..errors import AppError, TaskPaused
 
@@ -42,22 +43,41 @@ class DetailedVideoGeneration:
         self.outline_digest = None
         ordered = sorted(evidence, key=lambda e: (e["start_seconds"], e["end_seconds"], e["id"]))
         self.original = {f"E{i + 1}": item for i, item in enumerate(ordered)}
-        self.evidence = [{"id": alias, **{key: item[key] for key in ("kind", "start_seconds", "end_seconds", "text")}}
-                         for alias, item in self.original.items()]
+        aliases = {item["id"]: alias for alias, item in self.original.items()}
+        self.evidence = [{**item, "id": aliases[item["id"]]} for item in detailed_material(folder, ordered, persist=True)]
+        self.material_by_id = {item["id"]: item for item in self.evidence}
         self.clipped_lines = {}
         if clipped_lines:
-            aliases = {item["id"]: alias for alias, item in self.original.items()}
-            self.clipped_lines = {
-                aliases[source]: [(line, aliases[before], aliases[after]) for line, before, after in clips]
-                for source, clips in clipped_lines.items()
-            }
+            # 清洗可能删除或移动一行。只有原残片和前后完整读数仍能定位时才采用裁切提示。
+            intact = {key for key, item in self.material_by_id.items()
+                      if item["text"] == quote_source_text(self.original[key]).strip("\n")}
+            for source, clips in clipped_lines.items():
+                key = aliases[source]
+                if key not in self.material_by_id:
+                    continue
+                original_lines = quote_source_text(self.original[key]).split("\n")
+                cleaned_lines = self.material_by_id[key]["text"].split("\n")
+                for line, before, after in clips:
+                    before, after = aliases[before], aliases[after]
+                    if not {before, after} <= intact:
+                        # 完全相同的两次读数可能已合并，只在同章时允许用留下的一次核对残片。
+                        if (not {before, after} & intact or {before, after} <= self.material_by_id.keys()
+                                or quote_source_text(self.original[before]) != quote_source_text(self.original[after])):
+                            continue
+                    if original_lines == cleaned_lines:
+                        position = line
+                    elif original_lines.count(original_lines[line]) == cleaned_lines.count(original_lines[line]) == 1:
+                        position = cleaned_lines.index(original_lines[line])
+                    else:
+                        continue
+                    self.clipped_lines.setdefault(key, []).append((position, before, after))
         self.anchors = self.evidence
         self.common = {"task_id": task_id, "flow": FLOW_VERSION, "prompt": PROMPT_VERSION, "model": settings.llm_model,
                        "provider": settings.llm_provider, "base": settings.llm_base_url,
                        "stream": settings.llm_stream, "json_mode": settings.llm_json_mode,
                        "summary_prompt": settings.summary_prompt,
                        "input_limit": settings.llm_input_text_limit,
-                       "source": digest(ordered)}
+                       "source": digest(ordered), "cleaning": CLEANING_VERSION}
         if self.clipped_lines:
             self.common["clipped_lines"] = digest(self.clipped_lines)
         if settings.llm_output_tokens != OUTPUT_TOKENS:
@@ -414,6 +434,19 @@ class DetailedVideoGeneration:
         assert sum(len(chapter["primary"]) for chapter in chapters) == len(self.evidence)
         return chapters
 
+    def chapter_clips(self, chapter):
+        clips = {}
+        for item in (*chapter["primary"], *chapter["context"]):
+            key = item["id"]
+            for line, before, after in self.clipped_lines.get(key, ()):
+                if before not in self.material_by_id or after not in self.material_by_id:
+                    if not all(chapter["start_seconds"] <= self.original[i]["start_seconds"] < chapter["end_seconds"]
+                               for i in (before, key, after)):
+                        continue
+                    before = after = before if before in self.material_by_id else after
+                clips.setdefault(key, []).append((line, before, after))
+        return clips
+
     # 小章节直接合批，超预算章节先提取事实，并只补写缺失章节。
     async def writing(self, chapters, video_summary):
         drafts, small, jobs, rounds = {}, [], [], {}
@@ -421,10 +454,7 @@ class DetailedVideoGeneration:
         self.body_paths = {c["chapter_id"]: self.path("chapter", {"video_summary": video_summary, "chapter": c}) for c in chapters}
         for chapter in chapters:
             if self.clipped_lines:
-                chapter_clips[chapter["chapter_id"]] = {
-                    item["id"]: self.clipped_lines[item["id"]]
-                    for field in ("primary", "context") for item in chapter[field] if item["id"] in self.clipped_lines
-                }
+                chapter_clips[chapter["chapter_id"]] = self.chapter_clips(chapter)
             cache = self.body_path(chapter)
             if cache.exists():
                 value = self.validate("chapters", {"chapters": [chapter]},
@@ -559,8 +589,8 @@ class DetailedVideoGeneration:
         if repairs:
             def make(group):
                 ids = list(dict.fromkeys(i for item in group for i in item["evidence_ids"]))
-                return {"repairs": group, "sources": [{"id": i, "kind": self.original[i]["kind"],
-                                                       "text": self.original[i]["text"]} for i in ids]}
+                return {"repairs": group, "sources": [{key: self.material_by_id[i][key] for key in ("id", "kind", "text")}
+                                                      for i in ids]}
             try:
                 groups = self.batches("issue_quotes", repairs, make)
                 def received(job, result):
@@ -670,6 +700,8 @@ class DetailedVideoGeneration:
 
     async def run_segments(self):
         self.check()
+        if not self.all_evidence:
+            raise AppError("no_evidence", "清洗后没有可用于生成详尽笔记的文字。")
         self.content_type = None
         all_evidence, base = self.all_evidence, self.base_common
         self.common = base

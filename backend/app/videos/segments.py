@@ -7,7 +7,12 @@ from .model_input import evidence_request_text
 
 SEGMENT_SECONDS = 1800
 CONTEXT_SECONDS = 60
-FLOW_VERSION = "video-flow-v20-30-minute-segments"
+FLOW_VERSION = "video-flow-v21-cleaned-material"
+CONCISE_FLOW_VERSION = "video-flow-v20-30-minute-segments"
+
+
+def generation_flow(note_style):
+    return CONCISE_FLOW_VERSION if note_style == "concise" else FLOW_VERSION
 
 
 def outline_overhead(model, video_title="", context=None, content_type=None):
