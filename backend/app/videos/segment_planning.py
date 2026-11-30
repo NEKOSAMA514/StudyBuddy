@@ -1,4 +1,5 @@
 """详尽视频的预算分段、资料整理与原文定位。"""
+import json
 from dataclasses import replace
 
 from ..errors import AppError
@@ -37,7 +38,7 @@ class SegmentPlanning(DetailedVideoGeneration):
             field = "facts" if source["id"] in extracted else "primary"
 
             def make(records):
-                interval = {"range_id": source["id"], "start_seconds": source["start_seconds"],
+                interval = {"range_id": "local", "start_seconds": source["start_seconds"],
                             "end_seconds": source["end_seconds"], "context": [], field: records}
                 return {"chapter": {"chapter_id": "local", "title": "局部资料", "core_question": "此处有哪些观点和依据？",
                                     "topics": [], "material_ranges": [interval]}}
@@ -71,11 +72,17 @@ class SegmentPlanning(DetailedVideoGeneration):
             _, pending = plan.ranges(start, room, later_room=room)
             _, end, left, right = pending[0]
             self.update(f"planning:{len(segments)}/{len(segments) + len(pending)}")
-            summary = await self.local_outline(evidence[left:right], previous)
-            ref = f"P{len(segments) + 1:02d}"
-            segment = {"ref": ref, "start_seconds": start, "end_seconds": end,
-                       "left": left, "right": right, **summary}
-            atomic_json(self.path("segment_summary", {"ref": ref, "start": start, "end": end}), segment)
+            location = {"ref": f"P{len(segments) + 1:02d}", "start_seconds": start, "end_seconds": end,
+                        "left": left, "right": right}
+            path = self.path("segment_summary", {**location, "context": previous})
+            if path.exists():
+                saved = json.loads(path.read_text("utf-8"))
+                summary = SegmentSummary.model_validate({k: saved[k] for k in SegmentSummary.model_fields}).model_dump()
+                segment = {**location, **summary}
+            else:
+                summary = await self.local_outline(evidence[left:right], previous)
+                segment = {**location, **summary}
+                atomic_json(path, segment)
             segments.append(segment)
             previous, start = summary["video_summary"], end
         self.update(f"planning:{len(segments)}/{len(segments)}")

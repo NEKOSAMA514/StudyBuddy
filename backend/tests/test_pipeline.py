@@ -29,10 +29,10 @@ def test_pipeline_grounded_result_and_checkpoint(client, app, video_file):
     assert result["tags"] == ["TCP", "慢启动", "拥塞窗口"]
     assert result["basis"] == ["frame"]
     assert result["format_version"] == 5
-    assert result["chapters"][0]["time_ranges"] == [{"start_seconds": 0, "end_seconds": video["duration"],
+    assert result["chapters"][0]["time_ranges"] == [{"start_seconds": 0, "end_seconds": 0,
                                                      "timestamp_basis": "frame"}]
     summary = client.get(f"/api/v1/tasks/{task_id}").json()
-    assert [step["key"] for step in summary["progress"]["steps"][-4:]] == ["planning", "global_planning", "summarizing", "finalizing"]
+    assert [step["key"] for step in summary["progress"]["steps"][-3:]] == ["planning", "global_planning", "summarizing"]
     assert summary["progress"]["chapter"] == {"published": 1, "completed": 1, "total": 1}
     identifier = result["chapters"][0]["evidence_ids"][0]
     evidence = client.get(f"/api/v1/evidence/{identifier}").json()
@@ -159,7 +159,7 @@ def test_global_budget_retry_uses_original_connection_and_keeps_local_checkpoint
     pipeline.run(task_id)
     assert client.get(status_url).json()["status"] == "succeeded"
     assert operations == [("outline", original.llm_input_text_limit), ("global_outline", limit),
-                          ("chapters", original.llm_input_text_limit), ("overview", original.llm_input_text_limit)]
+                          ("chapters", original.llm_input_text_limit)]
     assert recognizer.ocr_calls == 2
 
 
@@ -303,7 +303,7 @@ def test_prompt_change_invalidates_summary_but_reuses_recognition(client, app, v
     previous_version = global_prompt_version()
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(global_planning, "GLOBAL_INSTRUCTION", global_planning.GLOBAL_INSTRUCTION + "测试的新规则")
+            patch.setattr(global_planning, "SEGMENT_GLOBAL_INSTRUCTION", global_planning.SEGMENT_GLOBAL_INSTRUCTION + "测试的新规则")
             global_prompt_version.cache_clear()
             fifth = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
             pipeline.run(fifth)
@@ -323,7 +323,7 @@ def parallel_generation(client, app, video_file, monkeypatch):
         task = session.get(Task, task_id)
         task.config = {**task.config, "llm_section_concurrency": 4}
     monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda source, target, media_info=None: target.write_bytes(b"fake-audio"))
-    state = {"started": [], "finished": [], "finalized": [], "cancelled": [], "active": 0, "peak": 0,
+    state = {"started": [], "finished": [], "cancelled": [], "active": 0, "peak": 0,
              "action": None, "progress": [], "closed": 0}
     class Recognizer(FakeRecognizer):
         def transcribe(self, path):
@@ -339,20 +339,15 @@ def parallel_generation(client, app, video_file, monkeypatch):
             state["closed"] += 1
         async def generate(self, operation, payload, validate):
             if operation == "outline":
-                self.calls += 1
-                starts = [item for item in payload["evidence"] if item["kind"] == "speech"]
-                value = {"content_type": CONTENT_TYPES["课程或教材"],
-                         "local_items": [{"topic": str(index), "summary": "问题", "start_seconds": item["start_seconds"]}
-                                         for index, item in enumerate(starts)],
-                         "video_summary": "视频有六个主题。"}
-                validate(value)
-                return value
+                return await super().generate(operation, payload, validate)
             if operation == "global_outline":
-                return await super().generate(operation, payload, validate)
+                self.calls += 1
+                plan = {"video_title": "六个主题", "content_type": "课程或教材", "tags": [], "overview": "视频有六个主题。",
+                        "chapters": [{"title": str(i), "core_question": "问题", "topics": [str(i)],
+                                      "source_segment_refs": ["P01"]} for i in range(6)]}
+                return validate(plan)
             if operation == "overview":
-                assert state["active"] == 0 and "evidence" not in payload
-                state["finalized"].append(payload["chapter_summaries"])
-                return await super().generate(operation, payload, validate)
+                pytest.fail("整体概览随全局规划保存")
             self.calls += 1
             chapter = payload["chapters"][0]
             index = int(chapter["title"])
@@ -371,7 +366,7 @@ def parallel_generation(client, app, video_file, monkeypatch):
                     raise AppError("invalid_model_output", "测试章节失败")
                 state["finished"].append(index)
                 assert any(item["kind"] == "speech" and item["text"] == str(index) for item in chapter["primary"])
-                value = {"chapters": [{"chapter_id": chapter["chapter_id"], "summary": f"第 {index} 章摘要", "markdown": "正文", "issues": []}]}
+                value = {"chapters": [{"chapter_id": chapter["chapter_id"], "source_ranges": [{"segment_ref": "P01", "first": index/10, "last": index/10}], "markdown": "正文", "issues": []}]}
                 validate(value)
                 return value
             except asyncio.CancelledError:
@@ -399,12 +394,10 @@ def test_parallel_chapters_bound_and_order_before_overview(client, parallel_gene
     task = client.get(f"/api/v1/tasks/{task_id}").json()
     assert task["status"] == "succeeded"
     assert state["peak"] == concurrency and state["active"] == 0
-    assert state["finalized"] == [[{"title": str(index), "core_question": "问题", "summary": f"第 {index} 章摘要"}
-                                   for index in range(6)]]
     assert [block["title"] for block in client.get(f"/api/v1/analyses/{task['id']}").json()["chapters"]] == list(map(str, range(6)))
     assert state["progress"] == [f"summarizing:{index}/6" for index in range(7)]
-    assert client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 9
-    assert all(stage in task["timings"] for stage in ("planning", "global_planning", "summarizing", "finalizing"))
+    assert client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 8
+    assert all(stage in task["timings"] for stage in ("planning", "global_planning", "summarizing"))
     assert state["closed"] == 1
 
 
@@ -422,7 +415,7 @@ def test_stop_or_failure_cancels_inflight_and_reuses_completed(client, parallel_
     assert state["started"][:4] == [0, 1, 2, 3] and 5 not in state["started"]
     assert set(state["cancelled"]) == set(state["started"]) - {0, 3}
     started_before_resume = len(state["started"])
-    assert state["active"] == 0 and state["finalized"] == [] and state["closed"] == 1
+    assert state["active"] == 0 and state["closed"] == 1
     assert len(list(folder.glob("blocks-v5-chapter-*.json"))) == cached
     state["action"] = None
     pipeline.get_settings = lambda snapshot=replace(pipeline.get_settings(), llm_section_concurrency=1): snapshot
@@ -431,7 +424,7 @@ def test_stop_or_failure_cancels_inflight_and_reuses_completed(client, parallel_
     current = client.get(f"/api/v1/tasks/{task_id}").json()
     assert current["status"] == "succeeded"
     assert state["started"][started_before_resume:] == ([1, 2, 4, 5] if action == "stop" else [1, 2, 3, 4, 5])
-    assert client.get(f"/api/v1/analyses/{current['id']}").json()["model_requests"] == 7 - cached
+    assert client.get(f"/api/v1/analyses/{current['id']}").json()["model_requests"] == 6 - cached
     assert state["closed"] == 2
 
 
@@ -460,7 +453,7 @@ def test_cached_blocks_need_no_model_requests(client, parallel_generation, monke
     current = client.get(f"/api/v1/tasks/{task_id}").json()
     assert current["status"] == "succeeded" and client.get(f"/api/v1/analyses/{current['id']}").json()["model_requests"] == 0
     assert client.get(f"/api/v1/analyses/{current['id']}").json()["chapters"] == original["chapters"]
-    assert len(state["started"]) == 6 and len(state["finalized"]) == 1
+    assert len(state["started"]) == 6
 
 
 def test_chapter_batch_checkpoint_recovers_a_missing_chapter_file(client, parallel_generation, monkeypatch):
@@ -476,7 +469,7 @@ def test_chapter_batch_checkpoint_recovers_a_missing_chapter_file(client, parall
         session.get(Task, task_id).status = "queued"
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
-    assert len(state["started"]) == 6 and len(state["finalized"]) == 1
+    assert len(state["started"]) == 6
 
 
 def test_simulated_chapter_concurrency_benchmark(client, parallel_generation, tmp_path):
@@ -490,7 +483,7 @@ def test_simulated_chapter_concurrency_benchmark(client, parallel_generation, tm
             task.config = {**task.config, "llm_section_concurrency": concurrency}
         pipeline.run(task_id)
         task = client.get(f"/api/v1/tasks/{task_id}").json()
-        assert task["status"] == "succeeded" and client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 9
+        assert task["status"] == "succeeded" and client.get(f"/api/v1/analyses/{task['id']}").json()["model_requests"] == 8
         report[str(concurrency)] = task["timings"]
     (tmp_path / "benchmark.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
 
@@ -858,7 +851,7 @@ def test_obsolete_notes_are_not_returned_or_exported_and_records_are_preserved(c
         assert session.get(Video, video["id"]) is not None
 
 
-@pytest.mark.parametrize("phase", ["outline", "global_outline", "overview"])
+@pytest.mark.parametrize("phase", ["outline", "global_outline", "chapters"])
 def test_stop_wakes_single_request_in_planning_or_overview(client, app, video_file, phase):
     import threading
     import time
@@ -920,7 +913,7 @@ def test_stop_cancels_all_four_slow_chapter_requests_within_two_seconds(client, 
     assert not thread.is_alive() and time.monotonic() - tick < 2
     assert len(started) == 4 and set(cancelled) == set(started)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "paused"
-    assert not state["finalized"] and state["closed"]
+    assert state["closed"]
 
 
 def test_stop_committed_during_failure_cleanup_wins(client, parallel_generation, monkeypatch):
@@ -946,7 +939,7 @@ def test_stop_committed_during_failure_cleanup_wins(client, parallel_generation,
     monkeypatch.setattr(pipeline.model_factory, "generate", generate)
     pipeline.run(task_id)
     task = client.get(f"/api/v1/tasks/{task_id}").json()
-    assert task["status"] == "paused" and task["error"] is None and not state["finalized"]
+    assert task["status"] == "paused" and task["error"] is None
 
 
 def test_old_paused_task_is_rejected_without_upgrading_or_touching_cache(client, app, video_file):

@@ -127,8 +127,6 @@ class GlobalVideoGeneration(SegmentPlanning):
                     readable.append(draft)
                     issues, _, anchors = self.prepare_source_issues([chapter], [draft])
                     visible_issues.extend(self.clean_source_issues(issues, anchors))
-                if not readable:
-                    return
                 result = snapshot(readable, visible_issues, len(saved))
             else:
                 result = snapshot(ordered, checked_issues, len(saved))

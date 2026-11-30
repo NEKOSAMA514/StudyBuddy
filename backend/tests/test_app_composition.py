@@ -78,7 +78,7 @@ def test_video_list_retains_complete_latest_task(client, app, video_file):
 
 
 @pytest.mark.parametrize("flow,writing_steps", [
-    ("global", ["planning", "global_planning", "summarizing", "finalizing"]),
+    ("global", ["planning", "global_planning", "summarizing"]),
     ("legacy", ["planning", "summarizing", "finalizing"]),
     ("legacy_segmented", ["segments", "finalizing"]),
 ])

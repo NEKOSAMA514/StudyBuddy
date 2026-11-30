@@ -16,7 +16,7 @@ PROMPT_VERSION = "video-notes-v14-styles-characters-" + hashlib.sha256(
 # 简洁模式保留已有任务、检查点及生成键所使用的身份。
 CONCISE_PROMPT_VERSION = "video-notes-v14-styles-characters-4b731b03c823"
 GLOBAL_GENERATION_VERSION = 5
-GLOBAL_FLOW_VERSION = "video-flow-v21-global-chapters"
+GLOBAL_FLOW_VERSION = "video-flow-v22-segment-summaries"
 
 
 @lru_cache(maxsize=1)
@@ -25,7 +25,7 @@ def global_prompt_version():
     model = SimpleNamespace()
     configure_global_model(model)
     schemas = {key: schema.model_json_schema() for key, schema in model.schemas.items()}
-    payload = json.dumps([SYSTEM_SUMMARY_PROMPT, model.instructions, OUTPUT_TOKENS, schemas],
+    payload = json.dumps([SYSTEM_SUMMARY_PROMPT, model.system_prompt, model.instructions, OUTPUT_TOKENS, schemas],
                          sort_keys=True, ensure_ascii=False).encode("utf-8")
     return "video-notes-v5-global-" + hashlib.sha256(payload).hexdigest()[:12]
 

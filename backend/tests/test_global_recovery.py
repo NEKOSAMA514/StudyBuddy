@@ -19,6 +19,8 @@ class ControlledModel(GlobalModel):
 
     async def generate(self, operation, payload, validate):
         job = payload["chapters"][0]["chapter_id"] if operation == "chapters" else operation
+        if operation == "outline" and payload["context"]:
+            job = "second_segment"
         if self.fail_at == job:
             if self.control is TaskPaused:
                 raise TaskPaused()
@@ -26,7 +28,7 @@ class ControlledModel(GlobalModel):
         return await super().generate(operation, payload, validate)
 
 
-@pytest.mark.parametrize("stage", ["global_outline", "C1", "overview"])
+@pytest.mark.parametrize("stage", ["second_segment", "global_outline", "C1"])
 @pytest.mark.parametrize("stop", [True, False])
 def test_retry_only_missing_work(tmp_path, stage, stop):
     snapshots = []
@@ -35,22 +37,16 @@ def test_retry_only_missing_work(tmp_path, stage, stop):
     first.model.control = TaskPaused if stop else AppError
     with pytest.raises(first.model.control):
         asyncio.run(first.run())
-    if stage == "overview":
-        assert len(snapshots[-1]["chapters"]) == 2
-        assert not snapshots[-1]["complete"]
-        for export in (notes_text, notes_markdown):
-            assert "可读 2/2 章" in export("样本", 1810, snapshots[-1])
     restored = make_flow(tmp_path, model_type=ControlledModel)
     result = asyncio.run(restored.run())
     calls = [op for op, _ in restored.model.operations]
     assert result["complete"] and result["format_version"] == 5
-    assert "outline" not in calls
-    assert ("global_outline" in calls) == (stage == "global_outline")
+    assert calls.count("outline") == (1 if stage == "second_segment" else 0)
+    assert ("global_outline" in calls) == (stage in {"global_outline", "second_segment"})
     if stage == "C1":
         assert [payload["chapters"][0]["chapter_id"] for op, payload in restored.model.operations
                 if op == "chapters"] == ["C1"]
-    if stage == "overview":
-        assert calls == ["overview"]
+    assert "overview" not in calls
 
 
 def test_out_of_order_checkpoint_publishes_final_prefix(tmp_path):
@@ -61,8 +57,10 @@ def test_out_of_order_checkpoint_publishes_final_prefix(tmp_path):
         class OutOfOrder(ControlledModel):
             async def generate(self, operation, payload, validate):
                 if operation == "global_outline":
-                    return validate({"chapters": [{"title": local, "core_question": "问题", "topics": ["内容"],
-                                                   "local_item_ids": [local]} for local in ["L3", "L2", "L1"]]})
+                    return validate({"video_title": "规划标题", "tags": [], "content_type": "经验分享", "overview": "材料导览",
+                                     "chapters": [{"title": title, "core_question": "问题", "topics": ["内容"],
+                                                   "source_segment_refs": [ref]} for title, ref in
+                                                  [("结论", "P02"), ("甲", "P01"), ("乙", "P01")]]})
                 if operation == "chapters":
                     chapter = payload["chapters"][0]["chapter_id"]
                     if chapter == "C1":
@@ -75,7 +73,7 @@ def test_out_of_order_checkpoint_publishes_final_prefix(tmp_path):
             stages.append(stage)
             if stage == "summarizing:1/3":
                 assert list(tmp_path.glob("blocks-v5-chapter-*.json"))
-                assert not snapshots
+                assert snapshots == [[]]
                 saved_second.set()
 
         def publish(result):
@@ -88,9 +86,10 @@ def test_out_of_order_checkpoint_publishes_final_prefix(tmp_path):
 
         flow = make_flow(tmp_path, model_type=OutOfOrder, publish=publish, update=update)
         result = await asyncio.wait_for(flow.run(), 5)
-        assert snapshots == [["C1", "C2"], ["C1", "C2", "C3"]]
-        assert [c["title"] for c in result["chapters"]] == ["L3", "L2", "L1"]
-        assert stages.index("global_planning") < stages.index("summarizing:0/3") < stages.index("finalizing")
+        assert snapshots == [[], [], ["C1", "C2"], ["C1", "C2", "C3"]]
+        assert [c["title"] for c in result["chapters"]] == ["结论", "甲", "乙"]
+        assert stages.index("global_planning") < stages.index("summarizing:0/3")
+        assert "finalizing" not in stages
     asyncio.run(exercise())
 
 
@@ -120,25 +119,9 @@ def test_raised_global_budget_reuses_local_inputs_and_leaves_writing_limit(tmp_p
     resumed = make_flow(tmp_path, model_type=LargeGlobalPlan, settings=settings, global_input_limit=8000)
     result = asyncio.run(resumed.run())
     assert result["complete"]
-    assert resumed.model.limits == [("global_outline", 8000), ("chapters", 6000), ("overview", 6000)]
+    assert resumed.model.limits == [("global_outline", 8000), ("chapters", 6000)]
     assert set(tmp_path.glob("blocks-v5-outline-*.json")) == set(local_paths)
     assert resumed.model.settings is resumed.settings is settings
-
-
-def test_requires_ownership_of_all_original_evidence_before_writing(tmp_path):
-    flow = make_flow(tmp_path)
-    collect = flow.collect_local_items
-
-    async def omit_source():
-        guides, items = await collect()
-        items[0]["evidence_ids"] = ["a"]
-        return guides, items
-
-    flow.collect_local_items = omit_source
-    with pytest.raises(AppError) as exc:
-        asyncio.run(flow.run())
-    assert exc.value.code == "invalid_evidence"
-    assert all(op not in {"chapters", "overview"} for op, _ in flow.model.operations)
 
 
 def test_partial_issues_publish_with_body_and_keep_grounded_repair_on_resume(tmp_path):
@@ -151,10 +134,13 @@ def test_partial_issues_publish_with_body_and_keep_grounded_repair_on_resume(tmp
                 return validate({"repairs": [{"chapter_id": repair["chapter_id"], "block_index": repair["block_index"],
                                               "quote": "前文里的明确条件"}]})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] == "C1":
-                payload["chapters"][0]["issues"] = [
+                draft = (await super().generate(operation, payload, validate))["chapters"][0]
+                draft["source_ranges"] = [{"segment_ref": "P01", "first": 2, "last": 2}]
+                draft["issues"] = [
                     {"kind": "source_issue", "quote": "最初的说法", "reason": "核对首段", "evidence_ids": ["E1"]},
-                    {"kind": "source_issue", "quote": "误引前文", "reason": "核对条件", "evidence_ids": ["E2", "E3"]},
+                    {"kind": "source_issue", "quote": "误引前文", "reason": "核对条件", "source_seconds": 8},
                 ]
+                return validate({"chapters": [draft]})
             return await super().generate(operation, payload, validate)
 
     sources = [{"id": id_, "kind": "speech", "start_seconds": time, "end_seconds": time + .5, "text": line}
@@ -162,21 +148,20 @@ def test_partial_issues_publish_with_body_and_keep_grounded_repair_on_resume(tmp
                                        ("d", 1801, "结尾补充")]]
     snapshots = []
     flow = make_flow(tmp_path, model_type=IssuesModel, sources=sources, publish=snapshots.append)
-    flow.model.fail_at = "overview"
-    with pytest.raises(AppError):
-        asyncio.run(flow.run())
-    first = snapshots[0]
+    completed = asyncio.run(flow.run())
+    first = next(r for r in snapshots if r["published_chapters"])
     assert first["published_chapters"] == 1
     assert [issue["quote"] for issue in first["source_issues"]] == ["最初的说法", None]
-    assert first["evidence_ids"] == ["a", "c"]
+    assert first["evidence_ids"] == ["a"]
+    assert first["chapters"][0]["time_ranges"] == [{"start_seconds": 2, "end_seconds": 2.5, "timestamp_basis": "speech"}]
     assert "b" in first["source_ids"]
     repaired = snapshots[-1]["source_issues"][-1]
     assert repaired["quote"] == "前文里的明确条件"
-    assert repaired["evidence_ids"] == ["b", "c"]
-    assert [part["start_seconds"] for part in repaired["time_ranges"]] == [8, 20]
+    assert repaired["evidence_ids"] == ["b"]
+    assert [part["start_seconds"] for part in repaired["time_ranges"]] == [8]
 
     resumed_snapshots = []
     restored = make_flow(tmp_path, model_type=IssuesModel, sources=sources, publish=resumed_snapshots.append)
     result = asyncio.run(restored.run())
-    assert [op for op, _ in restored.model.operations] == ["overview"]
-    assert result["source_issues"] == snapshots[-1]["source_issues"] == resumed_snapshots[0]["source_issues"]
+    assert restored.model.operations == []
+    assert result["source_issues"] == snapshots[-1]["source_issues"] == resumed_snapshots[-1]["source_issues"] == completed["source_issues"]

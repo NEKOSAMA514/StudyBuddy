@@ -65,7 +65,7 @@ def analysis_preview(video, folder, config, settings):
             room = GlobalVideoGeneration.local_outline_room(model, settings.llm_input_text_limit, title)
             if room <= 0:
                 raise AppError("model_input_budget", "提示词与补充要求未留下材料空间，请提高生成输入上限。")
-            _, segments = SegmentPlan(evidence, video.duration, measure=timed_source_characters).ranges(0.0, room)
+            _, segments = SegmentPlan(evidence, video.duration, measure=timed_source_characters).ranges(0.0, room, later_room=room)
         return {"character_count": count, "estimated_segments": len(segments), "reason": None}
     except AppError as error:
         if error.code != "model_input_budget":

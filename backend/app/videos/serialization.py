@@ -2,7 +2,7 @@ from ..db import Task, Video
 from ..api_schemas import TaskPublic, VideoPublic, EvidencePublic
 from ..recognition.extraction import uses_line_ocr
 from .schemas import current_notes
-from .versions import GLOBAL_GENERATION_VERSION, compatible_generation
+from .versions import GLOBAL_FLOW_VERSION, GLOBAL_GENERATION_VERSION, compatible_generation
 STEPS = (
     {"key": "checking", "title": "检查视频", "description": "检查格式、时长和本地原件"},
     {"key": "transcribing", "title": "识别讲解语音", "description": "提取带时间信息的转录原文"},
@@ -19,7 +19,11 @@ GLOBAL_STEPS = (*STEPS[:3],
     {"key": "global_planning", "title": "全局章节规划", "description": "合并全片主题，确定章节和原文范围"},
     STEPS[4],
     {"key": "finalizing", "title": "生成整体概览", "description": "根据全片章节生成标题、标签与概览"})
-GLOBAL_STAGE_LABELS = {step["key"]: step["title"] for step in GLOBAL_STEPS[3:]}
+SEGMENT_PLAN_STEPS = (*STEPS[:3],
+    {"key": "planning", "title": "整理局部资料", "description": "整理各段声画内容，给出主题与类型建议"},
+    {"key": "global_planning", "title": "全局章节规划", "description": "确定全片类型、章节顺序和整体概览"},
+    {"key": "summarizing", "title": "生成章节正文", "description": "按章读取相关处理段，确定正文和回看位置"})
+GLOBAL_STAGE_LABELS = {step["key"]: step["title"] for step in SEGMENT_PLAN_STEPS[3:]}
 STAGE_LABELS = {"queued": "等待处理", "checking": "检查视频", "transcribing": "识别讲解语音",
                 "ocr": "提取画面文字", "planning": "规划视频章节", "summarizing": "生成章节正文",
                 "segments": "逐段生成笔记", "finalizing": "生成整体概览与校验引用", "completed": "分析完成"}
@@ -34,6 +38,8 @@ def task_progress(task):
     segment = task.config.get("segment_progress")
     global_notes = task.config.get("generation_version") == GLOBAL_GENERATION_VERSION
     steps = GLOBAL_STEPS if global_notes else SEGMENT_STEPS if segmented else STEPS
+    if global_notes and task.config.get("generation_flow") == GLOBAL_FLOW_VERSION:
+        steps = SEGMENT_PLAN_STEPS
     concise = task.config.get("note_style") == "concise"
     if concise:
         steps = (*STEPS[:3], {"key": "concise", "title": "生成简洁笔记", "description": "按输入预算逐段生成短文"})
@@ -75,8 +81,9 @@ def task_progress(task):
     percent = min(100 if task.status == "succeeded" else 99, int(100 / len(stages) * (completed + fraction)))
     stage_labels, timing_labels = dict(STAGE_LABELS), dict(TIMING_LABELS)
     if global_notes:
-        stage_labels.update(GLOBAL_STAGE_LABELS)
-        timing_labels.update(GLOBAL_STAGE_LABELS)
+        labels = {step["key"]: step["title"] for step in steps[3:]}
+        stage_labels.update(labels)
+        timing_labels.update(labels)
     if concise:
         stage_labels["concise"] = "生成简洁笔记"
         timing_labels = {key: value for key, value in timing_labels.items() if key not in {"planning", "summarizing", "finalizing"}}
