@@ -112,6 +112,20 @@ def test_v5_rejects_misattributed_ranges(client, saved_result, change):
     assert response.json()["error"]["code"] == "invalid_evidence"
 
 
+@pytest.mark.parametrize(("begin", "end", "status"), [(3, 4, 200), (1, 4, 400), (3, 10, 400)])
+def test_selected_ranges_use_actual_source_times_and_can_share_a_passage(client, saved_result, begin, end, status):
+    result, save = saved_result
+    result.update(range_selection="chapter", evidence_ids=["a"], source_ids=["a", "context"])
+    for chapter in result["chapters"]:
+        chapter.update(time_ranges=[time_range(begin, end)], evidence_ids=["a"])
+    save()
+    response = client.get("/api/v1/analyses/notes")
+    assert response.status_code == status, response.text
+    if status == 200:
+        assert all(c["time_ranges"] == [time_range(3, 4)] for c in response.json()["chapters"])
+        assert response.json()["source_issues"][0]["time_ranges"] == [time_range(3, 4), time_range(17, 19)]
+
+
 def test_v5_merges_only_touching_ranges(client, saved_result):
     result, save = saved_result
     first, middle = result["chapters"]

@@ -81,6 +81,7 @@ def ground_chapters(chapters, issues, evidence, duration, *, start=0.0, end=None
 def ground_detailed_result(result, evidence, duration, complete):
     selective = result.get("range_selection") == "chapter"
     stop_at = bisect_right if selective else bisect_left
+    starts = {e["start_seconds"] for e in evidence.values()} if selective else set()
     chapters = result["chapters"]
     primary_ids, chapter_ranges, primary_ends = set(), [], {}
     grounded = []
@@ -108,6 +109,10 @@ def ground_detailed_result(result, evidence, duration, complete):
             if first != used or stop == first:
                 raise AppError("invalid_evidence", "章节主依据与回看范围不一致。")
             members = ordered[first:stop]
+            if selective:
+                material_end = max(evidence[i]["end_seconds"] for i in members)
+                if left != times[first] or right > material_end or (right < material_end and right not in starts and right != duration):
+                    raise AppError("invalid_timestamp", "回看范围必须使用实际材料的时间边界。")
             basis = "speech" if any(evidence[i]["kind"] == "speech" for i in members) else "frame"
             if interval["timestamp_basis"] != basis:
                 raise AppError("invalid_evidence", "回看范围的定位依据不一致。")
@@ -143,16 +148,18 @@ def ground_detailed_result(result, evidence, duration, complete):
         ids = issue["evidence_ids"]
         validate_evidence_timestamps(ids, evidence, duration)
         sources = [evidence[i] for i in ids]
-        owned, starts = issue_locations.get(issue["chapter_id"], (set(), []))
+        if issue["chapter_id"] not in issue_locations:
+            raise AppError("invalid_evidence", "存疑引用了不存在的章节。")
+        owned, chapter_starts = issue_locations[issue["chapter_id"]]
         citable = bool(owned.intersection(ids))
         for source in sources:
             if selective or source["id"] in owned:
                 continue
             left, right = source["start_seconds"], source["end_seconds"]
             if not any(left < start and (left >= start - CONTEXT_SECONDS or right > start - CONTEXT_SECONDS)
-                       for start in starts):
+                       for start in chapter_starts):
                 raise AppError("invalid_evidence", "存疑引用超出本章材料与前文范围。")
-            if source["kind"] == "frame" and any(left < start <= right for start in starts):
+            if source["kind"] == "frame" and any(left < start <= right for start in chapter_starts):
                 citable = True
         if (not selective and not citable) or issue.get("quote") and find_source_quote(issue["quote"], sources) is None:
             raise AppError("invalid_evidence", "存疑原文与对应证据不一致。")

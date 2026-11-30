@@ -80,6 +80,7 @@ class GlobalVideoGeneration(SegmentPlanning):
         self.outline_digest = digest({"plan": plan, "segments": segments})
         generation_key = digest({"common": self.common, "outline": self.outline_digest})
         evidence = {item["id"]: item for item in self.original.values()}
+        starts = {e["start_seconds"]: e["id"] for e in evidence.values()}
         chapters = build_final_chapters(plan["chapters"], segments, self.all_evidence, self.clipped_lines)
         selected = {}
 
@@ -96,10 +97,12 @@ class GlobalVideoGeneration(SegmentPlanning):
                 body.append({"chapter_id": chapter["chapter_id"], "title": chapter["title"], "markdown": draft["markdown"],
                              "time_ranges": used["time_ranges"], "evidence_ids": [self.original[e["id"]]["id"] for e in used["primary"]]})
             ids = list(dict.fromkeys(i for chapter in body for i in chapter["evidence_ids"]))
+            # 横跨下一段的长字幕按下一条材料的真实起点截断，读取时也能核验这个端点。
+            boundary_ids = [starts[r["end_seconds"]] for c in body for r in c["time_ranges"] if r["end_seconds"] in starts]
             references = [identifier for issue in issues for identifier in issue["evidence_ids"]]
             result = {"format_version": self.checkpoint_version, "note_style": "detailed", "content_type": self.content_type,
                       "title": plan["video_title"], "tags": plan["tags"], "overview_paragraphs": [plan["overview"]], "chapters": body,
-                      "source_issues": issues, "evidence_ids": ids, "source_ids": list(dict.fromkeys([*ids, *references])),
+                      "source_issues": issues, "evidence_ids": ids, "source_ids": list(dict.fromkeys([*ids, *references, *boundary_ids])),
                       "complete": complete, "range_selection": "chapter",
                       "published_chapters": len(body), "completed_chapters": completed, "total_chapters": len(chapters),
                       "generation_key": generation_key}
