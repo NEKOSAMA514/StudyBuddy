@@ -6,6 +6,7 @@ from app.config import Settings
 from app.videos.global_material import build_final_chapters, extract_fact_sources, resolve_chapter
 from app.videos.global_notes import GlobalVideoGeneration
 from app.videos.model import ModelClient
+from app.videos.schemas import ground_detailed_result
 
 
 def material_flow(tmp_path, model, repeat=1):
@@ -52,37 +53,60 @@ def test_global_body_selects_its_ranges_within_shared_segments(tmp_path):
     assert later["primary"] == "[200–205 | 语音] 乙补充条件和例外。\n"
 
 
-def test_global_extracted_ranges_require_contiguous_source_coverage(tmp_path):
-    flow, chapters = material_flow(tmp_path, ModelClient(Settings()))
-    chapter = chapters[0]
-    interval = chapter["material_ranges"][0]
-    facts = [{"text": "实验开头", "first": .125, "last": 10},
-             {"text": "接着讨论实验", "first": 160, "last": 195}]
+@pytest.fixture
+def replay_chapter(tmp_path):
+    records = [
+        ("speech", 297.92, 316, "先解释故事里的问题。"),
+        ("speech", 316, 337, "接着说明冲突。"),
+        ("frame", 337, 338, "画面署名"),
+        ("frame", 338, 339, "节目角标"),
+        ("speech", 339.21, 362, "用例子收束这次讨论。"),
+        ("speech", 823.52, 827, "另一处独立问答。"),
+    ]
+    evidence = [{"id": str(n), "kind": kind, "start_seconds": start, "end_seconds": end, "text": text}
+                for n, (kind, start, end, text) in enumerate(records)]
+    model = ModelClient(Settings())
+    flow = GlobalVideoGeneration("replay", model, model.settings, tmp_path, evidence, 830,
+                                 asyncio.Event(), lambda: None, lambda stage: None, {})
+    segments = [{"ref": "P01", "start_seconds": 0, "end_seconds": 830, "left": 0, "right": len(records)}]
+    plan = [{"chapter_id": "C1", "title": "故事冲突", "core_question": "如何组织冲突？",
+             "topics": ["例子"], "source_segment_refs": ["P01"]}]
+    chapter, = build_final_chapters(plan, segments, flow.all_evidence)
+    return flow, chapter
+
+
+def test_extracted_passage_can_span_omitted_screen_text(replay_chapter):
+    flow, chapter = replay_chapter
+    interval, = chapter["material_ranges"]
+    facts = [{"text": "解释冲突", "first": 297.92, "last": 316},
+             {"text": "举例", "first": 339.21, "last": 339.21}]
     extracted = extract_fact_sources(interval, {"facts": facts, "issues": []})
     reduced = {**{key: value for key, value in interval.items() if key != "primary"}, "facts": extracted["facts"]}
-    combined = {"text": "合并实验", "first": .125, "last": 195}
+    combined = {"text": "解释冲突并举例", "first": 297.92, "last": 339.21}
     request = {**chapter, "material_ranges": [reduced]}
-    with pytest.raises(ValueError, match="未提取"):
-        flow.validate("extract", {"chapter": request}, {"facts": [combined], "issues": []})
-
+    checked = flow.validate("extract", {"chapter": request}, {"facts": [combined], "issues": []})
+    assert extract_fact_sources(reduced, checked)["facts"][0]["evidence_ids"] == ["E1", "E2", "E5"]
     draft = {"chapter_id": "C1", "markdown": "正文", "source_ranges": [
-        {"segment_ref": "P01", "first": .125, "last": 195}]}
-    with pytest.raises(ValueError, match="未提取"):
-        flow.validate("chapters", {"chapters": [request]}, {"chapters": [draft]})
-
-    separate = [{"segment_ref": "P01", "first": fact["first"], "last": fact["last"]} for fact in facts]
-    validated = flow.validate("chapters", {"chapters": [request]}, {"chapters": [{**draft, "source_ranges": separate}]})
-    used = resolve_chapter(chapter, validated["chapters"][0]["source_ranges"])
-    assert [item["id"] for item in used["primary"]] == ["E1", "E2", "E4", "E5"]
-    assert len(used["time_ranges"]) == 2
-
-    # 首轮已覆盖完整原文（包含中间插话）时，相邻 facts 可以合并成一个长范围。
-    contiguous = [{**facts[0], "last": 100}, facts[1]]
-    reduced["facts"] = extract_fact_sources(interval, {"facts": contiguous, "issues": []})["facts"]
-    assert extract_fact_sources(reduced, {"facts": [combined], "issues": []})["facts"][0]["evidence_ids"] == [
-        "E1", "E2", "E3", "E4", "E5"]
+        {"segment_ref": "P01", "first": combined["first"], "last": combined["last"]}]}
     validated = flow.validate("chapters", {"chapters": [request]}, {"chapters": [draft]})
-    assert validated["chapters"][0]["source_ranges"] == draft["source_ranges"]
+    used = resolve_chapter(chapter, validated["chapters"][0]["source_ranges"])
+    assert used["time_ranges"] == [{"start_seconds": 297.92, "end_seconds": 362, "timestamp_basis": "speech"}]
+    with pytest.raises(ValueError, match="首末"):
+        flow.validate("extract", {"chapter": request}, {"facts": [{**combined, "last": 338}], "issues": []})
+
+
+def test_nearby_replay_ranges_merge_and_distant_passages_keep_their_own_location(replay_chapter):
+    flow, chapter = replay_chapter
+    used = resolve_chapter(chapter, [{"segment_ref": "P01", "first": t, "last": u}
+                                     for t, u in [(823.52, 823.52), (297.92, 316), (339.21, 339.21)]])
+    ids = [e["id"] for e in used["primary"]]
+    issue = {"chapter_id": "C1", "quote": "节目角标", "evidence_ids": ["E4"]}
+    result = {"range_selection": "chapter", "evidence_ids": ids, "source_issues": [issue], "chapters": [
+        {"chapter_id": "C1", "evidence_ids": ids, "time_ranges": used["time_ranges"]}]}
+    chapters, issues = ground_detailed_result(result, {e["id"]: e for e in flow.all_evidence}, 830, True)
+    assert chapters[0]["time_ranges"] == [{"start_seconds": 297.92, "end_seconds": 362, "timestamp_basis": "speech"},
+                                         {"start_seconds": 823.52, "end_seconds": 827, "timestamp_basis": "speech"}]
+    assert issues[0]["time_ranges"] == [{"start_seconds": 338, "end_seconds": 339, "timestamp_basis": "frame"}]
 
 
 def test_global_body_keeps_range_and_source_through_repeated_extraction(tmp_path):
