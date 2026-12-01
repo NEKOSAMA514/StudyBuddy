@@ -2,13 +2,11 @@ import uuid
 from sqlalchemy import select
 from ..db import Task, Evidence, now, TASK_CONTROL_STATUSES
 from ..errors import AppError
-from .versions import PROMPT_VERSION, check_generation, digest
-from .schemas import FORMAT_VERSION
-from .segments import FLOW_VERSION, generation_flow
+from .versions import check_generation, digest, generation_identity
+from .schemas import ARCHIVED_FORMAT_VERSION, FORMAT_VERSION, current_notes, ground_chapters, source_time_ranges
 from ..recognition.local_models import AnalysisInput, analysis_candidate
 from ..recognition.extraction import extraction_config
 from ..analysis.activity import in_session
-from .schemas import current_notes, ground_chapters
 from ..records import get_video, get_task
 from .serialization import public
 from ..api_schemas import NotesPublic
@@ -28,8 +26,7 @@ class AnalysisService:
     def task_config(self, settings=None):
         settings = settings or self.get_settings()
         return {**extraction_config(settings), **task_model_config(settings),
-            "generation_version": FORMAT_VERSION, "prompt_version": PROMPT_VERSION,
-            "subtitle_policy": "platform-first-v2", "generation_flow": generation_flow(settings.note_style)}
+            **generation_identity(settings.note_style), "subtitle_policy": "platform-first-v2"}
 
     # 固定本次连接与识别配置，复用相同活动任务，提交记录后才入队。
     def analyze(self, video_id: str, value: AnalysisInput | None = None):
@@ -150,25 +147,35 @@ class AnalysisService:
             if not current_notes(task.result):
                 raise AppError("not_ready", "暂无可用笔记。", 409)
             video = get_video(session, task.video_id)
+            result = dict(task.result)
             evidence = {item.id: public(item) for item in session.scalars(
-                select(Evidence).where(Evidence.video_id == video.id, Evidence.id.in_(task.result.get("source_ids", task.result["evidence_ids"]))))}
-            complete = task.result.get("complete", True)
-            covered = video.duration if complete else task.result["covered_until_seconds"]
-            issues = task.result["source_issues"]
-            if task.result.get("note_style") == "concise":
+                select(Evidence).where(Evidence.video_id == video.id, Evidence.id.in_(result.get("source_ids", result["evidence_ids"]))))}
+            complete = result.get("complete", True)
+            version, issues = result["format_version"], result["source_issues"]
+            if version == ARCHIVED_FORMAT_VERSION:
+                from .archived_notes import ground_archived_notes
+                chapters, issues = ground_archived_notes(result, evidence, video.duration, complete)
+            elif result.get("note_style") == "concise":
                 from .concise import validate_result
-                chapters = validate_result(task.result, evidence, video.duration)
+                chapters = validate_result(result, evidence, video.duration)
             else:
-                flow = task.config.get("generation_flow")
-                chapters = ground_chapters(task.result["chapters"], issues, evidence, video.duration, end=covered,
-                                           legacy_ocr_line_join=flow not in {FLOW_VERSION, "video-flow-v20-30-minute-segments",
-                                                                            "video-flow-v19-ocr-evidence-accuracy"})
-                issues = [
-                    {**issue, "start_seconds": min(evidence[i]["start_seconds"] for i in issue["evidence_ids"]),
-                     "end_seconds": max(evidence[i]["end_seconds"] for i in issue["evidence_ids"])}
-                    for issue in issues
-                ]
+                legacy_ocr = version != FORMAT_VERSION and task.config.get("generation_flow") not in {
+                    "video-flow-v21-cleaned-material", "video-flow-v20-30-minute-segments", "video-flow-v19-ocr-evidence-accuracy"}
+                chapters = ground_chapters(result["chapters"], issues, evidence, video.duration,
+                                           end=video.duration if complete else result["covered_until_seconds"], format_version=version,
+                                           legacy_ocr_line_join=legacy_ocr)
+                multi_range = {c["chapter_id"] for c in chapters if len(c.get("time_ranges", [])) > 1}
+                located = []
+                for issue in issues:
+                    ranges = source_time_ranges(evidence[i] for i in issue["evidence_ids"])
+                    if issue["chapter_id"] in multi_range and len(ranges) > 1:
+                        located.append({**issue, "time_ranges": ranges})
+                    else:
+                        located.append({**issue, "start_seconds": ranges[0]["start_seconds"], "end_seconds": ranges[-1]["end_seconds"]})
+                issues = located
+            if complete:
+                result["covered_until_seconds"] = video.duration
             chapters = [{**chapter, "markdown": normalize_math(chapter["markdown"])} for chapter in chapters]
             return NotesPublic.model_validate({"id": task.id, "video_id": task.video_id, "warnings": task.warnings,
-                    "timings": task.timings, **task.result, "chapters": chapters, "source_issues": issues,
-                    "complete": complete, "covered_until_seconds": covered}).model_dump(exclude_unset=True)
+                    "timings": task.timings, **result, "chapters": chapters, "source_issues": issues,
+                    "complete": complete}).model_dump(exclude_unset=True)

@@ -176,7 +176,7 @@ def test_new_jobs_and_retries_share_spacing_slots_checkpoints_and_usage(monkeypa
     assert active == 0 and peak == concurrency
     assert model.calls == 8 and model.usage_reports == 7
     assert model.usage == {"prompt_tokens": 14, "completion_tokens": 7}
-    assert len(list(tmp_path.glob("blocks-v4-outline-*.json"))) == 7
+    assert len(list(tmp_path.glob("blocks-v6-outline-*.json"))) == 7
     assert model.client.is_closed and not model.active_requests
 
 
@@ -185,7 +185,7 @@ def test_all_stages_and_repairs_share_the_same_send_clock(monkeypatch, clock, st
     model = ModelClient(Settings(llm_key="fake", free_tier_confirmed=True, llm_stream=stream))
     outputs = iter([
         {},
-        {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "start_anchor_id": "E1"}],
+        {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "start_anchor_ids": ["E1"]}],
          "video_summary": "视频内容"},
         {"facts": [], "issues": []},
         {"chapters": [{'chapter_id': 'C1', 'summary': '摘要', "markdown": '正文内容', "issues": []}]},
@@ -270,5 +270,5 @@ def test_stop_cancels_send_wait_retry_wait_and_http_without_losing_success(monke
     assert model.cancelled_calls == (1 if phase == "http" else 0)
     assert model.usage_reports == 1 and model.usage == {"prompt_tokens": 2, "completion_tokens": 1}
     assert len(closed) == model.calls
-    assert len(list(tmp_path.glob("blocks-v4-outline-*.json"))) == 1
+    assert len(list(tmp_path.glob("blocks-v6-outline-*.json"))) == 1
     assert model.client.is_closed and not model.active_requests

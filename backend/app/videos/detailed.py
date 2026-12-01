@@ -4,6 +4,7 @@ from ..analysis.callbacks import ChapterCallbacks
 import json
 import logging
 import time
+from bisect import bisect_left
 from collections import deque
 from contextlib import nullcontext
 from copy import copy
@@ -16,11 +17,35 @@ from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
 from ..analysis.budgets import OUTPUT_TOKENS, MAX_BATCH_CHAPTERS
 from ..analysis.markdown import validate_markdown
-from .model_input import find_source_quote, outline_source_aliases, pack_chapter_material, quote_source_text, split_chapter_context
+from .model_input import (chapter_material_groups, find_source_quote, outline_source_aliases, pack_chapter_material,
+                          quote_source_text, split_chapter_context)
 from .segments import FLOW_VERSION, SegmentPlan, preceding_context, outline_overhead
 from ..errors import AppError, TaskPaused
 
 logger = logging.getLogger("studybuddy")
+
+
+def chapter_starts(chapters, anchors, end):
+    """同一时刻的所有来源共享归属，按时间收拢同章的相邻起点。"""
+    times = {item["id"]: item["start_seconds"] for item in anchors}
+    owners = {}
+    for index, chapter in enumerate(chapters):
+        for identifier in chapter["start_anchor_ids"]:
+            if identifier not in times:
+                raise ValueError(f"invalid_boundary_anchor: {identifier} 不在本段原文中。请使用 evidence 提供的编号。")
+            start = times[identifier]
+            if start in owners and owners[start] != index:
+                raise ValueError("conflicting_boundary_anchor: 同一时间的材料只能由一章认领。")
+            owners[start] = index
+    if not times or min(times.values()) not in owners:
+        raise ValueError("missing_first_anchor: 必须由一个章节明确认领最早出现的材料。")
+    starts = []
+    for start, owner in sorted(owners.items()):
+        if not starts or starts[-1][1] != owner:
+            starts.append((start, owner))
+    if starts[-1][0] > end:
+        raise ValueError("invalid_boundary_anchor: 起点超出分段末尾。")
+    return starts
 
 
 class DetailedVideoGeneration:
@@ -154,21 +179,11 @@ class DetailedVideoGeneration:
         if operation == "outline":
             if payload.get("content_type") and value["content_type"] != payload["content_type"]:
                 raise ValueError("content_type_must_match_planned_video_type")
-            anchors = payload["anchors"]
             chapters = value["chapters"]
             aliases = {alias: original for original, alias in outline_source_aliases(payload.get("evidence", [])).items()}
             for chapter in chapters:
-                identifier = chapter["start_anchor_id"]
-                chapter["start_anchor_id"] = aliases.get(identifier, identifier)
-            chapters[0]["start_anchor_id"] = anchors[0]["id"]
-            times = {item["id"]: item["start_seconds"] for item in anchors}
-            ids = [item["start_anchor_id"] for item in chapters]
-            invalid = [identifier for identifier in ids if identifier not in times]
-            if invalid:
-                raise ValueError("invalid_boundary_anchor: start_anchor_id 不在本段原文中：" +
-                                 json.dumps(invalid, ensure_ascii=False) + "。请从本段 evidence 中选择，不要编造或改写编号。")
-            if any(times[a] >= times[b] for a, b in zip(ids, ids[1:])):
-                raise ValueError("chapter_boundaries_must_increase_from_first_anchor")
+                chapter["start_anchor_ids"] = [aliases.get(i, i) for i in chapter["start_anchor_ids"]]
+            chapter_starts(chapters, payload["anchors"], self.range_end)
         elif operation == "chapters":
             expected = [item["chapter_id"] for item in payload["chapters"]]
             if [item["chapter_id"] for item in value["chapters"]] != expected:
@@ -412,39 +427,55 @@ class DetailedVideoGeneration:
         self.content_type = outline["content_type"]
         return outline
 
-    # 按递增时间边界分配唯一主要证据，前文只作为上下文补充。
     def assign(self, outline):
-        source = {item["id"]: item for item in self.evidence}
-        starts = [self.range_start, *[source[item["start_anchor_id"]]["start_seconds"] for item in outline["chapters"][1:]], self.range_end]
-        if any(a >= b for a, b in zip(starts, starts[1:])):
-            raise ValueError("chapter_time_ranges_must_increase")
+        plans = outline["chapters"]
+        starts = chapter_starts(plans, self.evidence, self.range_end)
+        times = [item["start_seconds"] for item in self.evidence]
         chapters = []
-        for index, plan in enumerate(outline["chapters"]):
-            primary = [item for item in self.evidence if starts[index] <= item["start_seconds"] < starts[index + 1]]
-            if not primary:
-                raise ValueError("chapter_has_no_primary_evidence")
-            chapters.append({**plan, "chapter_id": f"C{self.chapter_offset + index + 1}", "start_seconds": starts[index],
-                             "end_seconds": starts[index + 1], "primary": primary,
-                             "context": preceding_context(self.all_evidence, starts[index]),
+        for index, plan in enumerate(plans):
+            chapters.append({**plan, "chapter_id": f"C{self.chapter_offset + index + 1}",
+                             "time_ranges": [], "primary": [], "context": {},
                              "previous_chapter_outline": {key: value for key, value in
-                                 (outline["chapters"][index - 1] if index else self.previous_chapter_outline).items()
+                                 (plans[index - 1] if index else self.previous_chapter_outline).items()
                                  if key in {"title", "core_question", "topics"}}})
+        left = 0
+        for i, (start, owner) in enumerate(starts):
+            last = i + 1 == len(starts)
+            end = self.range_end if last else starts[i + 1][0]
+            right = len(times) if last else bisect_left(times, end, lo=left)
+            chapter = chapters[owner]
+            chapter["time_ranges"].append({"start_seconds": start, "end_seconds": end})
+            chapter["primary"].extend(self.evidence[left:right])
+            chapter["context"].update((item["id"], item) for item in preceding_context(self.all_evidence, start))
+            left = right
+        for chapter in chapters:
+            if not chapter["primary"]:
+                raise ValueError("chapter_has_no_primary_evidence")
+            chapter["context"] = list(chapter["context"].values())
+            if len(chapter["time_ranges"]) == 1:
+                chapter.update(chapter["time_ranges"][0])
         if getattr(self, "prepared", None):
             chapters[0].update(self.prepared)
-        assert sum(len(chapter["primary"]) for chapter in chapters) == len(self.evidence)
         return chapters
 
     def chapter_clips(self, chapter):
+        groups = chapter_material_groups(chapter)
         clips = {}
-        for item in (*chapter["primary"], *chapter["context"]):
-            key = item["id"]
-            for line, before, after in self.clipped_lines.get(key, ()):
-                if before not in self.material_by_id or after not in self.material_by_id:
-                    if not all(chapter["start_seconds"] <= self.original[i]["start_seconds"] < chapter["end_seconds"]
-                               for i in (before, key, after)):
-                        continue
-                    before = after = before if before in self.material_by_id else after
-                clips.setdefault(key, []).append((line, before, after))
+        for group in groups:
+            group_clips = {}
+            for item in (*group["primary"], *group["context"]):
+                key = item["id"]
+                for line, before, after in self.clipped_lines.get(key, ()):
+                    if before not in self.material_by_id or after not in self.material_by_id:
+                        if not all(group["start_seconds"] <= self.original[i]["start_seconds"] < group["end_seconds"]
+                                   for i in (before, key, after)):
+                            continue
+                        before = after = before if before in self.material_by_id else after
+                    group_clips.setdefault(key, []).append((line, before, after))
+            if len(groups) == 1:
+                return group_clips
+            if group_clips:
+                clips[group["range_index"]] = group_clips
         return clips
 
     # 小章节直接合批，超预算章节先提取事实，并只补写缺失章节。
@@ -475,6 +506,30 @@ class DetailedVideoGeneration:
         def extracting(chapter, requests, previous=None):
             rounds[chapter["chapter_id"]] = (chapter, [self.path(*job) for job in requests], {}, previous)
             return requests
+        def extract_requests(chapter, field):
+            requests = []
+            groups = chapter_material_groups(chapter)
+            for group in groups:
+                items, context = group[field], group["context"]
+                crossing_ids = set()
+                if len(groups) > 1:
+                    crossing, context = split_chapter_context(group)
+                    crossing_ids = {item["id"] for item in crossing}
+                    if field == "primary":
+                        items = [*crossing, *items]
+                request = {key: value for key, value in {**chapter, **group}.items()
+                           if key not in {"time_ranges", "clipped_lines"}}
+
+                def make(batch):
+                    preceding = context
+                    if field == "primary" and batch:
+                        start = max(group.get("start_seconds", 0), batch[0]["start_seconds"])
+                        preceding = [item for item in preceding_context(self.all_evidence, start)
+                                     if item["id"] not in crossing_ids]
+                    return {"video_summary": video_summary, "chapter": {**request, field: batch, "context": preceding}}
+
+                requests.extend(("extract", make(batch)) for batch in self.batches("extract", items, make))
+            return requests
         def received(job, value):
             if job[0] == "chapters":
                 changed = False
@@ -490,6 +545,8 @@ class DetailedVideoGeneration:
             if state is None or key not in state[1]:
                 return []
             chapter, paths, values, previous = state
+            if (index := job[1]["chapter"].get("range_index")) is not None:
+                value = {**value, "facts": [{**fact, "range_index": index} for fact in value["facts"]]}
             values[key] = value
             if any(path not in values for path in paths):
                 return []
@@ -504,9 +561,7 @@ class DetailedVideoGeneration:
                 return [("chapters", payload([reduced]))]
             if not reduced["facts"]:
                 raise AppError("model_input_budget", "章节信息仍超过预算，已保存检查点，请增大输入预算后重试。")
-            make = lambda items: {"video_summary": video_summary, "chapter": {**reduced, "facts": items}}
-            groups = self.batches("extract", reduced["facts"], make)
-            return extracting(reduced, [("extract", make(group)) for group in groups], estimate)
+            return extracting(reduced, extract_requests(reduced, "facts"), estimate)
         def flush():
             if small:
                 jobs.append(("chapters", payload(list(small))))
@@ -521,11 +576,7 @@ class DetailedVideoGeneration:
                 small.append(chapter)
             else:
                 flush()
-                make = lambda items, c=chapter: {"video_summary": video_summary, "chapter": {**c, "primary": items, "context":
-                    preceding_context(self.all_evidence, items[0]["start_seconds"]) if items else c["context"]}}
-                groups = self.batches("extract", chapter["primary"], make)
-                requests = [("extract", make(group)) for group in groups]
-                jobs.extend(extracting(chapter, requests))
+                jobs.extend(extracting(chapter, extract_requests(chapter, "primary")))
         flush()
         def expand(job):
             operation, data = job
@@ -562,8 +613,8 @@ class DetailedVideoGeneration:
         issues, repairs = [], []
         for chapter, draft in zip(chapters, drafts):
             primary = {item["id"] for item in chapter["primary"]}
-            crossing, _ = split_chapter_context(chapter)
-            citable = primary | {item["id"] for item in crossing}
+            citable = primary | {item["id"] for group in chapter_material_groups(chapter)
+                                 for item in split_chapter_context(group)[0]}
             allowed = primary | {item["id"] for item in chapter["context"]}
             for raw in draft["issues"]:
                 try:
@@ -577,7 +628,7 @@ class DetailedVideoGeneration:
                     if not issue["critical"]:
                         continue
                     # 仅保留章节层面的疑问；不把错误引文伪装成精确引用。
-                    ids, issue["quote"] = list(primary), None
+                    ids, issue["quote"] = [item["id"] for item in chapter["primary"]], None
                 issue.update(evidence_ids=ids, chapter_id=chapter["chapter_id"], id=f"{chapter['chapter_id']}-I{len(issues) + 1}")
                 issues.append(issue)
                 quote = issue.get("quote")
@@ -620,10 +671,11 @@ class DetailedVideoGeneration:
     def assemble(self, chapters, drafts, issues):
         result = [{"chapter_id": chapter["chapter_id"], "title": chapter["title"], "markdown": draft["markdown"],
                    "evidence_ids": [self.original[i["id"]]["id"] for i in chapter["primary"]],
-                   "start_seconds": chapter["start_seconds"], "end_seconds": chapter["end_seconds"]}
+                   "time_ranges": chapter["time_ranges"]}
                   for chapter, draft in zip(chapters, drafts)]
         evidence = {item["id"]: item for item in self.original.values()}
-        return ground_chapters(result, issues, evidence, self.duration, start=self.range_start, end=self.range_end)
+        return ground_chapters(result, issues, evidence, self.duration, start=self.range_start, end=self.range_end,
+                               format_version=FORMAT_VERSION, primary_ids=[self.original[i["id"]]["id"] for i in self.evidence])
 
     async def take_next_outline(self):
         if self.next_outline is None:
@@ -752,6 +804,7 @@ class DetailedVideoGeneration:
             flow.common = {**base, "segment": description, "context": digest(flow.boundary),
                            "previous_outline": digest(previous)}
             flow.outline_digest = None
+            flow.prepared = None
             return description, split, index - 1 + len(pending)
 
         async def start_next_outline(following, outline):
@@ -782,15 +835,20 @@ class DetailedVideoGeneration:
                 self.content_type = record["outline"]["content_type"]
                 self.validate("chapters", {"chapters": record["chapters"]}, {"chapters": record["drafts"]})
                 expected_ids = [f"C{self.chapter_offset + index + 1}" for index in range(len(record["chapters"]))]
-                if ([chapter["chapter_id"] for chapter in record["chapters"]] != expected_ids or
+                if (len(record["chapters"]) != len(record["outline"]["chapters"]) or
+                        [chapter["chapter_id"] for chapter in record["chapters"]] != expected_ids or
                         any(chapter["markdown"] != draft["markdown"] for chapter, draft in zip(record["chapters"], record["drafts"]))):
                     raise AppError("invalid_checkpoint", "片段正文、编号或衔接检查点不一致。")
+                expected = self.assign(record["outline"])
+                for chapter, saved in zip(expected, record["chapters"], strict=True):
+                    ids = [self.original[item["id"]]["id"] for item in chapter["primary"]]
+                    if (saved["evidence_ids"] != ids or saved["time_ranges"] != chapter["time_ranges"]
+                            or saved["title"] != chapter["title"]):
+                        raise AppError("invalid_checkpoint", "片段检查点的章节区间或材料归属与大纲不一致。")
                 ground_chapters(record["chapters"], record["source_issues"],
                                 {item["id"]: item for item in self.original.values()}, self.duration,
-                                start=self.range_start, end=self.range_end)
-                expected = [self.original[item["id"]]["id"] for item in self.evidence]
-                if [i for chapter in record["chapters"] for i in chapter["evidence_ids"]] != expected:
-                    raise AppError("invalid_checkpoint", "片段检查点的原文归属不一致。")
+                                start=self.range_start, end=self.range_end, format_version=FORMAT_VERSION,
+                                primary_ids=[self.original[i["id"]]["id"] for i in self.evidence])
                 if not segmented:
                     self.outline_ready(record["outline"]["video_summary"])
                 logger.info("task=%s segment=%s cached=true", base["task_id"], segment["index"])

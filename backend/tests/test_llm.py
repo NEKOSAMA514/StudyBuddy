@@ -60,7 +60,7 @@ def generation(model):
 
 
 def outline():
-    return {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["知识"], "start_anchor_id": "E1"}],
+    return {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["知识"], "start_anchor_ids": ["E1"]}],
             "video_summary": "视频讨论知识。"}
 
 
@@ -110,7 +110,7 @@ def test_invalid_json_or_reference_has_only_one_repair(monkeypatch):
     client = configured()
     coordinator = generation(client)
     bad = outline()
-    bad["chapters"].append({**bad["chapters"][0], "start_anchor_id": "unknown"})
+    bad["chapters"].append({**bad["chapters"][0], "start_anchor_ids": ["unknown"]})
     outputs = iter(['{}', json.dumps(bad)])
     calls = []
     async def request(messages, **kwargs):
@@ -158,7 +158,7 @@ def test_writing_evidence_is_compact_without_changing_local_material(operation, 
     speech = coordinator.evidence[0]
     frame = {"id": "E7", "kind": "frame", "start_seconds": 0.5, "end_seconds": 0.5, "text": "画面原文"}
     data = {"chapter_id": "C1", "title": "主题", "core_question": "问题", "topics": ["知识"],
-            "start_anchor_id": "E1", "context": [frame]}
+            "start_anchor_ids": ["E1"], "context": [frame]}
     if extracted:
         data.update(facts=[{"text": '知识'}], issues=[{
             "kind": "source_issue", "quote": "原始知识", "reason": "术语不清", "evidence_ids": ["E1"]}])
@@ -188,8 +188,8 @@ def test_writing_evidence_is_compact_without_changing_local_material(operation, 
             assert sent_chapter["context"] == expected_context
         else:
             assert sent_chapter["context"] == ("" if operation == "chapters" else [])
-        assert {key: sent_chapter[key] for key in ("title", "core_question", "topics", "start_anchor_id")} == {
-            key: data[key] for key in ("title", "core_question", "topics", "start_anchor_id")}
+        assert {key: sent_chapter[key] for key in ("title", "core_question", "topics", "start_anchor_ids")} == {
+            key: data[key] for key in ("title", "core_question", "topics", "start_anchor_ids")}
     assert json.dumps(payload, ensure_ascii=False) == before and coordinator.path(operation, payload) == cache
     assert speech["start_seconds"] == 0 and frame["end_seconds"] == 0.5
     assert model.messages(operation, payload) == messages
@@ -216,9 +216,9 @@ def test_planning_requests_and_repair_send_only_ids_and_cleaned_text(monkeypatch
     payload = {"anchors": coordinator.anchor_payload(), "evidence": evidence}
     before, cache = deepcopy(payload), coordinator.path(operation, payload)
     good = outline()
-    good["chapters"].append({**good["chapters"][0], "start_anchor_id": "E2"})
+    good["chapters"].append({**good["chapters"][0], "start_anchor_ids": ["E2"]})
     bad = deepcopy(good)
-    bad["chapters"][1]["start_anchor_id"] = "unknown-boundary"
+    bad["chapters"][1]["start_anchor_ids"] = ["unknown-boundary"]
     outputs, captured = iter([bad, good]), []
     async def post(self, url, **kwargs):
         captured.append(deepcopy(kwargs["json"]["messages"]))
@@ -246,7 +246,7 @@ def test_planning_requests_and_repair_send_only_ids_and_cleaned_text(monkeypatch
     assert [item["id"] for item in coordinator.anchors] == [f"E{i}" for i in range(1, 7)]
     assert coordinator.evidence[0]["start_seconds"] == 0
     invalid = deepcopy(good)
-    invalid["chapters"][1]["start_anchor_id"] = frame["id"]
+    invalid["chapters"][1]["start_anchor_ids"] = [frame["id"]]
     with pytest.raises(ValueError, match="invalid_boundary_anchor"):
         coordinator.validate(operation, payload, invalid)
 
@@ -276,10 +276,10 @@ def test_outline_repair_requests_missing_anchors_when_the_previous_output_would_
     capacity = model.settings.llm_input_text_limit - 512
     payload["evidence"][0]["text"] += "甲" * (capacity - model.input_characters("outline", payload))
     good = outline()
-    good["chapters"] += [{**good["chapters"][0], "start_anchor_id": identifier} for identifier in ("E2", "E3")]
+    good["chapters"] += [{**good["chapters"][0], "start_anchor_ids": [identifier]} for identifier in ("E2", "E3")]
     bad = {**deepcopy(good), "video_summary": "上一轮的大纲" * 512}
     for chapter in bad["chapters"][1:]:
-        chapter["start_anchor_id"] = None
+        chapter["start_anchor_ids"] = None
     outputs, requests = iter((bad, good)), []
 
     async def post(self, url, **kwargs):
@@ -300,8 +300,8 @@ def test_outline_repair_requests_missing_anchors_when_the_previous_output_would_
     assert message_characters(requests[0]) == capacity
     assert requests[1][:-1] == requests[0]
     instruction = requests[1][-1]["content"]
-    assert "[null, null]" in instruction and instruction.endswith("并纠正上述问题。")
-    assert message_characters(requests[1]) == model.settings.llm_input_text_limit
+    assert "start_anchor_ids" in instruction and instruction.endswith("并纠正上述问题。")
+    assert capacity < message_characters(requests[1]) <= model.settings.llm_input_text_limit
 
 
 @pytest.mark.parametrize("operation", ["chapters", "extract"])
@@ -370,7 +370,7 @@ def test_compact_generation_restores_times_exports_and_reuses_checkpoints(tmp_pa
     exported = notes_text("video.mp4", 10, result)
     chapter_result = result["chapters"][0]
     assert chapter_result["evidence_ids"] == [e["id"] for e in evidence]
-    assert (chapter_result["start_seconds"], chapter_result["end_seconds"]) == (0, 10)
+    assert chapter_result["time_ranges"] == [{"start_seconds": 2, "end_seconds": 10}]
     for source in evidence:
         assert source["text"] in exported
 
@@ -725,7 +725,7 @@ def test_provider_retries_keep_pool_concurrency_and_save_successes(monkeypatch, 
     assert active == 0 and peak == concurrency
     assert attempts == {item["id"]: (2 if item["id"] in {"E1", "E2"} else 1) for item in coordinator.evidence}
     assert [value["video_summary"] for value in results] == [item["id"] for item in coordinator.evidence]
-    assert len(list(tmp_path.glob("blocks-v4-outline-*.json"))) == len(jobs)
+    assert len(list(tmp_path.glob("blocks-v6-outline-*.json"))) == len(jobs)
     assert model.calls == len(jobs) + 2 and model.usage_reports == len(jobs)
     assert model.usage == {"prompt_tokens": 2 * len(jobs), "completion_tokens": len(jobs)}
     assert model.client.is_closed and not model.active_requests
@@ -821,7 +821,7 @@ def test_json_repair_budget_counts_previous_answer_before_request(monkeypatch, e
         assert model.calls == len(counts) == len(requests) == 1
 
 
-@pytest.mark.parametrize("first_anchor", [{}, {"start_anchor_id": "E2"}], ids=["omitted", "same-time"])
+@pytest.mark.parametrize("first_anchor", ["E1", "E2"], ids=["first", "same-time"])
 def test_outline_boundaries_use_visible_material_and_are_validated_locally(tmp_path, monkeypatch, first_anchor):
     model = configured()
     evidence = [
@@ -839,9 +839,8 @@ def test_outline_boundaries_use_visible_material_and_are_validated_locally(tmp_p
                    {"title": "前段主题", "core_question": "前段问题", "topics": ["前段要点"]}]}}
     value, captured = outline(), []
     first_chapter = value["chapters"][0]
-    value["chapters"].append({**first_chapter, "title": "随后讲解", "start_anchor_id": "E4"})
-    first_chapter.pop("start_anchor_id")
-    first_chapter.update(first_anchor)
+    value["chapters"].append({**first_chapter, "title": "随后讲解", "start_anchor_ids": ["E4"]})
+    first_chapter["start_anchor_ids"] = [first_anchor]
 
     async def request(messages, **kwargs):
         captured.append(messages)
@@ -850,21 +849,21 @@ def test_outline_boundaries_use_visible_material_and_are_validated_locally(tmp_p
     monkeypatch.setattr(model, "request", request)
     result = run_model(model, "generate", "outline", payload, lambda output: coordinator.validate("outline", payload, output))
     assert len(captured) == 1
-    assert "从第二章开始选择起点" in captured[0][0]["content"]
+    assert "start_anchor_ids" in captured[0][0]["content"]
     sent = json.loads(captured[0][-1]["content"])
     assert "anchors" not in sent
     assert [item["id"] for item in coordinator.evidence] == ["E1", "E2", "E4", "E5"]
     assert coordinator.original["E3"]["id"] == "repeat"
     assert sent["evidence"] == [{"id": identifier, "text": item["text"]} for identifier, item in
                                 zip(("F1", "F2", "S1", "S2"), coordinator.evidence, strict=True)]
-    assert result["chapters"] == [{**first_chapter, "start_anchor_id": "E1"}, value["chapters"][1]]
+    assert result["chapters"] == value["chapters"]
     chapters = coordinator.assign(result)
-    assert [(chapter["start_seconds"], chapter["end_seconds"]) for chapter in chapters] == [(60, 66), (66, 90)]
-    for identifier in ["previous", "unknown", "E3", None]:
-        invalid = {**result, "chapters": [result["chapters"][0], {**result["chapters"][1], "start_anchor_id": identifier}]}
+    assert [(chapter["start_seconds"], chapter["end_seconds"]) for chapter in chapters] == [(62, 66), (66, 90)]
+    for identifier in ["previous", "unknown", "E3"]:
+        invalid = {**result, "chapters": [result["chapters"][0], {**result["chapters"][1], "start_anchor_ids": [identifier]}]}
         with pytest.raises(ValueError, match="invalid_boundary_anchor"):
             coordinator.validate("outline", payload, invalid)
-    for identifiers in [("E1", "E2"), ("E1", "E4", "E4"), ("E1", "E5", "E4")]:
-        invalid = {**result, "chapters": [{**first_chapter, "start_anchor_id": identifier} for identifier in identifiers]}
-        with pytest.raises(ValueError, match="chapter_boundaries_must_increase_from_first_anchor"):
+    for identifiers in [("E1", "E2"), ("E1", "E4", "E4")]:
+        invalid = {**result, "chapters": [{**first_chapter, "start_anchor_ids": [identifier]} for identifier in identifiers]}
+        with pytest.raises(ValueError, match="conflicting_boundary_anchor"):
             coordinator.validate("outline", payload, invalid)

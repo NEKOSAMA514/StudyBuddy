@@ -27,9 +27,9 @@ def test_outline_speech_and_frame_ids_restore_boundaries_after_repair(tmp_path, 
     before, captured = deepcopy(payload), []
     chapter = {"title": "主题", "core_question": "问题", "topics": ["要点"]}
     good = {"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "主题导览", "chapters": [
-        chapter, {**chapter, "start_anchor_id": "F2"}, {**chapter, "start_anchor_id": "S2"}]}
+        {**chapter, "start_anchor_ids": ["F1"]}, {**chapter, "start_anchor_ids": ["F2"]}, {**chapter, "start_anchor_ids": ["S2"]}]}
     bad = deepcopy(good)
-    bad["chapters"][1]["start_anchor_id"] = "F99"
+    bad["chapters"][1]["start_anchor_ids"] = ["F99"]
     outputs = iter((bad, good))
 
     async def request(messages, **kwargs):
@@ -45,7 +45,7 @@ def test_outline_speech_and_frame_ids_restore_boundaries_after_repair(tmp_path, 
         {"id": "F1", "text": "标题"}, {"id": "S1", "text": "语音原文"},
         {"id": "F2", "text": "新画面 第二行"}, {"id": "S2", "text": "下一个问题"}]
     assert "anchors" not in sent and "start_seconds" not in captured[0][-1]["content"]
-    assert [chapter["start_anchor_id"] for chapter in result["chapters"]] == ["E1", "E3", "E4"]
+    assert [chapter["start_anchor_ids"] for chapter in result["chapters"]] == [["E1"], ["E3"], ["E4"]]
     assert coordinator.validate("outline", payload, result) == result
     assigned = coordinator.assign(result)
     assert [(chapter["start_seconds"], chapter["end_seconds"]) for chapter in assigned] == [(0, 5), (5, 10), (10, 20)]
@@ -66,7 +66,7 @@ def test_outline_context_carries_every_previous_chapter_and_resumes(tmp_path, pa
                 captured.append(deepcopy(sent))
                 return validate({"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "本段导览",
                     "chapters": [{"title": f"主题{index}", "core_question": f"问题{index}", "topics": [f"要点{index}"],
-                                  "start_anchor_id": item["id"]} for index, item in enumerate(sent["evidence"])]})
+                                  "start_anchor_ids": [item["id"]]} for index, item in enumerate(sent["evidence"])]})
             if operation == "chapters":
                 bodies.extend(deepcopy(payload["chapters"]))
             return await super().generate(operation, payload, validate)
@@ -92,7 +92,7 @@ def test_outline_context_carries_every_previous_chapter_and_resumes(tmp_path, pa
     assert captured[1]["context"] == {"video_summary": "本段导览", "chapters": [
         {"title": f"主题{index}", "core_question": f"问题{index}", "topics": [f"要点{index}"]} for index in range(2)]}
     assert [item["id"] for item in captured[1]["evidence"]] == ["S1", "F1"]
-    assert "start_anchor_id" not in json.dumps(captured[1]["context"])
+    assert "start_anchor_ids" not in json.dumps(captured[1]["context"])
     assert bodies[2]["context"][0]["text"] == "原文1"
     assert bodies[2]["previous_chapter_outline"]["title"] == "主题1"
     assert [source for chapter in result["chapters"] for source in chapter["evidence_ids"]] == [item["id"] for item in evidence]
@@ -109,7 +109,8 @@ def test_next_segment_counts_actual_previous_outline_without_extracting(tmp_path
             if operation == "outline":
                 self.calls += 1
                 return validate({"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "本段概要",
-                    "chapters": [{"title": "主题", "core_question": "核心问题", "topics": ["重要要点" * 200]}]})
+                    "chapters": [{"title": "主题", "core_question": "核心问题", "topics": ["重要要点" * 200],
+                                  "start_anchor_ids": ["S1"]}]})
             return await super().generate(operation, payload, validate)
 
     model = Model(Settings())
@@ -127,7 +128,7 @@ def test_next_segment_counts_actual_previous_outline_without_extracting(tmp_path
                for payload in outlines)
     assert [item["id"] for payload in outlines for item in payload["evidence"]] == [f"E{index}" for index in range(1, 6)]
     assert result["total_segments"] == result["completed_segments"] == 3
-    assert len(json.loads(next(tmp_path.glob("blocks-v4-segments-*.json")).read_text("utf-8"))) == 3
+    assert len(json.loads(next(tmp_path.glob("blocks-v6-segments-*.json")).read_text("utf-8"))) == 3
     calls = model.calls
     assert asyncio.run(coordinator.run()) == result and model.calls == calls
 
@@ -163,7 +164,7 @@ def test_next_outline_shares_slots_with_current_body_and_resumes_in_order(tmp_pa
                                 raise AppError("model_network_error", "模拟后续大纲失败")
                         return validate({"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "本段概要",
                             "chapters": [{"title": i, "core_question": "问题", "topics": ["要点"],
-                                          "start_anchor_id": i} for i in ids]})
+                                          "start_anchor_ids": [i]} for i in ids]})
                     if operation == "chapters":
                         chapter = payload["chapters"][0]["chapter_id"]
                         requests.append(chapter)

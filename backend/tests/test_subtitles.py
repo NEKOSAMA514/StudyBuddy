@@ -162,8 +162,7 @@ def test_subtitle_end_to_end_speech_anchors_dedup_exports_and_resume(client, app
                 sent = json.loads(self.messages(operation, payload)[-1]["content"])
                 subtitle = result["speech"][0]["text"]
                 if operation == "outline":
-                    assert {row["id"]: row["text"] for row in sent["evidence"]} == {
-                        "S1": subtitle, "F1": subtitle, "F2": subtitle}
+                    assert sent["evidence"] == [{"id": "S1", "text": subtitle}]
                 else:
                     assert sent["chapters"][0]["primary"].splitlines() == ["[New_S1]", subtitle]
             return await super().generate(operation, payload, validate)

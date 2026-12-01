@@ -79,8 +79,8 @@ def test_repeated_ocr_is_cleaned_before_segmentation_and_preserves_chemical_chan
     outlines = [json.loads(model.messages(op, payload)[-1]["content"]) for op, payload in model.inputs if op == "outline"]
     assert len(outlines) == 1
     assert [item["text"] for item in outlines[0]["evidence"]] == [text.replace("\n", " ") for text in expected]
-    assert [(chapter["start_seconds"], chapter["end_seconds"], chapter["timestamp_basis"])
-            for chapter in result["chapters"]] == [(0, 650, "frame")]
+    assert [(chapter["time_ranges"], chapter["timestamp_basis"]) for chapter in result["chapters"]] == [
+        ([{"start_seconds": 0, "end_seconds": 650}], "frame")]
     assert [item for chapter in result["chapters"] for item in chapter["evidence_ids"]] == [i["id"] for i in evidence]
     assert progress == [] and result["segment_guides"] == []
     assert evidence == original
@@ -166,7 +166,7 @@ def test_chapter_context_and_previous_outline_are_separate_from_primary_and_anch
     evidence[3]["end_seconds"] = 120
     coordinator, model, _, _ = flow(tmp_path, evidence, duration=300)
     plans = [{"title": f"第{i}章", "core_question": f"问题{i}", "topics": [f"子主题{i}"],
-              "start_anchor_id": f"E{index + 1}"} for i, index in enumerate([0, 4, 6, 8])]
+              "start_anchor_ids": [f"E{index + 1}"]} for i, index in enumerate([0, 4, 6, 8])]
     chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plans, "video_summary": "导览"})
     assert [[item["id"] for item in c["context"]] for c in chapters] == [[], ["E3", "E4"], ["E5", "E6"], ["E7", "E8"]]
     for index, chapter in enumerate(chapters):
@@ -227,8 +227,8 @@ def test_extraction_batches_use_their_own_minute_context_and_keep_previous_outli
                 for i, (seconds, text) in enumerate([(0, "开头"), (50, "前文原句"), (100, "甲" * 3000), (170, "乙" * 3000)])]
     coordinator, model, _, _ = flow(tmp_path, evidence, Model, duration=200)
     model.settings.llm_input_text_limit = 4000
-    plans = [{"title": "前章", "core_question": "前问", "topics": ["前提"], "start_anchor_id": "E1"},
-             {"title": "本章", "core_question": "本问", "topics": ["本题"], "start_anchor_id": "E3"}]
+    plans = [{"title": "前章", "core_question": "前问", "topics": ["前提"], "start_anchor_ids": ["E1"]},
+             {"title": "本章", "core_question": "本问", "topics": ["本题"], "start_anchor_ids": ["E3"]}]
     chapter = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plans, "video_summary": "导览"})[1]
     assert asyncio.run(coordinator.writing([chapter], "导览"))[0]["chapter_id"] == "C2"
     fragments = {"E3": "", "E4": ""}
@@ -292,7 +292,8 @@ def test_segments_publish_sequentially_share_body_flow_and_finish_with_one_overv
         assert text.index("第1段导览") < text.index("第2段导览") < text.index("第3段导览")
     assert [value["covered_until_seconds"] for value in snapshots] == [end for _, end in ranges]
     assert [chapter["chapter_id"] for chapter in result["chapters"]] == ["C1", "C2", "C3"]
-    assert [(c["start_seconds"], c["end_seconds"]) for c in result["chapters"]] == ranges
+    assert [c["time_ranges"] for c in result["chapters"]] == [
+        [{"start_seconds": start, "end_seconds": end}] for start, end in ranges]
     assert [c["evidence_ids"] for c in result["chapters"]] == [["s0"], ["s1"], ["s2"]]
     assert all(c["timestamp_basis"] == kind for c in result["chapters"])
     for op, payload in model.inputs[:-1]:
@@ -317,7 +318,7 @@ def test_segments_publish_sequentially_share_body_flow_and_finish_with_one_overv
     assert evidence == original and progress[-1]["completed"] == 3
     calls = model.calls
     assert asyncio.run(coordinator.run()) == result and model.calls == calls
-    assert len(list(tmp_path.glob("blocks-v4-segments-*.json"))) == 1
+    assert len(list(tmp_path.glob("blocks-v6-segments-*.json"))) == 1
 
 
 def test_short_video_does_not_duplicate_its_overview_as_segment_guide(tmp_path):
@@ -334,7 +335,7 @@ def test_each_segment_passes_its_own_summary_to_writing_without_extra_calls(tmp_
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
                 return validate({"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["要点"],
-                    "start_anchor_id": payload["anchors"][0]["id"]}],
+                    "start_anchor_ids": [payload["anchors"][0]["id"]]}],
                     "video_summary": "片段主题" + payload["evidence"][0]["id"]})
             return await super().generate(operation, payload, validate)
     coordinator, model, _, _ = flow(tmp_path, model_type=Model)
@@ -353,7 +354,7 @@ def test_short_outline_preview_is_published_before_body_and_restored_from_cache(
         async def generate(self, operation, payload, validate):
             if operation == "chapters":
                 assert previews == ["视频介绍 TCP 慢启动与拥塞窗口增长。"]
-                assert list(tmp_path.glob("blocks-v4-outline-*.json"))
+                assert list(tmp_path.glob("blocks-v6-outline-*.json"))
             return await super().generate(operation, payload, validate)
     coordinator, model, _, _ = flow(tmp_path, sources(1), Model, duration=SEGMENT_SECONDS,
                                     outline_ready=previews.append)
@@ -460,7 +461,7 @@ def test_failed_segment_keeps_prefix_and_reuses_completed_chapter_checkpoints(tm
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
                 return validate({"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["新增内容"],
-                    "start_anchor_id": i["id"]} for i in payload["anchors"]], "video_summary": "片段概要"})
+                    "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "片段概要"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] == "C3" and self.fail:
                 await asyncio.sleep(0)
                 raise AppError("invalid_model_output", "模拟章节失败")
@@ -493,7 +494,7 @@ def test_four_inflight_requests_cancel_within_two_seconds_and_resume_saved_prefi
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
                 return validate({"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["内容"],
-                    "start_anchor_id": i["id"]} for i in payload["anchors"]], "video_summary": "主题"})
+                    "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "主题"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] != "C1" and self.slow:
                 count += 1
                 if count == 4:
@@ -644,7 +645,7 @@ def test_completed_files_recover_after_snapshot_publication_failure(tmp_path):
 def test_corrupt_completed_segment_is_rejected_before_new_model_calls(tmp_path):
     coordinator, model, _, _ = flow(tmp_path)
     asyncio.run(coordinator.run())
-    cache = next(tmp_path.glob("blocks-v4-segment-*.json"))
+    cache = next(tmp_path.glob("blocks-v6-segment-*.json"))
     record = json.loads(cache.read_text(encoding="utf-8"))
     record["drafts"][0]["markdown"] = ""
     cache.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")

@@ -28,7 +28,7 @@ def test_pipeline_grounded_result_and_checkpoint(client, app, video_file):
     assert result["title"] == "TCP 慢启动与拥塞窗口增长"
     assert result["tags"] == ["TCP", "慢启动", "拥塞窗口"]
     assert result["basis"] == ["frame"]
-    assert result["chapters"][0]["start_seconds"] == 0
+    assert result["chapters"][0]["time_ranges"][0]["start_seconds"] == 0
     identifier = result["chapters"][0]["evidence_ids"][0]
     evidence = client.get(f"/api/v1/evidence/{identifier}").json()
     assert evidence["video_id"] == video["id"]
@@ -252,9 +252,7 @@ def test_prompt_change_invalidates_summary_but_reuses_recognition(client, app, v
     pipeline.run(fourth)
     assert len(calls) == 4  # 新任务即使恢复相同偏好，也必须重新总结。
     assert stored_task_config(app, fourth)["summary_prompt"] == ""
-    monkeypatch.setattr("app.videos.pipeline.PROMPT_VERSION", "test-next-system-rules")
     monkeypatch.setattr("app.videos.versions.PROMPT_VERSION", "test-next-system-rules")
-    monkeypatch.setattr("app.videos.analysis_service.PROMPT_VERSION", "test-next-system-rules")
     fifth = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(fifth)
     assert len(calls) == 5  # 固定系统规则版本变化必须重新总结。
@@ -290,7 +288,7 @@ def parallel_generation(client, app, video_file, monkeypatch):
                 self.calls += 1
                 starts = [item for item in payload["evidence"] if item["kind"] == "speech"]
                 value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": str(index), "core_question": "问题", "topics": ["主题"],
-                         "start_anchor_id": item["id"]} for index, item in enumerate(starts)],
+                         "start_anchor_ids": [item["id"]]} for index, item in enumerate(starts)],
                          "video_summary": "视频有六个主题。"}
                 validate(value)
                 return value
@@ -367,7 +365,7 @@ def test_stop_or_failure_cancels_inflight_and_reuses_completed(client, parallel_
     assert set(state["cancelled"]) == set(state["started"]) - {0, 3}
     started_before_resume = len(state["started"])
     assert state["active"] == 0 and state["finalized"] == [] and state["closed"] == 1
-    assert len(list(folder.glob("blocks-v4-chapters-*.json"))) == cached
+    assert len(list(folder.glob("blocks-v6-chapters-*.json"))) == cached
     state["action"] = None
     pipeline.get_settings = lambda snapshot=replace(pipeline.get_settings(), llm_section_concurrency=1): snapshot
     assert client.post(f"/api/v1/tasks/{task_id}/{'resume' if action == 'stop' else 'retry'}").status_code == 202
@@ -412,7 +410,7 @@ def test_complete_segment_reuses_valid_body_despite_unused_chapter_cache(client,
     pause_before_final_commit(pipeline, monkeypatch)
     pipeline.run(task_id)
     folder = pipeline.get_settings().data_dir / "videos" / video["id"]
-    for cache in folder.glob("blocks-v4-chapter-*.json"):
+    for cache in folder.glob("blocks-v6-chapter-*.json"):
         data = json.loads(cache.read_text(encoding="utf-8"))
         if data["chapter_id"] == "C4":
             cache.write_text('{}', encoding="utf-8")
@@ -462,7 +460,7 @@ def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path, monke
             if operation == "outline":
                 self.calls += 1
                 value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": f"主题{i}", "core_question": "问题", "topics": ["子话题"],
-                         "start_anchor_id": anchor["id"]} for i, anchor in enumerate(payload["anchors"])],
+                         "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
                          "video_summary": "各主题导览初稿。"}
                 validate(value)
                 return value
@@ -477,7 +475,7 @@ def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path, monke
                for operation, payload in calls if operation == "chapters")
     assert [chapter["topics"] for batch in batches for chapter in batch] == [["子话题"]] * 7
     assert [block["title"] for block in result["chapters"]] == [f"主题{i}" for i in range(7)]
-    assert result["format_version"] == 4 and not {"sections", "points", "overall_summary"} & result.keys()
+    assert result["format_version"] == 6 and not {"sections", "points", "overall_summary"} & result.keys()
     assert len(calls) == 4 and stages[-1] == "finalizing"
     overview = calls[-1][1]
     assert set(overview) == {"video_summaries", "content_type"}
@@ -491,7 +489,7 @@ def test_primary_ownership_and_boundary_context_are_separate(tmp_path):
                 {"id": "f1", "kind": "frame", "start_seconds": 3, "end_seconds": 3, "text": "边界画面"}]
     coordinator, _, _ = make_generation(tmp_path, evidence)
     starts = [coordinator.anchors[0], next(anchor for anchor in coordinator.anchors if anchor["start_seconds"] == 3)]
-    plans = [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_id": anchor["id"]}
+    plans = [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_ids": [anchor["id"]]}
              for i, anchor in enumerate(starts)]
     chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plans, "video_summary": "导览"})
     owners = [[coordinator.original[item["id"]]["id"] for item in chapter["primary"]] for chapter in chapters]
@@ -560,7 +558,7 @@ def test_extracted_chapter_starts_before_unrelated_chapters_finish(tmp_path, con
             if operation == "outline":
                 self.calls += 1
                 value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
-                         "start_anchor_id": anchor["id"]} for i, anchor in enumerate(payload["anchors"])],
+                         "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
                          "video_summary": "所有章节的导览。"}
                 validate(value)
                 return value
@@ -598,9 +596,9 @@ def test_extracted_chapter_starts_before_unrelated_chapters_finish(tmp_path, con
     assert [block["chapter_id"] for block in result["chapters"]] == [f"C{i}" for i in range(1, 7)]
     calls = model.calls
     assert asyncio.run(run()) == result and model.calls == calls
-    for cache in tmp_path.glob("blocks-v4-segment-*.json"):
+    for cache in tmp_path.glob("blocks-v6-segment-*.json"):
         cache.unlink()  # 模拟片段尚未提交完成，仍须校验内部章节检查点。
-    for cache in tmp_path.glob("blocks-v4-chapter-*.json"):
+    for cache in tmp_path.glob("blocks-v6-chapter-*.json"):
         identifier = json.loads(cache.read_text(encoding="utf-8"))["chapter_id"]
         if identifier == "C1":
             cache.write_text('{}', encoding="utf-8")
@@ -625,7 +623,7 @@ def test_followup_stop_or_failure_saves_successes_and_resumes_missing_work(tmp_p
             if operation == "outline":
                 self.calls += 1
                 value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
-                         "start_anchor_id": anchor["id"]} for i, anchor in enumerate(payload["anchors"])], "video_summary": "导览"}
+                         "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])], "video_summary": "导览"}
                 validate(value)
                 return value
             if operation == "overview":
@@ -657,9 +655,9 @@ def test_followup_stop_or_failure_saves_successes_and_resumes_missing_work(tmp_p
         asyncio.run(run())
     assert state["active"] == 0 and state["cancelled"]
     assert ("chapters", "C6") not in state["started"]
-    assert len(list(tmp_path.glob("blocks-v4-extract-*.json"))) == 1
-    assert len(list(tmp_path.glob("blocks-v4-chapters-*.json"))) == 1
-    assert not list(tmp_path.glob("blocks-v4-overview-*.json"))
+    assert len(list(tmp_path.glob("blocks-v6-extract-*.json"))) == 1
+    assert len(list(tmp_path.glob("blocks-v6-chapters-*.json"))) == 1
+    assert not list(tmp_path.glob("blocks-v6-overview-*.json"))
     state["action"] = None
     coordinator.stop.clear()
     result = asyncio.run(run())
@@ -734,17 +732,17 @@ def test_empty_extraction_cannot_leave_over_budget_chapter_unscheduled(tmp_path)
     coordinator, _, _ = make_generation(tmp_path, model_type=Model)
     with pytest.raises(AppError, match="章节信息仍超过预算"):
         asyncio.run(coordinator.run())
-    assert not list(tmp_path.glob("blocks-v4-overview-*.json"))
+    assert not list(tmp_path.glob("blocks-v6-overview-*.json"))
 
 
-@pytest.mark.parametrize("invalid", ["unknown_anchor", "duplicate_anchor", "reverse_anchor"])
+@pytest.mark.parametrize("invalid", ["unknown_anchor", "duplicate_anchor", "missing_first_anchor"])
 def test_model_contract_rejects_invalid_boundaries_quotes_and_citations(tmp_path, invalid):
     coordinator, _, _ = make_generation(tmp_path, [
         {"id": "a", "kind": "speech", "start_seconds": 0, "end_seconds": 1, "text": "真实原文"},
         {"id": "b", "kind": "speech", "start_seconds": 2, "end_seconds": 3, "text": "第二主题"}])
     if invalid.endswith("anchor"):
-        ids = {"unknown_anchor": ["E1", "unknown"], "duplicate_anchor": ["E1", "E1"], "reverse_anchor": ["E2", "E1"]}[invalid]
-        value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "start_anchor_id": i} for i in ids],
+        ids = {"unknown_anchor": ["E1", "unknown"], "duplicate_anchor": ["E1", "E1"], "missing_first_anchor": ["E2"]}[invalid]
+        value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "start_anchor_ids": [i]} for i in ids],
                  "video_summary": "导览"}
         with pytest.raises(ValueError):
             coordinator.validate("outline", {"anchors": coordinator.anchor_payload()}, value)
@@ -778,9 +776,9 @@ def test_oversized_prompt_blocks_generation_before_requests(tmp_path):
     with pytest.raises(AppError) as error:
         asyncio.run(coordinator.run())
     assert error.value.code == "model_input_budget" and model.calls == 0
-    assert not list(tmp_path.glob("blocks-v4-outline-*.json"))
-    assert not list(tmp_path.glob("blocks-v4-outline_window-*.json"))
-    assert not list(tmp_path.glob("blocks-v4-chapter-*.json"))
+    assert not list(tmp_path.glob("blocks-v6-outline-*.json"))
+    assert not list(tmp_path.glob("blocks-v6-outline_window-*.json"))
+    assert not list(tmp_path.glob("blocks-v6-chapter-*.json"))
 
 
 @pytest.mark.parametrize("version", [2, 3])
@@ -938,6 +936,6 @@ def test_identical_inputs_share_one_request_and_reuse_cache(tmp_path):
     values = asyncio.run(coordinator.pool(jobs, lambda job, value: received.append(job)))
     assert model.calls == 2 and len(received) == 4
     assert values[0] == values[1] == values[3]
-    assert len(list(tmp_path.glob("blocks-v4-overview-*.json"))) == 2
+    assert len(list(tmp_path.glob("blocks-v6-overview-*.json"))) == 2
     model.calls = 0
     assert asyncio.run(coordinator.pool(jobs)) == values and model.calls == 0

@@ -50,7 +50,7 @@ def test_pipeline_keeps_ocr_only_content_and_uses_speech_for_time(client, app, v
     assert any(item["text"] == SCOPE for item in inputs[1][1]["chapters"][0]["primary"])
     assert "evidence" not in inputs[2][1]
     block = response.json()["chapters"][0]
-    assert block["start_seconds"] == 0 and block["end_seconds"] == video["duration"]
+    assert block["time_ranges"] == [{"start_seconds": 0, "end_seconds": video["duration"]}]
     assert block["markdown"] == SCOPE and block["timestamp_basis"] == "speech"
     assert any("-frame-" in identifier for identifier in block["evidence_ids"])
     assert SCOPE in client.get("/api/v1/analyses/" + task_id + "/notes").text

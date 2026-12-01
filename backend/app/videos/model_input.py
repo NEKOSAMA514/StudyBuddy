@@ -2,12 +2,13 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from itertools import accumulate, groupby
+from itertools import accumulate, count, groupby
 from ..recognition.ocr_text import FORMULA_SYMBOLS, OCR_SYMBOLS, requires_literal_match
 
 
 OCR_REPEAT_SECONDS = 2
 SLIDE_REPEAT_SECONDS = 30
+CONTEXT_SECONDS = 60
 SPEECH_LINK_SECONDS = 1
 SPEECH_BLOCK_SECONDS = 60
 MIN_OCR_TEXT_MATCH = 5
@@ -58,6 +59,13 @@ def find_source_quote(quote, sources, *, legacy_ocr_line_join=False):
 def _start_order(item):
     start = item.get("start_seconds")
     return (start is None, start)
+
+
+def preceding_context(evidence, start):
+    """取起点前一分钟，保留跨过窗口起点的整条识别记录。"""
+    left = max(0, start - CONTEXT_SECONDS)
+    return [item for item in evidence if item["start_seconds"] < start and
+            (item["start_seconds"] >= left or item["end_seconds"] > left)]
 
 
 def _overlap_lookup(records):
@@ -344,13 +352,13 @@ def _chapter_frame_texts(items, seen_frames, clipped_lines):
             yield item, ocr_request_text(text)
 
 
-def _pack_chapter_primary(records, sources, seen_frames, clipped_lines):
+def _pack_chapter_primary(records, sources, seen_frames, clipped_lines, speech_numbers, frame_aliases):
     items = sorted(records, key=_start_order)
     speech = [item for item in items if item["kind"] == "speech" and item["text"].strip()]
     blocks = _speech_blocks(speech)
     headings = {}
-    for number, block in enumerate(blocks, 1):
-        identifier = f"New_S{number}"
+    for block in blocks:
+        identifier = f"New_S{next(speech_numbers)}"
         fragments = block["fragments"]
         headings[fragments[0]["id"]] = f"[{identifier}]"
         sources[identifier] = fragments
@@ -358,8 +366,8 @@ def _pack_chapter_primary(records, sources, seen_frames, clipped_lines):
     timed_speech = [cue for cue in speech if cue.get("start_seconds") is not None and cue.get("end_seconds") is not None]
     speech_starts = [cue["start_seconds"] for cue in timed_speech]
     frames_at = defaultdict(list)
-    for number, (item, text) in enumerate(_chapter_frame_texts(items, seen_frames, clipped_lines), 1):
-        identifier = f"F{number}"
+    for item, text in _chapter_frame_texts(items, seen_frames, clipped_lines):
+        identifier = frame_aliases.setdefault(item["id"], f"F{len(frame_aliases) + 1}")
         sources[identifier] = [item]
         # 画面出现在最近一句中时放到句前，停顿中的画面保留自己的时间顺序。
         start = item.get("start_seconds")
@@ -387,11 +395,43 @@ def _pack_chapter_primary(records, sources, seen_frames, clipped_lines):
     return "\n".join(lines)
 
 
-def split_chapter_context(chapter):
-    """将章首仍可见的画面与其余章前材料分开。"""
-    start = chapter.get("start_seconds")
+def chapter_material_groups(chapter):
+    """恢复各区间的主材料、原始前文及提取事实。"""
+    ranges = chapter.get("time_ranges", ())
+    if not ranges:
+        return [chapter]
+    if len(ranges) == 1:
+        return [{**chapter, **ranges[0]}]
+
+    facts = defaultdict(list)
+    for fact in chapter.get("facts", []):
+        facts[fact["range_index"]].append({"text": fact["text"]})
+    groups = []
+    by_start = lambda item: item["start_seconds"]
+    for index, interval in enumerate(ranges):
+        start, end = interval["start_seconds"], interval["end_seconds"]
+        group = {**interval, "range_index": index}
+        if "context" in chapter:
+            group["context"] = preceding_context(chapter["context"], start)
+        if "primary" in chapter:
+            primary = chapter["primary"]
+            left = bisect_left(primary, start, key=by_start)
+            # 对应视频末尾的瞬时记录在最后一个区间的已分配主材料中。
+            boundary = bisect_right if index == len(ranges) - 1 else bisect_left
+            right = boundary(primary, end, lo=left, key=by_start)
+            group["primary"] = primary[left:right]
+        if "facts" in chapter:
+            group["facts"] = facts[index]
+        group["clipped_lines"] = chapter.get("clipped_lines", {}).get(index, {})
+        groups.append(group)
+    return groups
+
+
+def split_chapter_context(group):
+    """将区间起点仍可见的画面与其余前文分开。"""
+    start = group.get("start_seconds")
     crossing, preceding = [], []
-    for item in chapter.get("context", []):
+    for item in group.get("context", []):
         frame_start, frame_end = item.get("start_seconds"), item.get("end_seconds")
         if (item["kind"] == "frame" and start is not None and frame_start is not None and frame_end is not None
                 and frame_start < start <= frame_end):
@@ -419,12 +459,24 @@ def _chapter_context_text(records, seen_frames, clipped_lines):
 
 def pack_chapter_material(chapter):
     """组装正文发送副本，按章返回短编号与原始依据的映射。"""
-    sent = {key: value for key, value in chapter.items() if key not in {"start_seconds", "end_seconds", "clipped_lines"}}
-    sources, seen_frames = {}, set()
-    crossing, preceding = split_chapter_context(chapter)
-    clipped_lines = chapter.get("clipped_lines", {})
-    if "primary" in chapter or crossing:
-        sent["primary"] = _pack_chapter_primary([*crossing, *chapter.get("primary", [])], sources, seen_frames, clipped_lines)
-    if "context" in chapter:
-        sent["context"] = _chapter_context_text(preceding, seen_frames, clipped_lines)
+    sent = {key: value for key, value in chapter.items() if key not in {
+        "start_seconds", "end_seconds", "time_ranges", "clipped_lines", "primary", "context", "facts"}}
+    sources, speech_numbers, frame_aliases = {}, count(1), {}
+    groups = []
+    for group in chapter_material_groups(chapter):
+        material, seen_frames = {}, set()
+        crossing, preceding = split_chapter_context(group)
+        clipped_lines = group.get("clipped_lines", {})
+        if "primary" in group or crossing:
+            material["primary"] = _pack_chapter_primary([*crossing, *group.get("primary", [])], sources,
+                                                       seen_frames, clipped_lines, speech_numbers, frame_aliases)
+        if "context" in group:
+            material["context"] = _chapter_context_text(preceding, seen_frames, clipped_lines)
+        if "facts" in group:
+            material["facts"] = group["facts"]
+        groups.append(material)
+    if len(groups) > 1:
+        sent["material_ranges"] = groups
+    else:
+        sent.update(groups[0])
     return sent, sources

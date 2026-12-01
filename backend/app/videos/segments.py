@@ -3,11 +3,10 @@ from bisect import bisect_left, bisect_right
 from itertools import groupby
 from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT
 from ..analysis.content_types import CONTENT_TYPES
-from .model_input import evidence_request_text
+from .model_input import CONTEXT_SECONDS, evidence_request_text, preceding_context
 
 SEGMENT_SECONDS = 1800
-CONTEXT_SECONDS = 60
-FLOW_VERSION = "video-flow-v21-cleaned-material"
+FLOW_VERSION = "video-flow-v23-chapter-time-ranges"
 CONCISE_FLOW_VERSION = "video-flow-v20-30-minute-segments"
 
 
@@ -22,14 +21,6 @@ def outline_overhead(model, video_title="", context=None, content_type=None):
     if content_type:
         payload["content_type"] = content_type
     return model.input_characters("outline", payload) + model.repair_input_reserve
-
-
-# 只取章节开始前的有限时间窗口，作为前文而不改变主要证据归属。
-def preceding_context(evidence, start):
-    """按证据时间选取前一分钟；跨窗口起点的语音整条保留，不猜测文字时间。"""
-    left = max(0, start - CONTEXT_SECONDS)
-    return [item for item in evidence if item["start_seconds"] < start and
-            (item["start_seconds"] >= left or item["end_seconds"] > left)]
 
 
 class SegmentPlan:
@@ -58,6 +49,9 @@ class SegmentPlan:
             # 同一时刻的证据整组保留，超长单组沿用段内提取流程。
             character_limit = max(characters[first_group] + room, characters[first_group + 1])
             next_group = bisect_right(characters, character_limit, lo=first_group + 1, hi=time_limit + 1) - 1
+            # 视频末尾的取样点没有独立时长，随前一段一起交给提取流程。
+            if next_group == len(starts) - 1 and starts[next_group] == self.duration:
+                next_group += 1
             end = starts[next_group] if next_group < len(starts) else self.duration
             ranges.append((start, end, offsets[first_group], offsets[next_group]))
             first_group, start, room = next_group, end, later_room

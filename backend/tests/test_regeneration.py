@@ -49,7 +49,12 @@ def test_regeneration_after_ocr_upgrade_reads_old_notes_and_only_rechecks_frames
                          if session.get(Evidence, identifier).kind == "frame")
         issue = {"id": "C1-I1", "chapter_id": "C1", "kind": "source_issue", "quote": "512",
                  "reason": "旧版引文", "evidence_ids": [old_frame], "critical": False}
-        task.result = {**task.result, "source_issues": [issue]}
+        legacy_chapters = []
+        for chapter in task.result["chapters"]:
+            legacy = dict(chapter)
+            interval, = legacy.pop("time_ranges")
+            legacy_chapters.append({**legacy, **interval})
+        task.result = {**task.result, "format_version": 4, "chapters": legacy_chapters, "source_issues": [issue]}
 
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(second)

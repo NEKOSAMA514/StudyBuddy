@@ -43,7 +43,7 @@ def test_partial_batch_is_saved_before_repair_and_resume_only_requests_missing(t
     evidence = [{"id": f"s{i}", "kind": "speech", "start_seconds": i, "end_seconds": i + .5,
                  "text": "原文"} for i in range(3)]
     flow = DetailedVideoGeneration("partial", model, model.settings, tmp_path, evidence, 10, asyncio.Event(), lambda: None, lambda s: None, {})
-    outline = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_id": e["id"]}
+    outline = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_ids": [e["id"]]}
                              for i, e in enumerate(flow.anchors)], "video_summary": "概览"}
     chapters, requests = flow.assign(outline), []
     async def request(messages, **kwargs):
@@ -57,7 +57,7 @@ def test_partial_batch_is_saved_before_repair_and_resume_only_requests_missing(t
         if len(requests) == 2:
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-            assert len(list(tmp_path.glob("blocks-v4-chapter-*.json"))) == 2
+            assert len(list(tmp_path.glob("blocks-v6-chapter-*.json"))) == 2
             return broken
         return model_content({"chapters": [{"chapter_id": "C2", "summary": "摘要", "markdown": "补齐正文", "issues": []}]})
     monkeypatch.setattr(model, "request", request)

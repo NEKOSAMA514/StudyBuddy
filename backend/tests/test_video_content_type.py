@@ -41,7 +41,7 @@ async def video_flow(folder, selected="课程或教材", name_only=True, hook=la
             value = {"facts": [{"text": item["text"][:40]} for item in chapter.get("primary", chapter.get("facts", []))], "issues": []}
         elif operation == "chapters":
             value = {"chapters": [{"chapter_id": c["chapter_id"], "summary": "主要过程与条件。", "markdown": "保留原文条件与过程。",
-                     "issues": [{"quote": "不存在的引文", "reason": "条件不明确", "evidence_ids": [c["start_anchor_id"]], "critical": True}]}
+                     "issues": [{"quote": "不存在的引文", "reason": "条件不明确", "evidence_ids": c["start_anchor_ids"], "critical": True}]}
                      for c in payload["chapters"]]}
         elif operation == "issue_quotes":
             value = {"repairs": [{"chapter_id": r["chapter_id"], "block_index": r["block_index"], "quote": payload["sources"][0]["text"][:5]}

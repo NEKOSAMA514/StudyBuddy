@@ -20,7 +20,7 @@ def sources(count=12, text_size=250, kind="speech"):
 
 
 def plan(anchors):
-    return [{"title": i["id"], "core_question": "核心问题", "topics": ["子主题"], "start_anchor_id": i["id"]}
+    return [{"title": i["id"], "core_question": "核心问题", "topics": ["子主题"], "start_anchor_ids": [i["id"]]}
             for i in anchors]
 
 
@@ -80,7 +80,7 @@ def test_bad_auxiliary_quote_keeps_body_and_only_verified_quote_is_exported(tmp_
                     "evidence_ids": ["missing" if failure == "invalid_source" else "E1"]}]
                 return value
             if operation == "issue_quotes":
-                assert list(tmp_path.glob("blocks-v4-chapter-*.json"))
+                assert list(tmp_path.glob("blocks-v6-chapter-*.json"))
                 raise AppError("model_network_error" if failure == "network" else "invalid_model_output", "模拟失败")
             return await super().generate(operation, payload, validate)
     coordinator, _ = flow(tmp_path, Model, sources(1, 2))
@@ -222,6 +222,6 @@ def test_stop_during_quote_repair_preserves_body_checkpoint(tmp_path):
             await asyncio.wait_for(task, 2)
     asyncio.run(run())
     assert cancelled == ["issue_quotes"]
-    saved = json.loads(next(tmp_path.glob("blocks-v4-chapter-*.json")).read_text(encoding="utf-8"))
+    saved = json.loads(next(tmp_path.glob("blocks-v6-chapter-*.json")).read_text(encoding="utf-8"))
     assert saved["markdown"] == "窗口在慢启动阶段增长。"
-    assert not list(tmp_path.glob("blocks-v4-overview-*.json"))
+    assert not list(tmp_path.glob("blocks-v6-overview-*.json"))

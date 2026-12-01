@@ -54,7 +54,7 @@ class TaskPublic(PublicRecord):
 class NotesPublic(PublicRecord):
     id: str
     video_id: str
-    format_version: Literal[4]
+    format_version: Literal[4, 5, 6]
     title: str
     tags: list[str]
     overview_paragraphs: list[str]
@@ -62,7 +62,7 @@ class NotesPublic(PublicRecord):
     source_issues: list[dict]
     evidence_ids: list[str]
     complete: bool
-    covered_until_seconds: float
+    covered_until_seconds: float | None = None
     model: str
     prompt_version: str
     coverage_note: str
@@ -75,6 +75,9 @@ class NotesPublic(PublicRecord):
     notes_revision: int = 0
     completed_segments: int | None = None
     total_segments: int | None = None
+    published_chapters: int | None = None
+    completed_chapters: int | None = None
+    total_chapters: int | None = None
     segment_guides: list[dict] = Field(default_factory=list)
     generation_key: str | None = None
     note_style: Literal["concise", "detailed"] = "detailed"

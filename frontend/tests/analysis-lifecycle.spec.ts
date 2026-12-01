@@ -925,7 +925,7 @@ test("时间戳只定位视频，保留笔记位置与按钮焦点并复用同�
     await expect(player).toHaveAttribute("data-retained", "yes");
     expect(await player.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
   }
-  const chapterTime = page.locator("#note-block-C1 > .time-button");
+  const chapterTime = page.locator("#note-block-C1 .note-time-ranges .time-button");
   await seek(chapterTime, 0.5);
   await page.locator("#note-block-C1 .cite-button").click();
   const citation = page.locator("#block-evidence-C1");

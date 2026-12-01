@@ -705,7 +705,7 @@ def test_chapter_aliases_resolve_before_partial_checkpoints_and_stay_stable_on_r
 def test_writing_budget_counts_all_transmitted_content(operation, extracted):
     chapter = {"chapter_id": "C" * 2000, "start_seconds": 100, "end_seconds": 200,
                "title": "本章", "core_question": "问题", "topics": ["主题甲", "主题乙"],
-               "start_anchor_id": "E" * 2000,
+               "start_anchor_ids": ["E" * 2000],
                "previous_chapter_outline": {"title": "前章", "core_question": "前问", "topics": ["前提"]},
                "context": [{"id": "context", "kind": "speech", "text": "前一分钟原文"}]}
     chapter["facts" if extracted else "primary"] = [{"id": "source", "kind": "speech", "text": "本章原文"}]
@@ -757,7 +757,7 @@ def test_outline_counts_every_record_and_ocr_line_separator_during_repair(monkey
                    {"title": "前段主题", "core_question": "前段问题", "topics": ["前段要点"]}]}}
     before = deepcopy(payload)
     good = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
-                           "start_anchor_id": "S1"}], "video_summary": "介绍滴定。"}
+                           "start_anchor_ids": ["S1"]}], "video_summary": "介绍滴定。"}
     outputs, requests = iter([{}, good]), []
     async def post(self, url, **kwargs):
         requests.append(deepcopy(kwargs["json"]["messages"]))
@@ -800,7 +800,7 @@ def test_ocr_deduplication_preserves_citation_time_exports_and_successful_checkp
         if "evidence" in sent:
             assert sent["evidence"][-1] == {"id": "F4", "text": label}
             value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
-                                   "start_anchor_id": "E1"}], "video_summary": "介绍滴定。"}
+                                   "start_anchor_ids": ["E1"]}], "video_summary": "介绍滴定。"}
         elif "chapters" in sent:
             assert sent["chapters"][0]["primary"].endswith(f"\n> [F4] {label}")
             quote = "512" if repair_quote else sent_quote
@@ -825,7 +825,7 @@ def test_ocr_deduplication_preserves_citation_time_exports_and_successful_checkp
     assert raw_quote in coordinator.original["E4"]["text"]
     block, issue = result["chapters"][0], result["source_issues"][0]
     assert block["evidence_ids"] == ["E1", "E2", "E3", "E4"] and issue["evidence_ids"] == ["E4"]
-    assert (block["start_seconds"], block["end_seconds"], block["timestamp_basis"]) == (0, 10, "frame")
+    assert block["time_ranges"] == [{"start_seconds": 0, "end_seconds": 10}] and block["timestamp_basis"] == "frame"
     assert "start_seconds" not in issue
     assert issue["quote"] == sent_quote
     saved = list(model.material_dir.glob("chapters-*.json"))
