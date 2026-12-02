@@ -16,7 +16,7 @@ from ..analysis.activity import emit
 from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
 from ..analysis.budgets import OUTPUT_TOKENS, MAX_BATCH_CHAPTERS
-from ..analysis.markdown import validate_markdown
+from ..analysis.markdown import normalize_heading_levels, validate_markdown
 from .model_input import (chapter_material_groups, find_source_quote, outline_source_aliases, pack_chapter_material,
                           quote_source_text, split_chapter_context)
 from .segments import FLOW_VERSION, SegmentPlan, preceding_context, outline_overhead
@@ -238,6 +238,7 @@ class DetailedVideoGeneration:
 
         def save_chapters(payload, value):
             for draft in value["chapters"]:
+                draft["markdown"] = normalize_heading_levels(draft["markdown"], target_level=4)
                 request = next(c for c in payload["chapters"] if c["chapter_id"] == draft["chapter_id"])
                 atomic_json(self.body_path(request), draft)
 
@@ -303,9 +304,9 @@ class DetailedVideoGeneration:
                 try:
                     value = self.validate(operation, payload, future.result())
                     emit(self.model, "saving", operation=operation)
-                    atomic_json(self.path(operation, payload), value)
                     if operation == "chapters":
                         save_chapters(payload, value)
+                    atomic_json(self.path(operation, payload), value)
                     publish(index, value)
                     emit(self.model, "saved", operation=operation)
                     logger.info("task=%s operation=%s job=%s cached=false duration=%.3f estimated_input=%s input_unit=%s",

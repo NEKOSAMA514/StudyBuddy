@@ -2,13 +2,40 @@ from app.analysis.content_types import CONTENT_TYPES
 import asyncio
 import json
 import pytest
-from app.analysis.markdown import parse_chapters
+from app.analysis.markdown import normalize_heading_levels, parse_chapters
 from app.videos.detailed import DetailedVideoGeneration
 from app.videos.model import ModelClient
 from app.analysis.markdown import validate_markdown
 from app.config import Settings
 from app.errors import AppError
 from .fakes import model_content
+
+
+@pytest.mark.parametrize(("source", "target", "expected"), [
+    ("  ##\t第一节 ##\r\n\r\n#### 子题\n###### 更深", 4, "  ####\t第一节 ##\r\n\r\n###### 子题\n###### 更深"),
+    ("##### 开头\n###### 后续", 4, "#### 开头\n##### 后续"),
+    ("## 子节\n# 主题\n### 细节", 4, "##### 子节\n#### 主题\n###### 细节"),
+    ("段落\u2028仍在同一行\r# 标题\r正文", 4, "段落\u2028仍在同一行\r#### 标题\r正文"),
+    ("主标题\n====\n\n跨行的 **小标题**\n与结尾 ##\n---", 4, "#### 主标题\n\n##### 跨行的 **小标题** 与结尾 \\##"),
+    ("小标题\r\n---  \r\n", 1, "小标题\r\n===  \r\n"),
+])
+def test_normalize_heading_levels(source, target, expected):
+    assert normalize_heading_levels(source, target) == expected
+    assert normalize_heading_levels(expected, target) == expected
+
+
+def test_only_top_level_headings_change_and_protected_content_does_not_set_the_shift():
+    protected = (
+        "普通 **粗体**，一段 `# 示例`。\n\n"
+        "~~~python\n# 注释\n~~~\n\n    # 缩进代码\n\n"
+        "公式紧跟正文\n$$\n# 公式\n\nx^2\n$$\n\n"
+        "\\[\n伪标题\n---\n# 公式\n\\]\n\n"
+        "> # 引用标题\n> > ## 嵌套引用\n\n- # 列表里的标题\n  - 另一项\n\n"
+        "| 标题 | 单元格 |\n| --- | --- |\n| # 原文 | **粗体** |\n\n"
+        "---\n\n\\# 转义的井号\n\n####### 普通文本\n"
+    )
+    assert normalize_heading_levels(protected, 4) == protected
+    assert normalize_heading_levels(protected + "\n### 结论\n", 4) == protected + "\n#### 结论\n"
 
 
 def test_direct_markdown_keeps_rich_body_and_literal_protocol_in_code():
@@ -51,15 +78,17 @@ def test_partial_batch_is_saved_before_repair_and_resume_only_requests_missing(t
         requests.append(sent)
         if len(requests) == 1:
             return model_content({"chapters": [
-                {"chapter_id": "C1", "summary": "摘要", "markdown": "完整正文", "issues": []},
+                {"chapter_id": "C1", "summary": "摘要", "markdown": "## 要点\n\n完整正文", "issues": []},
                 {"chapter_id": "C2", "summary": "摘要", "markdown": "", "issues": []},
-                {"chapter_id": "C3", "summary": "摘要", "markdown": "另一章正文", "issues": []}]})
+                {"chapter_id": "C3", "summary": "摘要", "markdown": "##### 应用\n\n另一章正文", "issues": []}]})
         if len(requests) == 2:
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-            assert len(list(tmp_path.glob("blocks-v6-chapter-*.json"))) == 2
+            saved = [json.loads(p.read_text(encoding="utf-8")) for p in tmp_path.glob("blocks-v6-chapter-*.json")]
+            assert {c["chapter_id"]: c["markdown"] for c in saved} == {
+                "C1": "#### 要点\n\n完整正文", "C3": "#### 应用\n\n另一章正文"}
             return broken
-        return model_content({"chapters": [{"chapter_id": "C2", "summary": "摘要", "markdown": "补齐正文", "issues": []}]})
+        return model_content({"chapters": [{"chapter_id": "C2", "summary": "摘要", "markdown": "# 补充\n\n补齐正文", "issues": []}]})
     monkeypatch.setattr(model, "request", request)
     with pytest.raises(AppError):
         asyncio.run(flow.writing(chapters, "导览"))
@@ -67,3 +96,6 @@ def test_partial_batch_is_saved_before_repair_and_resume_only_requests_missing(t
     result = asyncio.run(flow.writing(chapters, "导览"))
     assert [c["chapter_id"] for c in result] == ["C1", "C2", "C3"]
     assert [c["chapter_id"] for c in requests[-1]["chapters"]] == ["C2"]
+    assert [c["markdown"] for c in result] == ["#### 要点\n\n完整正文", "#### 补充\n\n补齐正文", "#### 应用\n\n另一章正文"]
+    batch, = tmp_path.glob("blocks-v6-chapters-*.json")
+    assert json.loads(batch.read_text(encoding="utf-8"))["chapters"] == [result[1]]
