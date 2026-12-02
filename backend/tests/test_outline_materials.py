@@ -4,13 +4,12 @@ import json
 
 import pytest
 
-from app.analysis.content_types import CONTENT_TYPES
 from app.config import Settings
 from app.errors import AppError, TaskPaused
 from app.videos.detailed import DetailedVideoGeneration
 from app.videos.model import ModelClient
 from app.videos.segments import SEGMENT_SECONDS, outline_overhead
-from .fakes import FakeModel, run_model
+from .fakes import FakeModel, run_model, WRITING_STRATEGY
 
 
 def test_outline_speech_and_frame_ids_restore_boundaries_after_repair(tmp_path, monkeypatch):
@@ -26,7 +25,7 @@ def test_outline_speech_and_frame_ids_restore_boundaries_after_repair(tmp_path, 
     payload = {"evidence": coordinator.evidence, "anchors": coordinator.anchor_payload(), "context": {}}
     before, captured = deepcopy(payload), []
     chapter = {"title": "主题", "core_question": "问题", "topics": ["要点"]}
-    good = {"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "主题导览", "chapters": [
+    good = {"writing_strategy": WRITING_STRATEGY, "video_summary": "主题导览", "chapters": [
         {**chapter, "start_anchor_ids": ["F1"]}, {**chapter, "start_anchor_ids": ["F2"]}, {**chapter, "start_anchor_ids": ["S2"]}]}
     bad = deepcopy(good)
     bad["chapters"][1]["start_anchor_ids"] = ["F99"]
@@ -64,7 +63,7 @@ def test_outline_context_carries_every_previous_chapter_and_resumes(tmp_path, pa
                 self.calls += 1
                 sent = json.loads(self.messages(operation, payload)[-1]["content"])
                 captured.append(deepcopy(sent))
-                return validate({"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "本段导览",
+                return validate({"writing_strategy": WRITING_STRATEGY, "video_summary": "本段导览",
                     "chapters": [{"title": f"主题{index}", "core_question": f"问题{index}", "topics": [f"要点{index}"],
                                   "start_anchor_ids": [item["id"]]} for index, item in enumerate(sent["evidence"])]})
             if operation == "chapters":
@@ -89,7 +88,7 @@ def test_outline_context_carries_every_previous_chapter_and_resumes(tmp_path, pa
             asyncio.run(coordinator.run())
     result = asyncio.run(coordinator.run())
     assert len(captured) == 2 and captured[0]["context"] == {}
-    assert captured[1]["context"] == {"video_summary": "本段导览", "chapters": [
+    assert captured[1]["context"] == {"video_summary": "本段导览", "writing_strategy": WRITING_STRATEGY, "chapters": [
         {"title": f"主题{index}", "core_question": f"问题{index}", "topics": [f"要点{index}"]} for index in range(2)]}
     assert [item["id"] for item in captured[1]["evidence"]] == ["S1", "F1"]
     assert "start_anchor_ids" not in json.dumps(captured[1]["context"])
@@ -108,8 +107,8 @@ def test_next_segment_counts_actual_previous_outline_without_extracting(tmp_path
             requests.append((operation, deepcopy(payload)))
             if operation == "outline":
                 self.calls += 1
-                return validate({"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "本段概要",
-                    "chapters": [{"title": "主题", "core_question": "核心问题", "topics": ["重要要点" * 200],
+                return validate({"writing_strategy": "写作要求" * 200, "video_summary": "本段概要",
+                    "chapters": [{"title": "主题", "core_question": "核心问题", "topics": ["重要要点"],
                                   "start_anchor_ids": ["S1"]}]})
             return await super().generate(operation, payload, validate)
 
@@ -162,7 +161,7 @@ def test_next_outline_shares_slots_with_current_body_and_resumes_in_order(tmp_pa
                             await release_outline.wait()
                             if first_attempt and case == "outline_error":
                                 raise AppError("model_network_error", "模拟后续大纲失败")
-                        return validate({"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "本段概要",
+                        return validate({"writing_strategy": WRITING_STRATEGY, "video_summary": "本段概要",
                             "chapters": [{"title": i, "core_question": "问题", "topics": ["要点"],
                                           "start_anchor_ids": [i]} for i in ids]})
                     if operation == "chapters":

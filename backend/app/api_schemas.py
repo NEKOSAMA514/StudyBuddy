@@ -82,4 +82,5 @@ class NotesPublic(PublicRecord):
     generation_key: str | None = None
     note_style: Literal["concise", "detailed"] = "detailed"
     content_type: str | None = None
+    writing_strategy: str | None = None
     source_cursor: dict | None = None

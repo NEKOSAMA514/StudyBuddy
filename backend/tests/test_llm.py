@@ -1,7 +1,6 @@
 from .fakes import model_validator
 from app.analysis.budgets import message_characters
-from app.analysis.content_types import CONTENT_TYPES
-from .fakes import outline_payload, outline_result
+from .fakes import outline_payload, outline_result, WRITING_STRATEGY
 from .fakes import no_delay
 from .fakes import run_model
 from .fakes import model_content
@@ -60,7 +59,7 @@ def generation(model):
 
 
 def outline():
-    return {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["知识"], "start_anchor_ids": ["E1"]}],
+    return {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["知识"], "start_anchor_ids": ["E1"]}],
             "video_summary": "视频讨论知识。"}
 
 
@@ -835,7 +834,7 @@ def test_outline_boundaries_use_visible_material_and_are_validated_locally(tmp_p
         asyncio.Event(), lambda: None, lambda stage: None, {})
     coordinator.range_start = 60
     payload = {"evidence": coordinator.evidence, "anchors": coordinator.anchor_payload(),
-               "context": {"video_summary": "前段导览", "chapters": [
+               "context": {"video_summary": "前段导览", "writing_strategy": WRITING_STRATEGY, "chapters": [
                    {"title": "前段主题", "core_question": "前段问题", "topics": ["前段要点"]}]}}
     value, captured = outline(), []
     first_chapter = value["chapters"][0]

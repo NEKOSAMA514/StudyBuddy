@@ -58,7 +58,6 @@ class DetailedVideoGeneration:
         self.stop, self.checkpoint, self.update, self.timings = stop, checkpoint, update, timings
         self.duration = duration
         self.video_title = video_title
-        self.content_type = None
         self.publish, self.segment_update = publish, segment_update
         self.outline_ready = outline_ready
         self.range_start, self.range_end, self.chapter_offset = 0.0, duration, 0
@@ -170,15 +169,11 @@ class DetailedVideoGeneration:
     def input_payload(self, operation, payload):
         if self.video_title and operation in {"outline", "chapters", "extract", "overview"}:
             payload = {**payload, "video_title": self.video_title}
-        if self.content_type and isinstance(payload, dict):
-            payload = {**payload, "content_type": self.content_type}
         return payload
 
     def validate(self, operation, payload, value):
         value = SCHEMAS[operation].model_validate(value).model_dump()
         if operation == "outline":
-            if payload.get("content_type") and value["content_type"] != payload["content_type"]:
-                raise ValueError("content_type_must_match_planned_video_type")
             chapters = value["chapters"]
             aliases = {alias: original for original, alias in outline_source_aliases(payload.get("evidence", [])).items()}
             for chapter in chapters:
@@ -424,9 +419,7 @@ class DetailedVideoGeneration:
                     self.prepared = {"facts": facts, "issues": issues}
                     break
                 material, field = facts, "facts"
-        outline = (await self.pool([("outline", payload)]))[0]
-        self.content_type = outline["content_type"]
-        return outline
+        return (await self.pool([("outline", payload)]))[0]
 
     def assign(self, outline):
         plans = outline["chapters"]
@@ -480,10 +473,11 @@ class DetailedVideoGeneration:
         return clips
 
     # 小章节直接合批，超预算章节先提取事实，并只补写缺失章节。
-    async def writing(self, chapters, video_summary):
+    async def writing(self, chapters, video_summary, writing_strategy):
         drafts, small, jobs, rounds = {}, [], [], {}
         chapter_clips = {}
-        self.body_paths = {c["chapter_id"]: self.path("chapter", {"video_summary": video_summary, "chapter": c}) for c in chapters}
+        guidance = {"video_summary": video_summary, "writing_strategy": writing_strategy}
+        self.body_paths = {c["chapter_id"]: self.path("chapter", {**guidance, "chapter": c}) for c in chapters}
         for chapter in chapters:
             if self.clipped_lines:
                 chapter_clips[chapter["chapter_id"]] = self.chapter_clips(chapter)
@@ -503,7 +497,7 @@ class DetailedVideoGeneration:
                 if clips := chapter_clips.get(chapter["chapter_id"]):
                     request["clipped_lines"] = clips
                 sent.append(request)
-            return {"video_summary": video_summary, "chapters": sent}
+            return {**guidance, "chapters": sent}
         def extracting(chapter, requests, previous=None):
             rounds[chapter["chapter_id"]] = (chapter, [self.path(*job) for job in requests], {}, previous)
             return requests
@@ -527,7 +521,7 @@ class DetailedVideoGeneration:
                         start = max(group.get("start_seconds", 0), batch[0]["start_seconds"])
                         preceding = [item for item in preceding_context(self.all_evidence, start)
                                      if item["id"] not in crossing_ids]
-                    return {"video_summary": video_summary, "chapter": {**request, field: batch, "context": preceding}}
+                    return {**guidance, "chapter": {**request, field: batch, "context": preceding}}
 
                 requests.extend(("extract", make(batch)) for batch in self.batches("extract", items, make))
             return requests
@@ -701,7 +695,6 @@ class DetailedVideoGeneration:
                         outline = await self.planning()
                     else:
                         outline, self.prepared = prepared
-                        self.content_type = outline["content_type"]
                     self.outline_digest = digest(outline)
                     chapters = self.assign(outline)
                     if preview:
@@ -714,7 +707,7 @@ class DetailedVideoGeneration:
                         # 让下一段先领取一个请求名额，避免被当前段的整批正文排在后面。
                         await asyncio.sleep(0)
                 else:
-                    drafts = await self.writing(chapters, outline["video_summary"])
+                    drafts = await self.writing(chapters, outline["video_summary"], outline["writing_strategy"])
                     self.phase_update("issues")
                     issues = await self.source_issues(chapters, drafts)
                     body = self.assemble(chapters, drafts, issues)
@@ -755,7 +748,6 @@ class DetailedVideoGeneration:
         self.check()
         if not self.all_evidence:
             raise AppError("no_evidence", "清洗后没有可用于生成详尽笔记的文字。")
-        self.content_type = None
         all_evidence, base = self.all_evidence, self.base_common
         self.common = base
         manifest_path = self.path("segments", {"end_seconds": self.duration,
@@ -779,19 +771,19 @@ class DetailedVideoGeneration:
                     "end_seconds": segment["end_seconds"], "phase": phase})
 
         def outline_context(outline):
-            return {"video_summary": outline["video_summary"],
+            return {"writing_strategy": outline["writing_strategy"], "video_summary": outline["video_summary"],
                     "chapters": [{key: chapter[key] for key in ("title", "core_question", "topics")}
                                  for chapter in outline["chapters"]]}
 
         def configure_segment(flow, index, next_start, chapter_offset, previous):
             self.check()
-            overhead, later_room = base_overhead, None
+            overhead = base_overhead
             if previous:
-                overhead = outline_overhead(self.model, self.video_title, previous, flow.content_type)
+                overhead = outline_overhead(self.model, self.video_title, previous)
                 if overhead >= limit:
                     raise AppError("model_input_budget", "上一段大纲占满输入空间，请提高生成输入上限后重新生成笔记。")
-                later_room = limit - base_overhead - len(flow.content_type)
-            split, pending = plan.ranges(next_start, limit - overhead, later_room)
+            # 当前分段计入真实前段大纲，尚未规划的后续分段按空上下文估算。
+            split, pending = plan.ranges(next_start, limit - overhead, limit - base_overhead)
             start, end, left, right = pending[0]
             flow.evidence = flow.anchors = all_evidence[left:right]
             description = {"index": index, "start_seconds": start, "end_seconds": end,
@@ -833,7 +825,6 @@ class DetailedVideoGeneration:
                 await self.take_next_outline()
                 record = json.loads(cache.read_text(encoding="utf-8"))
                 record["outline"] = self.validate("outline", self.input_payload("outline", {"anchors": self.anchor_payload()}), record["outline"])
-                self.content_type = record["outline"]["content_type"]
                 self.validate("chapters", {"chapters": record["chapters"]}, {"chapters": record["drafts"]})
                 expected_ids = [f"C{self.chapter_offset + index + 1}" for index in range(len(record["chapters"]))]
                 if (len(record["chapters"]) != len(record["outline"]["chapters"]) or
@@ -864,9 +855,9 @@ class DetailedVideoGeneration:
             if segmented:
                 guides.append({"index": segment["index"], "start_seconds": self.range_start,
                                "end_seconds": self.range_end, "first_chapter_id": record["chapters"][0]["chapter_id"],
-                               "summary": record["outline"]["video_summary"]})
+                               "summary": record["outline"]["video_summary"], "writing_strategy": record["outline"]["writing_strategy"]})
             progress(segment, segment["index"], "completed")
-            self.publish({"format_version": FORMAT_VERSION, "note_style": "detailed", "content_type": self.content_type, "title": "", "tags": [], "overview_paragraphs": [],
+            self.publish({"format_version": FORMAT_VERSION, "note_style": "detailed", "writing_strategy": records[0]["outline"]["writing_strategy"], "title": "", "tags": [], "overview_paragraphs": [],
                           "chapters": list(body), "segment_guides": list(guides), "source_issues": list(issues), "complete": False,
                           "covered_until_seconds": self.range_end, "completed_segments": segment["index"],
                           "total_segments": total, "generation_key": generation_key,
@@ -885,7 +876,7 @@ class DetailedVideoGeneration:
             metadata = await self.overview(records)
         finally:
             self.timings["finalizing"] = round(time.monotonic() - tick, 3)
-        return {"format_version": FORMAT_VERSION, "note_style": "detailed", "content_type": self.content_type, **metadata, "chapters": body, "source_issues": issues,
+        return {"format_version": FORMAT_VERSION, "note_style": "detailed", "writing_strategy": records[0]["outline"]["writing_strategy"], **metadata, "chapters": body, "source_issues": issues,
                 "segment_guides": guides,
                 "complete": True, "covered_until_seconds": self.duration, "completed_segments": len(records),
                 "total_segments": len(records), "generation_key": generation_key}

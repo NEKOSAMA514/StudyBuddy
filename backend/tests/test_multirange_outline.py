@@ -4,15 +4,14 @@ import json
 
 import pytest
 
-from app.analysis.content_types import CONTENT_TYPES
 from app.config import Settings
 from app.errors import AppError
 from app.videos.detailed import DetailedVideoGeneration
-from .fakes import FakeModel
+from .fakes import FakeModel, WRITING_STRATEGY
 
 
 def thematic_plan():
-    return {"content_type": CONTENT_TYPES["课程或教材"], "video_summary": "两个主题的讲解与回顾。",
+    return {"writing_strategy": WRITING_STRATEGY, "video_summary": "两个主题的讲解与回顾。",
             "chapters": [{"title": "甲", "core_question": "甲是什么？", "topics": ["构成", "案例"],
                           "start_anchor_ids": ["S5", "F1", "S3"]},
                          {"title": "乙", "core_question": "乙是什么？", "topics": ["含义", "补充"],

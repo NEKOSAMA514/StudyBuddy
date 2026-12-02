@@ -1,4 +1,3 @@
-from app.analysis.content_types import CONTENT_TYPES
 import asyncio
 from copy import deepcopy
 from dataclasses import replace
@@ -20,7 +19,7 @@ from app.db import Evidence, Task, Video
 from app.errors import AppError
 from app.videos.serialization import task_progress
 from .conftest import upload
-from .fakes import FakeModel, FakeRecognizer
+from .fakes import FakeModel, FakeRecognizer, WRITING_STRATEGY
 
 
 def sources(count=3):
@@ -97,23 +96,21 @@ def test_unique_ocr_still_counts_towards_segment_budget():
     assert [item for part in parts for item in part["primary"]] == evidence
 
 
-def test_segment_estimate_counts_content_type_without_raw_minute_context():
+def test_segment_estimate_leaves_full_budget_for_later_material_without_previous_outline():
     repeated = "画面原文\r\n" * 30
     evidence = [{"id": f"frame{i}", "kind": "frame", "start_seconds": seconds,
                  "end_seconds": seconds, "text": text}
                 for i, (seconds, text) in enumerate([(0, "开场"), (1740, repeated), (1741, repeated),
-                                                      (1800, repeated), (1880, "末")])]
+                                                      (1800, repeated), (1801, repeated), (1880, "末尾")])]
     model = FakeModel(Settings(summary_prompt="保留实验条件"))
     title = "课程视频"
     overhead = outline_overhead(model, title)
-    longest_type = max(CONTENT_TYPES.values(), key=len)
-    limit = overhead + len(longest_type) + 3 * len("画面原文" * 30)
+    limit = overhead + 2 * len("画面原文 " * 30) + len("末尾")
     segmented, parts = split_segments(evidence, 2400, limit, overhead)
     assert segmented and [[item["id"] for item in part["primary"]] for part in parts] == [
-        ["frame0", "frame1", "frame2"], ["frame3", "frame4"]]
-    payload = {"evidence": parts[1]["primary"], "context": {},
-               "video_title": title, "content_type": longest_type}
-    assert model.input_characters("outline", payload) + model.repair_input_reserve <= limit
+        ["frame0", "frame1", "frame2"], ["frame3", "frame4", "frame5"]]
+    payload = {"evidence": parts[1]["primary"], "context": {}, "video_title": title}
+    assert model.input_characters("outline", payload) + model.repair_input_reserve == limit
 
 
 def test_same_time_records_stay_together_and_silence_has_no_empty_request():
@@ -167,7 +164,7 @@ def test_chapter_context_and_previous_outline_are_separate_from_primary_and_anch
     coordinator, model, _, _ = flow(tmp_path, evidence, duration=300)
     plans = [{"title": f"第{i}章", "core_question": f"问题{i}", "topics": [f"子主题{i}"],
               "start_anchor_ids": [f"E{index + 1}"]} for i, index in enumerate([0, 4, 6, 8])]
-    chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plans, "video_summary": "导览"})
+    chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plans, "video_summary": "导览"})
     assert [[item["id"] for item in c["context"]] for c in chapters] == [[], ["E3", "E4"], ["E5", "E6"], ["E7", "E8"]]
     for index, chapter in enumerate(chapters):
         assert not {item["id"] for item in chapter["primary"]} & {item["id"] for item in chapter["context"]}
@@ -202,7 +199,7 @@ def test_minute_context_and_previous_outline_cross_segments_without_owning_old_e
     outline = [p for op, p in model.inputs if op == "outline"][1]
     chapter = [p["chapters"][0] for op, p in model.inputs if op == "chapters"][1]
     assert [item["id"] for item in outline["evidence"]] == ["E5"]
-    assert outline["context"] == {"video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "chapters": [
+    assert outline["context"] == {"video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "writing_strategy": WRITING_STRATEGY, "chapters": [
         {"title": "慢启动", "core_question": "拥塞窗口如何增长？", "topics": ["拥塞窗口增长"]}]}
     assert [item["id"] for item in outline["anchors"]] == ["E5"]
     assert chapter["primary"] == outline["evidence"]
@@ -229,12 +226,13 @@ def test_extraction_batches_use_their_own_minute_context_and_keep_previous_outli
     model.settings.llm_input_text_limit = 4000
     plans = [{"title": "前章", "core_question": "前问", "topics": ["前提"], "start_anchor_ids": ["E1"]},
              {"title": "本章", "core_question": "本问", "topics": ["本题"], "start_anchor_ids": ["E3"]}]
-    chapter = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plans, "video_summary": "导览"})[1]
-    assert asyncio.run(coordinator.writing([chapter], "导览"))[0]["chapter_id"] == "C2"
+    chapter = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plans, "video_summary": "导览"})[1]
+    assert asyncio.run(coordinator.writing([chapter], "导览", WRITING_STRATEGY))[0]["chapter_id"] == "C2"
     fragments = {"E3": "", "E4": ""}
     for operation, payload in model.inputs:
         assert model.input_characters(operation, payload) <= 4000
         assert payload["video_summary"] == "导览"
+        assert payload["writing_strategy"] == WRITING_STRATEGY
         request = payload["chapter"] if operation == "extract" else payload["chapters"][0]
         assert request["previous_chapter_outline"] == {"title": "前章", "core_question": "前问", "topics": ["前提"]}
         if operation == "extract":
@@ -302,7 +300,7 @@ def test_segments_publish_sequentially_share_body_flow_and_finish_with_one_overv
             if payload["anchors"][0]["id"] == "E1":
                 assert payload["context"] == {}
                 continue
-            assert payload["context"] == {"video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "chapters": [
+            assert payload["context"] == {"video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "writing_strategy": WRITING_STRATEGY, "chapters": [
                 {"title": "慢启动", "core_question": "拥塞窗口如何增长？", "topics": ["拥塞窗口增长"]}]}
             assert set(i["id"] for i in payload["anchors"]) <= set(i["id"] for i in payload["evidence"])
             assert coordinator.model.input_characters(op, payload) <= 15000
@@ -312,7 +310,7 @@ def test_segments_publish_sequentially_share_body_flow_and_finish_with_one_overv
                 continue
             assert payload["chapters"][0]["previous_chapter_outline"] == {
                 "title": "慢启动", "core_question": "拥塞窗口如何增长？", "topics": ["拥塞窗口增长"]}
-    assert set(model.inputs[-1][1]) == {"video_summaries", "content_type"}
+    assert set(model.inputs[-1][1]) == {"video_summaries"}
     assert model.inputs[-1][1]["video_summaries"] == [guide["summary"] for guide in guides]
     assert result["complete"] and result["covered_until_seconds"] == 5400
     assert evidence == original and progress[-1]["completed"] == 3
@@ -334,7 +332,7 @@ def test_each_segment_passes_its_own_summary_to_writing_without_extra_calls(tmp_
             if operation == "outline":
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
-                return validate({"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["要点"],
+                return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["要点"],
                     "start_anchor_ids": [payload["anchors"][0]["id"]]}],
                     "video_summary": "片段主题" + payload["evidence"][0]["id"]})
             return await super().generate(operation, payload, validate)
@@ -460,7 +458,7 @@ def test_failed_segment_keeps_prefix_and_reuses_completed_chapter_checkpoints(tm
             if operation == "outline":
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
-                return validate({"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["新增内容"],
+                return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["新增内容"],
                     "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "片段概要"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] == "C3" and self.fail:
                 await asyncio.sleep(0)
@@ -493,7 +491,7 @@ def test_four_inflight_requests_cancel_within_two_seconds_and_resume_saved_prefi
             if operation == "outline":
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
-                return validate({"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["内容"],
+                return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["内容"],
                     "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "主题"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] != "C1" and self.slow:
                 count += 1

@@ -2,10 +2,9 @@
 import math
 from bisect import bisect_left, bisect_right
 from typing import Annotated
-from pydantic import Field, field_validator
+from pydantic import Field
 from ..errors import AppError
 from ..analysis.schemas import Record, Extracted, ChapterBatch, Overview, QuoteRepairs
-from ..analysis.content_types import CONTENT_TYPES, complete_content_type
 from ..analysis.schemas import ConciseNote
 from .model_input import find_source_quote
 
@@ -24,12 +23,7 @@ class VideoChapterPlan(Record):
 class Outline(Record):
     chapters: list[VideoChapterPlan] = Field(min_length=1)
     video_summary: str = Field(min_length=1)
-    content_type: str = Field(json_schema_extra={"enum": list(CONTENT_TYPES.values())})
-
-    @field_validator("content_type")
-    @classmethod
-    def complete_content_type(cls, value):
-        return complete_content_type(value)
+    writing_strategy: str = Field(min_length=1)
 
 SCHEMAS = {"outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote}
 

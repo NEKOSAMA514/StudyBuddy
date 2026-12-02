@@ -1,5 +1,4 @@
 from app.analysis.budgets import message_characters
-from app.analysis.content_types import CONTENT_TYPES
 import asyncio
 from copy import deepcopy
 import json
@@ -10,7 +9,7 @@ from app.analysis.budgets import MAX_BATCH_CHAPTERS
 from app.videos.notes import notes_markdown, notes_text
 from app.config import Settings
 from app.errors import AppError
-from .fakes import FakeModel
+from .fakes import FakeModel, WRITING_STRATEGY
 
 
 def sources(count=12, text_size=250, kind="speech"):
@@ -33,7 +32,7 @@ class PlannerModel(FakeModel):
         self.inputs.append((operation, deepcopy(payload)))
         if operation == "outline":
             self.calls += 1
-            return validate({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plan(payload["anchors"]), "video_summary": "介绍各主题的主要内容。"})
+            return validate({"writing_strategy": WRITING_STRATEGY, "chapters": plan(payload["anchors"]), "video_summary": "介绍各主题的主要内容。"})
         return await super().generate(operation, payload, validate)
 
 
@@ -52,8 +51,8 @@ def test_short_material_plans_once_without_merge(tmp_path):
 
 def test_current_batch_cap_splits_one_extra_chapter_without_losing_structure(tmp_path):
     coordinator, model = flow(tmp_path, evidence=sources(MAX_BATCH_CHAPTERS + 1, 1))
-    chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plan(coordinator.anchors), "video_summary": "主题"})
-    drafts = asyncio.run(coordinator.writing(chapters, "主题"))
+    chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plan(coordinator.anchors), "video_summary": "主题"})
+    drafts = asyncio.run(coordinator.writing(chapters, "主题", WRITING_STRATEGY))
     assert [len(payload["chapters"]) for operation, payload in model.inputs] == [MAX_BATCH_CHAPTERS, 1]
     assert [chapter["chapter_id"] for chapter in drafts] == [chapter["chapter_id"] for chapter in chapters]
 
@@ -99,11 +98,12 @@ def test_bad_auxiliary_quote_keeps_body_and_only_verified_quote_is_exported(tmp_
 @pytest.mark.parametrize("excess,expected", [(0, [5]), (1, [4, 1])])
 def test_batching_splits_on_actual_input_characters(tmp_path, monkeypatch, excess, expected):
     coordinator, model = flow(tmp_path, evidence=sources(5, 10), budget=24000)
-    chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plan(coordinator.anchors), "video_summary": "主题"})
+    chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plan(coordinator.anchors), "video_summary": "主题"})
     monkeypatch.setitem(model.settings.llm_output_tokens, "chapters", 2500)
-    payload = coordinator.input_payload("chapters", {"chapters": chapters, "video_summary": "主题"})
+    payload = coordinator.input_payload("chapters", {"chapters": chapters, "video_summary": "主题",
+                                                     "writing_strategy": WRITING_STRATEGY})
     model.settings.llm_input_text_limit = model.input_characters("chapters", payload) + model.repair_input_reserve - excess
-    asyncio.run(coordinator.writing(chapters, "主题"))
+    asyncio.run(coordinator.writing(chapters, "主题", WRITING_STRATEGY))
     batches = [p["chapters"] for op, p in model.inputs if op == "chapters"]
     assert list(map(len, batches)) == expected
 
@@ -116,32 +116,35 @@ def test_actual_batch_truncation_splits_without_rewriting_saved_chapters(tmp_pat
                 raise AppError("model_output_truncated", "截断")
             return await super().generate(operation, payload, validate)
     coordinator, model = flow(tmp_path, Model, sources(5, 2))
-    chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plan(coordinator.anchors), "video_summary": "内容"})
-    result = asyncio.run(coordinator.writing(chapters, "内容"))
+    chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plan(coordinator.anchors), "video_summary": "内容"})
+    result = asyncio.run(coordinator.writing(chapters, "内容", WRITING_STRATEGY))
     assert len(result) == 5 and [c["chapter_id"] for c in result] == ["C1", "C2", "C3", "C4", "C5"]
     count = len(model.inputs)
-    assert asyncio.run(coordinator.writing(chapters, "内容")) == result and len(model.inputs) == count
+    assert asyncio.run(coordinator.writing(chapters, "内容", WRITING_STRATEGY)) == result and len(model.inputs) == count
     assert all(payload["video_summary"] == "内容" for operation, payload in model.inputs if operation == "chapters")
 
 
-def test_body_batches_share_summary_and_summary_changes_do_not_reuse_old_body(tmp_path, monkeypatch):
+def test_body_batches_share_summary_and_strategy_and_include_both_in_checkpoint(tmp_path, monkeypatch):
     monkeypatch.setattr("app.videos.detailed.MAX_BATCH_CHAPTERS", 5)
     coordinator, model = flow(tmp_path, evidence=sources(7, 1))
-    chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plan(coordinator.anchors), "video_summary": "主题"})
+    chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plan(coordinator.anchors), "video_summary": "主题"})
     summary = "比较各模型的整体表现，技术细节服务于主要结论。"
-    result = asyncio.run(coordinator.writing(chapters, summary))
+    result = asyncio.run(coordinator.writing(chapters, summary, WRITING_STRATEGY))
     assert [len(payload["chapters"]) for operation, payload in model.inputs] == [5, 2]
     for operation, payload in model.inputs:
         assert operation == "chapters" and payload["video_summary"] == summary
-        assert all("video_summary" not in chapter for chapter in payload["chapters"])
+        assert payload["writing_strategy"] == WRITING_STRATEGY
+        assert all({"video_summary", "writing_strategy"}.isdisjoint(chapter) for chapter in payload["chapters"])
         sent = json.loads(model.messages(operation, payload)[-1]["content"])
-        assert sent["video_summary"] == summary
+        assert sent["video_summary"] == summary and sent["writing_strategy"] == WRITING_STRATEGY
         assert model.input_characters(operation, payload) == message_characters(model.messages(operation, payload))
     calls = model.calls
-    assert asyncio.run(coordinator.writing(chapters, summary)) == result and model.calls == calls
-    asyncio.run(coordinator.writing(chapters, "不同的主题方向"))
+    assert asyncio.run(coordinator.writing(chapters, summary, WRITING_STRATEGY)) == result and model.calls == calls
+    asyncio.run(coordinator.writing(chapters, "不同的主题方向", WRITING_STRATEGY))
     assert model.calls == calls + 2
-    assert asyncio.run(coordinator.writing(chapters, summary)) == result and model.calls == calls + 2
+    asyncio.run(coordinator.writing(chapters, summary, "侧重区分模型适用的样本条件。"))
+    assert model.calls == calls + 4
+    assert asyncio.run(coordinator.writing(chapters, summary, WRITING_STRATEGY)) == result and model.calls == calls + 4
 
 
 def test_nested_split_markers_resume_without_repeating_truncated_batches(tmp_path, monkeypatch):
@@ -161,18 +164,18 @@ def test_nested_split_markers_resume_without_repeating_truncated_batches(tmp_pat
             return await super().generate(operation, payload, validate)
     coordinator, model = flow(tmp_path, Model, sources(4, 1))
     model.settings.llm_section_concurrency = 1
-    chapters = coordinator.assign({"content_type": CONTENT_TYPES["课程或教材"], "chapters": plan(coordinator.anchors), "video_summary": "主题"})
+    chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plan(coordinator.anchors), "video_summary": "主题"})
     with pytest.raises(TaskPaused):
-        asyncio.run(coordinator.writing(chapters, "主题"))
+        asyncio.run(coordinator.writing(chapters, "主题", WRITING_STRATEGY))
     truncated = {ids for ids, _ in requests if len(ids) > 1}
     assert len(truncated) >= 2
     before = len(requests)
-    result = asyncio.run(coordinator.writing(chapters, "主题"))
+    result = asyncio.run(coordinator.writing(chapters, "主题", WRITING_STRATEGY))
     assert len(result) == 4
     assert not truncated.intersection(ids for ids, _ in requests[before:])
     assert all(summary == "主题" for _, summary in requests)
     before = len(requests)
-    asyncio.run(coordinator.writing(chapters, "新的主题"))
+    asyncio.run(coordinator.writing(chapters, "新的主题", WRITING_STRATEGY))
     assert len(requests) > before and all(summary == "新的主题" for _, summary in requests[before:])
 
 

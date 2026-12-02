@@ -1,6 +1,5 @@
 from .fakes import model_validator
 from app.analysis.budgets import message_characters
-from app.analysis.content_types import CONTENT_TYPES
 import asyncio
 from copy import deepcopy
 import json
@@ -14,7 +13,7 @@ from app.videos.model_input import clean_detailed_evidence, find_source_quote, p
 from app.videos.concise import payload_for
 from app.config import Settings
 from app.errors import AppError
-from .fakes import run_model, model_content
+from .fakes import run_model, model_content, WRITING_STRATEGY
 
 
 MATERIAL_PUNCTUATION = str.maketrans("：，；", ":,;")
@@ -713,6 +712,7 @@ def test_writing_budget_counts_all_transmitted_content(operation, extracted):
     payload = {"chapters": [chapter]} if operation == "chapters" else {"chapter": chapter}
     payload["video_title"] = "视频标题" * 1000
     payload["video_summary"] = "当前片段导览"
+    payload["writing_strategy"] = WRITING_STRATEGY
     model = ModelClient(Settings(summary_prompt="用户要求" * 10000))
     expected = message_characters(model.messages(operation, payload))
     assert model.input_characters(operation, payload) == expected
@@ -730,6 +730,7 @@ def test_writing_repair_uses_character_budget_at_exact_boundary(monkeypatch, ope
                "primary": [{"id": "E1", "kind": "speech", "text": "中文原始材料" * 1000}], "context": []}
     payload = {"chapters": [chapter]} if operation == "chapters" else {"chapter": chapter}
     payload["video_summary"] = "当前片段主题导览"
+    payload["writing_strategy"] = WRITING_STRATEGY
     model.settings.llm_input_text_limit = model.input_characters(operation, payload)
     good = ({"chapters": [{"chapter_id": "C1", "summary": "摘要", "markdown": "正文", "issues": []}]} if operation == "chapters" else
             {"facts": [{"text": "内容"}], "issues": []})
@@ -753,10 +754,10 @@ def test_outline_counts_every_record_and_ocr_line_separator_during_repair(monkey
                      "text": "对比 Fe2+、Fe3+，\n注意 0.1 与 0.01 的区别。"})
     evidence = clean_detailed_evidence([evidence[0], evidence[-1], *evidence[1:-1]])
     payload = {"anchors": [{"id": "S1", "start_seconds": 0}], "evidence": evidence,
-               "context": {"video_summary": "前段概述", "chapters": [
+               "context": {"video_summary": "前段概述", "writing_strategy": WRITING_STRATEGY, "chapters": [
                    {"title": "前段主题", "core_question": "前段问题", "topics": ["前段要点"]}]}}
     before = deepcopy(payload)
-    good = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
+    good = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
                            "start_anchor_ids": ["S1"]}], "video_summary": "介绍滴定。"}
     outputs, requests = iter([{}, good]), []
     async def post(self, url, **kwargs):
@@ -799,7 +800,7 @@ def test_ocr_deduplication_preserves_citation_time_exports_and_successful_checkp
         requests.append(sent)
         if "evidence" in sent:
             assert sent["evidence"][-1] == {"id": "F4", "text": label}
-            value = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
+            value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
                                    "start_anchor_ids": ["E1"]}], "video_summary": "介绍滴定。"}
         elif "chapters" in sent:
             assert sent["chapters"][0]["primary"].endswith(f"\n> [F4] {label}")

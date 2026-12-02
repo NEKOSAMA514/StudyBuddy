@@ -14,7 +14,7 @@ def digest(value):
 
 
 # 版本由实际提示词、预算和输出结构计算，纯说明注释不改变任务兼容身份。
-PROMPT_VERSION = "video-notes-v15-chapter-ranges-" + digest([
+PROMPT_VERSION = "video-notes-v16-writing-strategy-" + digest([
     SYSTEM_SUMMARY_PROMPT, CHAPTER_RANGE_INSTRUCTION, OUTPUT_TOKENS,
     {key: instruction for key, instruction in VIDEO_INSTRUCTIONS.items() if key != "concise"},
     {key: schema.model_json_schema() for key, schema in SCHEMAS.items() if key != "concise"}])

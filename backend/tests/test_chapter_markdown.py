@@ -1,4 +1,3 @@
-from app.analysis.content_types import CONTENT_TYPES
 import asyncio
 import json
 import pytest
@@ -8,7 +7,7 @@ from app.videos.model import ModelClient
 from app.analysis.markdown import validate_markdown
 from app.config import Settings
 from app.errors import AppError
-from .fakes import model_content
+from .fakes import model_content, WRITING_STRATEGY
 
 
 @pytest.mark.parametrize(("source", "target", "expected"), [
@@ -70,7 +69,7 @@ def test_partial_batch_is_saved_before_repair_and_resume_only_requests_missing(t
     evidence = [{"id": f"s{i}", "kind": "speech", "start_seconds": i, "end_seconds": i + .5,
                  "text": "原文"} for i in range(3)]
     flow = DetailedVideoGeneration("partial", model, model.settings, tmp_path, evidence, 10, asyncio.Event(), lambda: None, lambda s: None, {})
-    outline = {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_ids": [e["id"]]}
+    outline = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_ids": [e["id"]]}
                              for i, e in enumerate(flow.anchors)], "video_summary": "概览"}
     chapters, requests = flow.assign(outline), []
     async def request(messages, **kwargs):
@@ -91,9 +90,9 @@ def test_partial_batch_is_saved_before_repair_and_resume_only_requests_missing(t
         return model_content({"chapters": [{"chapter_id": "C2", "summary": "摘要", "markdown": "# 补充\n\n补齐正文", "issues": []}]})
     monkeypatch.setattr(model, "request", request)
     with pytest.raises(AppError):
-        asyncio.run(flow.writing(chapters, "导览"))
+        asyncio.run(flow.writing(chapters, "导览", WRITING_STRATEGY))
     assert [c["chapter_id"] for c in requests[1]["chapters"]] == ["C2"]
-    result = asyncio.run(flow.writing(chapters, "导览"))
+    result = asyncio.run(flow.writing(chapters, "导览", WRITING_STRATEGY))
     assert [c["chapter_id"] for c in result] == ["C1", "C2", "C3"]
     assert [c["chapter_id"] for c in requests[-1]["chapters"]] == ["C2"]
     assert [c["markdown"] for c in result] == ["#### 要点\n\n完整正文", "#### 补充\n\n补齐正文", "#### 应用\n\n另一章正文"]

@@ -2,11 +2,10 @@
 from bisect import bisect_left, bisect_right
 from itertools import groupby
 from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT
-from ..analysis.content_types import CONTENT_TYPES
 from .model_input import CONTEXT_SECONDS, evidence_request_text, preceding_context
 
 SEGMENT_SECONDS = 1800
-FLOW_VERSION = "video-flow-v23-chapter-time-ranges"
+FLOW_VERSION = "video-flow-v24-writing-strategy"
 CONCISE_FLOW_VERSION = "video-flow-v20-30-minute-segments"
 
 
@@ -14,12 +13,10 @@ def generation_flow(note_style):
     return CONCISE_FLOW_VERSION if note_style == "concise" else FLOW_VERSION
 
 
-def outline_overhead(model, video_title="", context=None, content_type=None):
+def outline_overhead(model, video_title="", context=None):
     payload = {"evidence": [], "context": context or {}}
     if video_title:
         payload["video_title"] = video_title
-    if content_type:
-        payload["content_type"] = content_type
     return model.input_characters("outline", payload) + model.repair_input_reserve
 
 
@@ -41,8 +38,7 @@ class SegmentPlan:
             return False, [(start, self.duration, offsets[first_group], offsets[-1])]
 
         if later_room is None:
-            # 预估时还没有已选的内容类型或已生成的大纲。
-            later_room = room - max(map(len, CONTENT_TYPES.values()))
+            later_room = room
         ranges = []
         while first_group < len(starts):
             time_limit = bisect_left(starts, start + SEGMENT_SECONDS, lo=first_group + 1)

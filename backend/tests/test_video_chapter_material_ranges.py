@@ -4,7 +4,7 @@ import json
 from app.config import Settings
 from app.videos.detailed import DetailedVideoGeneration
 from app.videos.model_input import pack_chapter_material
-from .fakes import FakeModel
+from .fakes import FakeModel, WRITING_STRATEGY
 
 
 def record(identifier, kind, start, end, text):
@@ -71,7 +71,7 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
              {"title": "另一章节", "core_question": "问题", "topics": ["另一主题"], "start_anchor_ids": ["E2"]}]
     chapter = flow.assign({"chapters": plans})[0]
 
-    drafts = asyncio.run(flow.writing([chapter], "导览"))
+    drafts = asyncio.run(flow.writing([chapter], "导览", WRITING_STRATEGY))
     assert [draft["chapter_id"] for draft in drafts] == ["C1"]
     assert len(model.bodies) == 1
     first, second = model.bodies[0]["material_ranges"]
@@ -91,4 +91,4 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
     assert [(issue["quote"], issue["evidence_ids"]) for issue in issues] == [("后次开头仍可见", ["crossing"])]
     assert [repair["evidence_ids"] for repair in model.repairs] == [["E3"]]
     calls = model.calls
-    assert asyncio.run(flow.writing([chapter], "导览")) == drafts and model.calls == calls
+    assert asyncio.run(flow.writing([chapter], "导览", WRITING_STRATEGY)) == drafts and model.calls == calls

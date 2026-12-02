@@ -157,7 +157,8 @@ def test_document_execution_ignores_current_profile_budget_changes():
 @pytest.mark.parametrize("pretty", [False, True])
 def test_input_budget_counts_text_and_schema_without_structural_overhead(pretty):
     system = '系统提示词及 Schema：{"type":"object"}'
-    payload = {"video_title": "视频标题", "content_type": "课程或教材", "anchors": ["E1" * 1000],
+    payload = {"video_title": "视频标题", "content_type": "课程或教材", "writing_strategy": "逐条解释实验条件",
+        "anchors": ["E1" * 1000],
         "evidence": [{"id": "超长编号" * 1000, "kind": "speech", "start_seconds": 10, "text": '原文\n"公式"\\路径'}],
         "context": [{"id": "E0", "text": "前文"}],
         "previous_chapter_outline": {"title": "前章", "core_question": "为什么", "topics": ["条件", "过程"]},
@@ -165,7 +166,7 @@ def test_input_budget_counts_text_and_schema_without_structural_overhead(pretty)
     content = json.dumps(payload, ensure_ascii=pretty, indent=2 if pretty else None)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": "补充要求"},
                 {"role": "user", "content": content}]
-    assert message_characters(messages) == len(system) + sum(map(len, ["补充要求", "视频标题", "课程或教材",
+    assert message_characters(messages) == len(system) + sum(map(len, ["补充要求", "视频标题", "课程或教材", "逐条解释实验条件",
         '原文\n"公式"\\路径', "前文", "前章", "为什么", "条件", "过程"]))
 
 

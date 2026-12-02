@@ -1,6 +1,5 @@
 from .fakes import model_validator
-from app.analysis.content_types import CONTENT_TYPES
-from .fakes import outline_payload, outline_result
+from .fakes import outline_payload, outline_result, WRITING_STRATEGY
 import asyncio
 import json
 import time
@@ -185,7 +184,7 @@ def test_all_stages_and_repairs_share_the_same_send_clock(monkeypatch, clock, st
     model = ModelClient(Settings(llm_key="fake", free_tier_confirmed=True, llm_stream=stream))
     outputs = iter([
         {},
-        {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "start_anchor_ids": ["E1"]}],
+        {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "start_anchor_ids": ["E1"]}],
          "video_summary": "视频内容"},
         {"facts": [], "issues": []},
         {"chapters": [{'chapter_id': 'C1', 'summary': '摘要', "markdown": '正文内容', "issues": []}]},
