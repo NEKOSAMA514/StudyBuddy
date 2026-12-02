@@ -7,6 +7,7 @@ from .schemas import ARCHIVED_FORMAT_VERSION, FORMAT_VERSION, current_notes, gro
 from ..recognition.local_models import AnalysisInput, analysis_candidate
 from ..recognition.extraction import extraction_config
 from ..analysis.activity import in_session
+from ..analysis.budgets import video_body_limit
 from ..records import get_video, get_task
 from .serialization import public
 from ..api_schemas import NotesPublic
@@ -25,8 +26,11 @@ class AnalysisService:
 
     def task_config(self, settings=None):
         settings = settings or self.get_settings()
-        return {**extraction_config(settings), **task_model_config(settings),
+        config = {**extraction_config(settings), **task_model_config(settings),
             **generation_identity(settings.note_style), "subtitle_policy": "platform-first-v2"}
+        if settings.note_style == "detailed":
+            config["llm_video_body_input_text_limit"] = video_body_limit(settings)
+        return config
 
     # 固定本次连接与识别配置，复用相同活动任务，提交记录后才入队。
     def analyze(self, video_id: str, value: AnalysisInput | None = None):

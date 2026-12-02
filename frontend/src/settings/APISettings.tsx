@@ -67,6 +67,10 @@ export function APISettings({ onSaved }: { onSaved: (close: boolean) => void }) 
             <label>生成输入上限（字符）<input type="number" required min={1} step={1} value={editing.input_text_limit}
               onChange={e => update({ input_text_limit: e.target.value === "" ? "" : Number(e.target.value) })} /></label>
             <small>统计系统提示词及 Schema、标题、补充要求、原文、大纲、上下文和修正时重发的正文；不计 JSON 包装、字段名及来源定位编号，也不计尚未生成的正文。输出上限仍以 Token 计。</small>
+            <label>详尽视频正文输入上限（字符）<input type="number" min={1} step={1} value={editing.video_body_input_text_limit ?? ""}
+              aria-describedby="video-body-limit-help"
+              onChange={e => update({ video_body_input_text_limit: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+            <small id="video-body-limit-help">留空时沿用生成输入上限，填写后取两者中的较小值。</small>
           </fieldset>
           <fieldset className="api-budget"><legend>各阶段输出上限（Token）</legend>
             {outputStages.map(([key, label]) => <label key={key}>{label}输出上限<input type="number" required min={1} step={1}

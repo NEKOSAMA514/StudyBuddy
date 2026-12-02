@@ -85,13 +85,15 @@ def for_profile(settings, profile):
     value = ModelSettingsInput.model_validate({k: v for k, v in profile.items() if k not in {"id", "name"}})
     # 存储的密钥（包括空密钥）优先，绝不回退到其他连接或环境变量。
     base = replace(settings, llm_key="",
-                   llm_input_text_limit=DEFAULT_INPUT_TEXT_LIMIT, llm_output_tokens=dict(OUTPUT_TOKENS))
+                   llm_input_text_limit=DEFAULT_INPUT_TEXT_LIMIT, llm_video_body_input_text_limit=None,
+                   llm_output_tokens=dict(OUTPUT_TOKENS))
     return replace(candidate(base, value), llm_profile_id=profile["id"],
                    summary_prompt=settings.summary_prompt, note_style=settings.note_style)
 
 
 def preview(settings, value, identifier=None):
-    base = for_profile(settings, find(settings, identifier)) if identifier else replace(settings, llm_key="")
+    base = (for_profile(settings, find(settings, identifier)) if identifier else
+            replace(settings, llm_key="", llm_video_body_input_text_limit=None))
     return candidate(base, value)
 
 

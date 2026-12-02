@@ -8,6 +8,7 @@ from bisect import bisect_left
 from collections import deque
 from contextlib import nullcontext
 from copy import copy
+from itertools import accumulate
 from .versions import PROMPT_VERSION, digest
 from .cleaned_material import CLEANING_VERSION, detailed_material
 from ..analysis.checkpoints import checkpoint_path
@@ -15,7 +16,7 @@ from ..util.json_io import atomic_json
 from ..analysis.activity import emit
 from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
-from ..analysis.budgets import OUTPUT_TOKENS, MAX_BATCH_CHAPTERS
+from ..analysis.budgets import OUTPUT_TOKENS, video_body_limit, video_request_limit
 from ..analysis.markdown import normalize_heading_levels, validate_markdown
 from .model_input import (chapter_material_groups, find_source_quote, outline_source_aliases, pack_chapter_material,
                           quote_source_text, split_chapter_context)
@@ -101,6 +102,7 @@ class DetailedVideoGeneration:
                        "stream": settings.llm_stream, "json_mode": settings.llm_json_mode,
                        "summary_prompt": settings.summary_prompt,
                        "input_limit": settings.llm_input_text_limit,
+                       "body_input_limit": video_body_limit(settings),
                        "source": digest(ordered), "cleaning": CLEANING_VERSION}
         if self.clipped_lines:
             self.common["clipped_lines"] = digest(self.clipped_lines)
@@ -118,7 +120,8 @@ class DetailedVideoGeneration:
     def fits(self, operation, payload, reserve=0):
         payload = self.input_payload(operation, payload)
         size = self.model.input_characters(operation, payload)
-        return size + self.model.repair_input_reserve + reserve <= self.settings.llm_input_text_limit
+        limit = video_request_limit(self.settings, operation, payload)
+        return size + self.model.repair_input_reserve + reserve <= limit
 
     # 用实际请求计量装包，过长材料切片后仍保留来源和时间范围。
     def batches(self, operation, items, payload, reserve=0):
@@ -452,6 +455,27 @@ class DetailedVideoGeneration:
             chapters[0].update(self.prepared)
         return chapters
 
+    async def segment_plan(self):
+        """正文和下一段预取之前，原子保存大纲、各章材料归属及已提取的事实。"""
+        path = self.path("plan", {"chapter_offset": self.chapter_offset})
+        saved = None
+        if path.exists():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            outline = self.validate("outline", {"anchors": self.anchor_payload()}, saved["outline"])
+            prepared = saved.get("prepared")
+            self.prepared = self.validate("extract", {}, prepared) if prepared is not None else None
+        else:
+            outline = await self.planning()
+        chapters = self.assign(outline)
+        # 来源正文来自已清洗材料，检查点只需存编号及区间。恢复时核对与锚点的对应关系。
+        ownership = [{"chapter_id": c["chapter_id"], "evidence_ids": [item["id"] for item in c["primary"]],
+                      "time_ranges": c["time_ranges"]} for c in chapters]
+        if saved is None:
+            atomic_json(path, {"outline": outline, "assignment": ownership, "prepared": self.prepared})
+        elif saved["assignment"] != ownership:
+            raise AppError("invalid_checkpoint", "已保存的章节材料归属与大纲不一致，请重新生成笔记。")
+        return outline, chapters
+
     def chapter_clips(self, chapter):
         groups = chapter_material_groups(chapter)
         clips = {}
@@ -472,9 +496,9 @@ class DetailedVideoGeneration:
                 clips[group["range_index"]] = group_clips
         return clips
 
-    # 小章节直接合批，超预算章节先提取事实，并只补写缺失章节。
+    # 按正文请求容量平衡整章，超预算章节先提取事实。
     async def writing(self, chapters, video_summary, writing_strategy):
-        drafts, small, jobs, rounds = {}, [], [], {}
+        drafts, batchable, jobs, rounds = {}, [], [], {}
         chapter_clips = {}
         guidance = {"video_summary": video_summary, "writing_strategy": writing_strategy}
         self.body_paths = {c["chapter_id"]: self.path("chapter", {**guidance, "chapter": c}) for c in chapters}
@@ -490,6 +514,9 @@ class DetailedVideoGeneration:
                 logger.info("task=%s operation=chapter chapter=%s cached=true", self.common["task_id"], chapter["chapter_id"])
         if drafts:
             self.update(f"summarizing:{len(drafts)}/{len(chapters)}")
+            if len(drafts) == len(chapters):
+                self.check()
+                return list(drafts.values())
         def payload(group):
             sent = []
             for chapter in group:
@@ -498,6 +525,9 @@ class DetailedVideoGeneration:
                     request["clipped_lines"] = clips
                 sent.append(request)
             return {**guidance, "chapters": sent}
+        def body_characters(group):
+            data = self.input_payload("chapters", payload(group))
+            return self.model.input_characters("chapters", data)
         def extracting(chapter, requests, previous=None):
             rounds[chapter["chapter_id"]] = (chapter, [self.path(*job) for job in requests], {}, previous)
             return requests
@@ -513,7 +543,7 @@ class DetailedVideoGeneration:
                     if field == "primary":
                         items = [*crossing, *items]
                 request = {key: value for key, value in {**chapter, **group}.items()
-                           if key not in {"time_ranges", "clipped_lines"}}
+                           if key not in {"time_ranges", "clipped_lines", "primary", "facts"}}
 
                 def make(batch):
                     preceding = context
@@ -549,7 +579,7 @@ class DetailedVideoGeneration:
             reduced = {key: value for key, value in chapter.items() if key != "primary"}
             reduced.update(facts=[fact for path in paths for fact in values[path]["facts"]],
                            issues=[*chapter.get("issues", []), *[issue for path in paths for issue in values[path]["issues"]]])
-            estimate = self.model.input_characters("chapters", self.input_payload("chapters", payload([reduced])))
+            estimate = body_characters([reduced])
             if previous is not None and estimate >= previous:
                 raise AppError("model_input_budget", "章节信息仍超过预算，已保存检查点，请增大输入预算后重试。")
             if self.fits("chapters", payload([reduced])):
@@ -558,32 +588,95 @@ class DetailedVideoGeneration:
                 raise AppError("model_input_budget", "章节信息仍超过预算，已保存检查点，请增大输入预算后重试。")
             return extracting(reduced, extract_requests(reduced, "facts"), estimate)
         def flush():
-            if small:
-                jobs.append(("chapters", payload(list(small))))
-                small.clear()
+            if not batchable:
+                return
+            request = payload(batchable)
+            if self.fits("chapters", request):
+                jobs.append(("chapters", request))
+                batchable.clear()
+                return
+
+            def size(group):
+                return body_characters(group) + self.model.repair_input_reserve
+
+            shared_size = size([])
+            prefix_sizes = list(accumulate((size([chapter]) - shared_size for chapter in batchable), initial=0))
+            # 从末尾装满，求出最少批数以及剩余批次能够容纳的最早边界。
+            suffix_starts = [len(batchable)]
+            while (end := suffix_starts[-1]):
+                step = 2
+                low, high = max(0, end - step), end - 1
+                while low and self.fits("chapters", payload(batchable[low:end])):
+                    step *= 2
+                    high, low = low, max(0, end - step)
+                while low < high:
+                    middle = (low + high) // 2
+                    if self.fits("chapters", payload(batchable[middle:end])):
+                        high = middle
+                    else:
+                        low = middle + 1
+                suffix_starts.append(low)
+            minimum_batches = len(suffix_starts) - 1
+
+            def balanced(count):
+                start, groups = 0, []
+                for remaining in range(count - 1, 0, -1):
+                    low = max(start + 1, suffix_starts[min(remaining, minimum_batches)])
+                    high = len(batchable) - remaining
+                    target = prefix_sizes[start] + (prefix_sizes[-1] - prefix_sizes[start]) / (remaining + 1)
+                    end = min(bisect_left(prefix_sizes, target, lo=low, hi=high + 1), high)
+                    if end > low and target - prefix_sizes[end - 1] < prefix_sizes[end] - target:
+                        end -= 1
+                    if not self.fits("chapters", payload(batchable[start:end])):
+                        high = end - 1
+                        while low < high:
+                            middle = (low + high + 1) // 2
+                            if self.fits("chapters", payload(batchable[start:middle])):
+                                low = middle
+                            else:
+                                high = middle - 1
+                        end = low
+                    groups.append(batchable[start:end])
+                    start = end
+                groups.append(batchable[start:])
+                return groups
+
+            groups = balanced(minimum_batches)
+            slots = min(len(batchable), self.settings.llm_section_concurrency)
+            # 仅在一轮并发尚有空位、最大请求至少缩小 10% 时额外分批。
+            if minimum_batches < slots:
+                peak = max(map(size, groups))
+                for count in range(minimum_batches + 1, slots + 1):
+                    candidate = balanced(count)
+                    candidate_peak = max(map(size, candidate))
+                    if candidate_peak * 10 <= peak * 9:
+                        groups, peak = candidate, candidate_peak
+            jobs.extend(("chapters", payload(group)) for group in groups)
+            batchable.clear()
         for chapter in chapters:
-            if chapter["chapter_id"] in drafts:
-                continue
             if self.fits("chapters", payload([chapter])):
-                if small and (len(small) == MAX_BATCH_CHAPTERS or
-                              not self.fits("chapters", payload([*small, chapter]))):
-                    flush()
-                small.append(chapter)
+                batchable.append(chapter)
             else:
                 flush()
-                jobs.extend(extracting(chapter, extract_requests(chapter, "primary")))
+                if chapter["chapter_id"] not in drafts:
+                    field = "facts" if chapter.get("facts") else "primary"
+                    previous = body_characters([chapter]) if field == "facts" else None
+                    jobs.extend(extracting(chapter, extract_requests(chapter, field), previous))
         flush()
         def expand(job):
             operation, data = job
             if operation == "chapters":
-                group = [c for c in data["chapters"] if c["chapter_id"] not in drafts]
-                if not group:
+                group = data["chapters"]
+                pending = [c for c in group if c["chapter_id"] not in drafts]
+                if not pending:
                     return []
+                # 恢复按原批次划分的分裂树，避免已保存章节改变原分界。
                 if self.path(*job).with_suffix(".split.json").exists() and len(group) > 1:
                     middle = len(group) // 2
                     return [item for part in (group[:middle], group[middle:])
                             for item in expand((operation, payload(part)))]
-                return [(operation, payload(group))]
+                if len(pending) < len(group):
+                    return expand((operation, payload(pending)))
             return [job]
         while True:
             try:
@@ -594,8 +687,6 @@ class DetailedVideoGeneration:
                 if exc.code != "model_output_truncated" or not failed or failed[0] != "chapters" or len(failed[1]["chapters"]) < 2:
                     raise
                 atomic_json(self.path(*failed).with_suffix(".split.json"), {"reason": exc.code})
-                # 保留已完成章节；只缩小实际截断的批次，不改正文长度。
-                jobs = [failed, *[job for job in jobs if job != failed]]
         return [drafts[chapter["chapter_id"]] for chapter in chapters]
 
     def diagnostic(self, code, message, **details):
@@ -690,13 +781,9 @@ class DetailedVideoGeneration:
             tick = time.monotonic()
             try:
                 if stage == "planning":
-                    prepared = await self.take_next_outline()
-                    if prepared is None:
-                        outline = await self.planning()
-                    else:
-                        outline, self.prepared = prepared
+                    plan = await self.take_next_outline()
+                    outline, chapters = plan if plan is not None else await self.segment_plan()
                     self.outline_digest = digest(outline)
-                    chapters = self.assign(outline)
                     if preview:
                         self.outline_ready(outline["video_summary"])
                     elif self.range_end < self.duration and self.settings.llm_section_concurrency > 1:
@@ -732,7 +819,7 @@ class DetailedVideoGeneration:
                 raise AppError("model_input_budget", "视频主题导览汇总未收敛，已保存全部正文和成功检查点。")
         return (await self.pool([("overview", payload)]))[0]
 
-    # 按时间分段接续已保存记录，发布分段正文后再汇总整体导览。
+    # 按大纲请求容量接续已保存记录，发布分段正文后再汇总整体导览。
     async def run(self):
         self.request_slots = asyncio.Semaphore(self.settings.llm_section_concurrency)
         self.next_outline = None
@@ -756,6 +843,8 @@ class DetailedVideoGeneration:
         plan = SegmentPlan(all_evidence, self.duration)
         limit = self.settings.llm_input_text_limit
         base_overhead = outline_overhead(self.model, self.video_title)
+        if base_overhead >= limit:
+            raise AppError("model_input_budget", "提示词与补充要求未留下材料空间，请提高生成输入上限。")
         generation_key = digest(base)
         records, body, issues = [], [], []
         self.previous_chapter_outline = {}
@@ -806,8 +895,7 @@ class DetailedVideoGeneration:
                 following.range_end, following.chapter_offset + len(outline["chapters"]), outline_context(outline))
             if following.path("segment", description).exists():
                 return None
-            next_outline = await following.planning()
-            return next_outline, following.prepared
+            return await following.segment_plan()
 
         while next_start < self.duration:
             index = len(records) + 1

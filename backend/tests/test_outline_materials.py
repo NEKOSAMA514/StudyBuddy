@@ -8,8 +8,47 @@ from app.config import Settings
 from app.errors import AppError, TaskPaused
 from app.videos.detailed import DetailedVideoGeneration
 from app.videos.model import ModelClient
-from app.videos.segments import SEGMENT_SECONDS, outline_overhead
+from app.videos.segments import outline_overhead
 from .fakes import FakeModel, run_model, WRITING_STRATEGY
+
+
+def test_global_plan_restores_noncontiguous_assignment_after_body_failure(tmp_path, monkeypatch):
+    class Model(FakeModel):
+        fail_body = True
+
+        async def generate(self, operation, payload, validate):
+            if operation == "outline":
+                assert len(payload["evidence"]) == 3
+                chapter = {"core_question": "条件是什么？", "topics": ["初次解释与复盘"]}
+                return validate({"writing_strategy": WRITING_STRATEGY, "video_summary": "归并复盘内容",
+                    "chapters": [{**chapter, "title": "另一主题", "start_anchor_ids": ["S2"]},
+                                 {**chapter, "title": "首尾主题", "start_anchor_ids": ["S1", "S3"]}]})
+            if operation == "chapters" and self.fail_body:
+                raise AppError("model_network_error", "模拟正文失败")
+            return await super().generate(operation, payload, validate)
+
+    evidence = [{"kind": "speech", "id": f"s{i}", "start_seconds": t, "end_seconds": t + 1, "text": f"材料{i}"}
+                for i, t in enumerate((10, 3600, 7200))]
+    model = Model(Settings())
+
+    def flow():
+        return DetailedVideoGeneration("global", model, model.settings, tmp_path, evidence, 7205,
+            asyncio.Event(), lambda: None, lambda _: None, {})
+
+    with pytest.raises(AppError, match="模拟正文失败"):
+        asyncio.run(flow().run())
+    path, = tmp_path.glob("blocks-v6-plan-*.json")
+    saved = json.loads(path.read_text("utf-8"))
+    assert saved["outline"]["writing_strategy"] == WRITING_STRATEGY
+    assert [c["evidence_ids"] for c in saved["assignment"]] == [["E2"], ["E1", "E3"]]
+    assert saved["assignment"][1]["time_ranges"] == [
+        {"start_seconds": 10, "end_seconds": 3600}, {"start_seconds": 7200, "end_seconds": 7205}]
+    restored = flow()
+    monkeypatch.setattr(restored, "planning", lambda: pytest.fail("恢复时应复用完整规划检查点"))
+    model.fail_body = False
+    result = asyncio.run(restored.run())
+    assert result["total_segments"] == 1 and result["segment_guides"] == []
+    assert [c["evidence_ids"] for c in result["chapters"]] == [["s1"], ["s0", "s2"]]
 
 
 def test_outline_speech_and_frame_ids_restore_boundaries_after_repair(tmp_path, monkeypatch):
@@ -71,9 +110,10 @@ def test_outline_context_carries_every_previous_chapter_and_resumes(tmp_path, pa
             return await super().generate(operation, payload, validate)
 
     evidence = [{"id": f"original-{index}", "kind": "frame" if index % 2 else "speech",
-                 "start_seconds": seconds, "end_seconds": seconds, "text": f"原文{index}"}
-                for index, seconds in enumerate((0, SEGMENT_SECONDS - 1, SEGMENT_SECONDS, SEGMENT_SECONDS + 100))]
+                 "start_seconds": seconds, "end_seconds": seconds, "text": f"原文{index}" * 500}
+                for index, seconds in enumerate((0, 95, 100, 200))]
     model = Model(Settings())
+    model.settings.llm_input_text_limit = outline_overhead(model) + 3400
 
     def publish(_):
         nonlocal pause
@@ -81,7 +121,7 @@ def test_outline_context_carries_every_previous_chapter_and_resumes(tmp_path, pa
             pause = False
             raise TaskPaused()
 
-    coordinator = DetailedVideoGeneration("context", model, model.settings, tmp_path, evidence, SEGMENT_SECONDS + 600,
+    coordinator = DetailedVideoGeneration("context", model, model.settings, tmp_path, evidence, 250,
         asyncio.Event(), lambda: None, lambda _: None, {}, publish=publish)
     if pause:
         with pytest.raises(TaskPaused):
@@ -92,7 +132,7 @@ def test_outline_context_carries_every_previous_chapter_and_resumes(tmp_path, pa
         {"title": f"主题{index}", "core_question": f"问题{index}", "topics": [f"要点{index}"]} for index in range(2)]}
     assert [item["id"] for item in captured[1]["evidence"]] == ["S1", "F1"]
     assert "start_anchor_ids" not in json.dumps(captured[1]["context"])
-    assert bodies[2]["context"][0]["text"] == "原文1"
+    assert bodies[2]["context"][0]["text"] == evidence[1]["text"]
     assert bodies[2]["previous_chapter_outline"]["title"] == "主题1"
     assert [source for chapter in result["chapters"] for source in chapter["evidence_ids"]] == [item["id"] for item in evidence]
     calls = model.calls
@@ -107,7 +147,7 @@ def test_next_segment_counts_actual_previous_outline_without_extracting(tmp_path
             requests.append((operation, deepcopy(payload)))
             if operation == "outline":
                 self.calls += 1
-                return validate({"writing_strategy": "写作要求" * 200, "video_summary": "本段概要",
+                return validate({"writing_strategy": "写作要求" * 300, "video_summary": "本段概要",
                     "chapters": [{"title": "主题", "core_question": "核心问题", "topics": ["重要要点"],
                                   "start_anchor_ids": ["S1"]}]})
             return await super().generate(operation, payload, validate)
@@ -115,17 +155,16 @@ def test_next_segment_counts_actual_previous_outline_without_extracting(tmp_path
     model = Model(Settings())
     model.settings.llm_input_text_limit = outline_overhead(model) + 4500
     evidence = [{"id": f"original-{index}", "kind": "speech", "start_seconds": seconds,
-                 "end_seconds": seconds + 1, "text": "原" * (100 if seconds < SEGMENT_SECONDS else 1400)}
-                for index, seconds in enumerate((0, SEGMENT_SECONDS - 1, SEGMENT_SECONDS,
-                                                  SEGMENT_SECONDS + 100, SEGMENT_SECONDS + 200))]
-    coordinator = DetailedVideoGeneration("actual-budget", model, model.settings, tmp_path, evidence, SEGMENT_SECONDS + 600,
+                 "end_seconds": seconds + 1, "text": "原" * 1850}
+                for index, seconds in enumerate((0, 100, 200, 300))]
+    coordinator = DetailedVideoGeneration("actual-budget", model, model.settings, tmp_path, evidence, 400,
         asyncio.Event(), lambda: None, lambda _: None, {})
     result = asyncio.run(coordinator.run())
     outlines = [payload for operation, payload in requests if operation == "outline"]
     assert len(outlines) == 3 and all(operation != "extract" for operation, _ in requests)
     assert all(model.input_characters("outline", payload) + model.repair_input_reserve <= model.settings.llm_input_text_limit
                for payload in outlines)
-    assert [item["id"] for payload in outlines for item in payload["evidence"]] == [f"E{index}" for index in range(1, 6)]
+    assert [item["id"] for payload in outlines for item in payload["evidence"]] == [f"E{index}" for index in range(1, 5)]
     assert result["total_segments"] == result["completed_segments"] == 3
     assert len(json.loads(next(tmp_path.glob("blocks-v6-segments-*.json")).read_text("utf-8"))) == 3
     calls = model.calls
@@ -179,7 +218,7 @@ def test_next_outline_shares_slots_with_current_body_and_resumes_in_order(tmp_pa
         model = Model(Settings(llm_section_concurrency=1 if case == "serial" else 2))
         model.settings.llm_input_text_limit = outline_overhead(model) + 6000
         evidence = [{"id": str(i), "kind": "speech", "start_seconds": i * 100, "end_seconds": i * 100 + 1,
-                     "text": "字" * 2500} for i in range(3)]
+                     "text": "字" * size} for i, size in enumerate((2000, 2000, 3900))]
         flow = DetailedVideoGeneration("overlap", model, model.settings, tmp_path, evidence, 300, stop,
             lambda: None, lambda _: None, {}, publish=lambda note: published.append(note["completed_segments"]))
         task = asyncio.create_task(flow.run())

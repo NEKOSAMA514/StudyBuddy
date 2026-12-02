@@ -451,8 +451,7 @@ def make_generation(tmp_path, evidence=None, model_type=FakeModel, budget=24000)
     return coordinator, model, stages
 
 
-def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.videos.detailed.MAX_BATCH_CHAPTERS", 5)
+def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path):
     calls = []
     class Model(FakeModel):
         async def generate(self, operation, payload, validate):
@@ -470,13 +469,13 @@ def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path, monke
     coordinator, _, stages = make_generation(tmp_path, evidence, Model)
     result = asyncio.run(coordinator.run())
     batches = [payload["chapters"] for operation, payload in calls if operation == "chapters"]
-    assert list(map(len, batches)) == [5, 2]
+    assert list(map(len, batches)) == [7]
     assert all(set(payload) == {"video_summary", "chapters", "writing_strategy"} and payload["video_summary"] == "各主题导览初稿。"
                for operation, payload in calls if operation == "chapters")
     assert [chapter["topics"] for batch in batches for chapter in batch] == [["子话题"]] * 7
     assert [block["title"] for block in result["chapters"]] == [f"主题{i}" for i in range(7)]
     assert result["format_version"] == 6 and not {"sections", "points", "overall_summary"} & result.keys()
-    assert len(calls) == 4 and stages[-1] == "finalizing"
+    assert len(calls) == 3 and stages[-1] == "finalizing"
     overview = calls[-1][1]
     assert set(overview) == {"video_summaries"}
     assert overview["video_summaries"] == ["各主题导览初稿。"]

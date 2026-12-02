@@ -6,15 +6,16 @@ import pytest
 from app.config import Settings
 from app.db import Task
 from app.errors import AppError
-from app.analysis.budgets import OUTPUT_TOKENS, restore_task_budgets
+from app.analysis.budgets import OUTPUT_TOKENS, restore_task_budgets, video_body_limit
 from app.settings.model_store import load_settings
 from app.videos.model import ModelClient
 from app.documents.model import DocumentModelClient
 from app.settings.model_profiles import execution_settings
+from app.videos.analysis_service import AnalysisService
 from app.videos.detailed import DetailedVideoGeneration
 from app.videos.segments import split_segments
 from .conftest import upload
-from .fakes import FakeModel, FakeRecognizer
+from .fakes import FakeModel, FakeRecognizer, model_validator
 
 ROOT = "/api/v1/settings/model/profiles"
 OUTPUT = {key: 2000 + index * 100 for index, key in enumerate(OUTPUT_TOKENS)}
@@ -38,7 +39,24 @@ def test_profile_budgets_persist_and_do_not_bleed_between_profiles(client, app):
     assert client.get("/api/v1/settings/model").json()["output_tokens"] == OUTPUT_TOKENS
 
 
-@pytest.mark.parametrize("field", ["input_text_limit", *OUTPUT_TOKENS])
+def test_optional_video_body_budget_persists_clears_and_defaults_for_new_profiles(client, app):
+    field = "video_body_input_text_limit"
+    assert client.get(ROOT).json()["profiles"][0][field] is None
+    response = client.put(ROOT + "/default", json={"input_text_limit": 9000, field: 11000})
+    assert response.json()["profiles"][0][field] == 11000
+    saved = load_settings(Settings(data_dir=app.state.pipeline.get_settings().data_dir))
+    assert saved.llm_video_body_input_text_limit == 11000 and video_body_limit(saved) == 9000
+    response = client.post(ROOT, json={"name": "继承通用上限"})
+    assert response.status_code == 201 and response.json()["profiles"][-1][field] is None
+    response = client.put(ROOT + "/default", json={"model": "updated"})
+    assert response.json()["profiles"][0][field] == 11000
+    response = client.put(ROOT + "/default", json={field: None})
+    assert response.json()["profiles"][0][field] is None
+    loaded = load_settings(Settings(data_dir=saved.data_dir))
+    assert loaded.llm_video_body_input_text_limit is None and video_body_limit(loaded) == 9000
+
+
+@pytest.mark.parametrize("field", ["input_text_limit", "video_body_input_text_limit", *OUTPUT_TOKENS])
 @pytest.mark.parametrize("value", [0, -1, 1.5, True, "2000"])
 def test_budget_fields_require_positive_integers(client, field, value):
     body = {field: value} if field.endswith("text_limit") else {"output_tokens": {field: value}}
@@ -51,6 +69,68 @@ def test_task_budget_restore_uses_only_current_snapshot():
     assert restored.llm_input_text_limit == 7000 and restored.llm_output_tokens == OUTPUT_TOKENS
     with pytest.raises(KeyError):
         restore_task_budgets(initial, {"input_budget": 7000})
+
+
+@pytest.mark.parametrize("override,expected", [(None, 9000), (7000, 7000), (12000, 9000)])
+def test_only_detailed_video_config_freezes_effective_body_budget(override, expected):
+    from dataclasses import replace
+    from app.settings.model_profiles import task_model_config
+
+    initial = Settings(llm_input_text_limit=9000, llm_video_body_input_text_limit=override)
+    service = AnalysisService(lambda: initial, None, None)
+    config = service.task_config()
+    key = "llm_video_body_input_text_limit"
+    assert config[key] == expected
+    assert key not in service.task_config(replace(initial, note_style="concise"))
+    assert key not in task_model_config(initial)
+    current = replace(initial, llm_input_text_limit=13000, llm_video_body_input_text_limit=5000)
+    assert video_body_limit(execution_settings(current, config)) == expected
+    del config[key]
+    assert video_body_limit(execution_settings(current, config)) == 9000
+
+
+def test_postplanning_extract_repair_can_drop_answer_to_fit_body_budget(monkeypatch):
+    model = ModelClient(Settings(llm_input_text_limit=12000))
+    payload = {"writing_strategy": "按问题整理", "chapter": {"chapter_id": "C1"}}
+    base = model.input_characters("extract", payload)
+    model.settings.llm_video_body_input_text_limit = base + model.repair_input_reserve
+    requests = []
+
+    async def stage_request(operation, messages):
+        requests.append(messages)
+        return "无效答案" * 500 if len(requests) == 1 else '{"facts": [], "issues": []}'
+
+    monkeypatch.setattr(model, "stage_request", stage_request)
+    assert asyncio.run(model.generate("extract", payload, lambda value: value)) == {"facts": [], "issues": []}
+    first, repair = requests
+    assert repair[:-1] == first and repair[-1]["role"] == "user"
+    assert message_characters(repair) <= model.settings.llm_video_body_input_text_limit
+
+    model.settings.llm_video_body_input_text_limit = base - 10
+    requests.clear()
+    with pytest.raises(AppError) as error:
+        asyncio.run(model.generate("extract", payload, lambda value: value))
+    assert error.value.code == "model_input_budget" and not requests
+    payload.pop("writing_strategy")
+    assert model.input_characters("extract", payload) > model.settings.llm_video_body_input_text_limit
+    assert asyncio.run(model.generate("extract", payload, lambda value: value)) == {"facts": [], "issues": []}
+    assert requests[1][-2]["role"] == "assistant"
+
+
+def test_video_chapter_repair_respects_body_budget(monkeypatch):
+    model = ModelClient(Settings(llm_input_text_limit=12000))
+    payload = {"chapters": [{"chapter_id": "C1", "title": "主题"}]}
+    model.settings.llm_video_body_input_text_limit = model.input_characters("chapters", payload)
+    requests = []
+
+    async def stage_request(operation, messages):
+        requests.append(messages)
+        return "无效正文"
+
+    monkeypatch.setattr(model, "stage_request", stage_request)
+    with pytest.raises(AppError) as error:
+        asyncio.run(model.generate("chapters", payload, model_validator("chapters", lambda value: value)))
+    assert error.value.code == "model_input_budget" and len(requests) == 1
 
 
 @pytest.mark.parametrize("client_type", [ModelClient, DocumentModelClient], ids=["video", "document"])
@@ -117,13 +197,13 @@ def test_custom_budget_changes_segments_and_cache_keys(tmp_path):
 
 
 def test_queued_video_and_retry_use_snapshot_after_settings_change(client, app, video_file, monkeypatch):
-    assert client.put("/api/v1/settings/model", json={"token": "fake-budget", **VALUES}).status_code == 200
+    assert client.put("/api/v1/settings/model", json={"token": "fake-budget", **VALUES, "video_body_input_text_limit": 8500}).status_code == 200
     video = upload(client, video_file)
     captured = []
     class Model(FakeModel):
         def __init__(self, settings):
             super().__init__(settings)
-            captured.append((settings.llm_input_text_limit, settings.llm_input_text_limit, settings.llm_output_tokens))
+            captured.append((settings.llm_input_text_limit, video_body_limit(settings), settings.llm_output_tokens))
 
         async def generate(self, operation, payload, validate):
             if len(captured) == 1 and operation == "outline":
@@ -133,13 +213,13 @@ def test_queued_video_and_retry_use_snapshot_after_settings_change(client, app, 
     pipeline.model_factory, pipeline.recognizer_factory = Model, FakeRecognizer
     monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda source, target, media_info=None: target.write_bytes(b"audio"))
     task_id = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
-    client.put("/api/v1/settings/model", json={"input_text_limit": 20000, "output_tokens": OUTPUT_TOKENS})
+    client.put("/api/v1/settings/model", json={"input_text_limit": 20000, "video_body_input_text_limit": None, "output_tokens": OUTPUT_TOKENS})
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "failed"
     assert client.post(f"/api/v1/tasks/{task_id}/retry").status_code == 202
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
-    assert captured == [(9000, 9000, OUTPUT), (9000, 9000, OUTPUT)]
+    assert captured == [(9000, 8500, OUTPUT), (9000, 8500, OUTPUT)]
     with app.state.sessions() as session:
         assert session.get(Task, task_id).config["llm_output_tokens"] == OUTPUT
 

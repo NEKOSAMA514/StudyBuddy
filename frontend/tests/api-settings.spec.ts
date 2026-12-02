@@ -55,7 +55,7 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
   await page.getByLabel("API 地址", { exact: true }).fill("https://budget.invalid/v1");
   await page.getByLabel("模型 ID", { exact: true }).fill("budget-model");
   await page.getByText("高级设置", { exact: true }).click();
-  const inputs = { "生成输入上限（字符）": 22000 };
+  const inputs = { "生成输入上限（字符）": 22000, "详尽视频正文输入上限（字符）": 14000 };
   const outputs = { outline: 12000, extract: 13000, chapters: 14000, overview: 6000, issue_quotes: 15000, connection_test: 512 };
   const labels = ["章节规划", "信息提取", "正文生成（详尽／简洁）", "整体概览", "存疑引文修正", "连接测试"];
   for (const [label, value] of Object.entries(inputs)) await page.getByLabel(label, { exact: true }).fill(String(value));
@@ -65,6 +65,7 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
   const stored = (await (await request.get(root)).json()).profiles.at(-1);
   expect(stored).not.toHaveProperty("outline_text_limit");
   expect(stored.input_text_limit).toBe(22000);
+  expect(stored.video_body_input_text_limit).toBe(14000);
   expect(stored.output_tokens).toEqual(outputs);
   await page.reload();
   await page.getByRole("button", { name: /自定义预算/ }).click();
@@ -83,8 +84,14 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
   }
+  const bodyLimit = page.getByLabel("详尽视频正文输入上限（字符）", { exact: true });
+  await bodyLimit.fill("");
+  await page.getByRole("button", { name: "保存配置", exact: true }).click();
+  await expect(page.locator(".notice[role='status']")).toContainText("配置已保存");
+  expect((await (await request.get(root)).json()).profiles.at(-1).video_body_input_text_limit).toBeNull();
   await page.getByRole("button", { name: "添加配置", exact: true }).click();
   await expect(page.getByLabel("生成输入上限（字符）", { exact: true })).toHaveValue("25000");
+  await expect(bodyLimit).toHaveValue("");
   await expect(page.getByLabel("正文生成（详尽／简洁）输出上限", { exact: true })).toHaveValue("32768");
   await expect(page.getByLabel("整体概览输出上限", { exact: true })).toHaveValue("16384");
   await expect(page.getByLabel("连接测试输出上限", { exact: true })).toHaveValue("1024");

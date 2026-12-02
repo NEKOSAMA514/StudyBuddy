@@ -1,6 +1,7 @@
 """视频专用请求消息与材料预算计量。"""
 import json
 from ..analysis.llm import ModelClient as BaseModelClient
+from ..analysis.budgets import video_request_limit
 from ..analysis.concise_prompt import concise_messages
 from ..util.json_io import atomic_json
 from .prompts import (SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_RULES,
@@ -16,6 +17,9 @@ class ModelClient(BaseModelClient):
     missing_key_message = "本地识别已保留。请打开「模型设置」填写当前 API 的密钥，再重试任务。"
     repair_input_reserve = 512
     material_dir = None
+
+    def input_limit(self, operation, payload):
+        return video_request_limit(self.settings, operation, payload)
 
     def messages(self, operation, payload):
         range_instruction = ""

@@ -47,6 +47,9 @@ class ModelClient:
     def input_characters(self, operation, payload):
         return message_characters(self.messages(operation, payload))
 
+    def input_limit(self, operation, payload):
+        return self.settings.llm_input_text_limit
+
     def __init__(self, settings):
         self.settings = settings
         self.calls = 0
@@ -336,6 +339,9 @@ class ModelClient:
         if operation == "chapters":
             return await self.generate_chapters(payload, validate)
         messages = self.messages(operation, payload)
+        limit = self.input_limit(operation, payload)
+        if limit < self.settings.llm_input_text_limit and message_characters(messages) > limit:
+            raise AppError("model_input_budget", "正文提取请求超过输入预算，成功检查点已保留。")
         for repair in range(2):
             self.check_stop()
             if activity_context.get() is not None:
@@ -349,16 +355,14 @@ class ModelClient:
                     raise AppError("invalid_model_output", "模型结构无效，修正一次后仍失败。") from exc
                 self.validation_diagnostic(operation, payload, exc)
                 messages = self._repair_messages(operation, payload, messages, content, exc)
-                size = message_characters(messages)
-                limit = self.settings.llm_input_text_limit
-                if size > limit:
+                if message_characters(messages) > limit:
                     raise AppError("model_input_budget", "结构修正请求超过输入预算，成功检查点已保留。") from exc
 
     def _repair_messages(self, operation, payload, messages, content, error):
         prefix, description = "上次输出未通过校验：", str(error)
         instruction = self._repair_instruction(prefix, description, "。只修正上述结构或真实来源错误，返回符合Schema的完整JSON。")
         repair = [*messages, {"role": "assistant", "content": content}, {"role": "user", "content": instruction}]
-        if self.repair_input_reserve and message_characters(repair) > self.settings.llm_input_text_limit:
+        if self.repair_input_reserve and message_characters(repair) > self.input_limit(operation, payload):
             instruction = self._repair_instruction(prefix, description, "。根据本次材料重新生成符合Schema的完整JSON，并纠正上述问题。")
             return [*messages, {"role": "user", "content": instruction}]
         return repair
@@ -407,6 +411,7 @@ class ModelClient:
             raise TypeError("chapters requires ChapterCallbacks")
         accepted, problems = {}, []
         expected = [item["chapter_id"] for item in payload["chapters"]]
+        limit = self.input_limit("chapters", payload)
         for repair in range(2):
             self.check_stop()
             if activity_context.get() is not None:
@@ -418,8 +423,10 @@ class ModelClient:
                 instruction = self._repair_instruction("只重写本次输入中尚未完成的章节，保持chapter/summary标记。错误：",
                                                        json.dumps(problems, ensure_ascii=False))
                 messages.append({"role": "user", "content": instruction})
-                if message_characters(messages) > self.settings.llm_input_text_limit:
+                if message_characters(messages) > limit:
                     raise AppError("model_input_budget", "章节修正请求超过输入预算，已保存成功章节。")
+            elif limit < self.settings.llm_input_text_limit and message_characters(messages) > limit:
+                raise AppError("model_input_budget", "正文生成请求超过输入预算，已保存成功章节。")
             content = await self.stage_request("chapters", messages)
             problems = []
             acknowledgements = []

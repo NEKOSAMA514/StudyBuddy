@@ -11,8 +11,19 @@ OUTPUT_TOKENS = {"outline": 32768, "extract": 32768,
 # 文档小章节合批时预留的输出空间，不限制正文实际长度。
 OUTPUT_BUDGET_RATIO = 0.8
 
-# 每批最多合并的章节数。
+# 文档正文每批最多合并的章节数。
 MAX_BATCH_CHAPTERS = 5
+
+
+def video_body_limit(settings):
+    override = settings.llm_video_body_input_text_limit
+    return settings.llm_input_text_limit if override is None else min(override, settings.llm_input_text_limit)
+
+
+def video_request_limit(settings, operation, payload):
+    if operation == "chapters" or (operation == "extract" and "writing_strategy" in payload):
+        return video_body_limit(settings)
+    return settings.llm_input_text_limit
 
 
 def task_budgets(settings):
@@ -25,6 +36,7 @@ def restore_task_budgets(settings, config):
     from dataclasses import replace
     return replace(settings,
                    llm_input_text_limit=config["llm_input_text_limit"],
+                   llm_video_body_input_text_limit=config.get("llm_video_body_input_text_limit"),
                    llm_output_tokens=dict(config.get("llm_output_tokens", OUTPUT_TOKENS)))
 
 

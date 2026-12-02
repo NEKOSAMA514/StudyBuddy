@@ -8,7 +8,7 @@ import pytest
 
 from app.videos.detailed import DetailedVideoGeneration
 from app.errors import TaskPaused
-from app.videos.segments import SEGMENT_SECONDS, split_segments, preceding_context, outline_overhead
+from app.videos.segments import SegmentPlan, split_segments, preceding_context, outline_overhead
 from app.analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT
 from app.videos.notes import notes_text, notes_markdown
 from app.videos.pipeline import Pipeline
@@ -22,9 +22,13 @@ from .conftest import upload
 from .fakes import FakeModel, FakeRecognizer, WRITING_STRATEGY
 
 
+SOURCE_INTERVAL = 1800
+
+
 def sources(count=3):
-    return [{"id": f"s{i}", "kind": "speech", "start_seconds": i * SEGMENT_SECONDS,
-             "end_seconds": i * SEGMENT_SECONDS + 10, "text": f"第{i}段的新增内容。"} for i in range(count)]
+    return [{"id": f"s{i}", "kind": "speech", "start_seconds": i * SOURCE_INTERVAL,
+             "end_seconds": i * SOURCE_INTERVAL + 10, "text": f"第{i}段的新增内容。" + "原" * 11500}
+            for i in range(count)]
 
 
 class RecordingModel(FakeModel):
@@ -41,13 +45,13 @@ def flow(tmp_path, evidence=None, model_type=RecordingModel, **kwargs):
     model = model_type(Settings(llm_input_text_limit=24000, llm_section_concurrency=4))
     snapshots, progress = [], []
     coordinator = DetailedVideoGeneration("segments-test", model, model.settings, tmp_path, evidence or sources(),
-        kwargs.pop("duration", 3 * SEGMENT_SECONDS), asyncio.Event(), lambda: None, lambda stage: None, {},
+        kwargs.pop("duration", 3 * SOURCE_INTERVAL), asyncio.Event(), lambda: None, lambda stage: None, {},
         publish=lambda value: snapshots.append(deepcopy(value)), segment_update=lambda value: progress.append(deepcopy(value)), **kwargs)
     return coordinator, model, snapshots, progress
 
 
-@pytest.mark.parametrize("seconds,characters,segmented", [(1800, DEFAULT_INPUT_TEXT_LIMIT, False), (1801, DEFAULT_INPUT_TEXT_LIMIT, True),
-    (1800, DEFAULT_INPUT_TEXT_LIMIT + 1, True), (1799, DEFAULT_INPUT_TEXT_LIMIT - 1, False)])
+@pytest.mark.parametrize("seconds,characters,segmented", [(1800, DEFAULT_INPUT_TEXT_LIMIT, False), (7200, DEFAULT_INPUT_TEXT_LIMIT, False),
+    (1800, DEFAULT_INPUT_TEXT_LIMIT + 1, True), (7200, DEFAULT_INPUT_TEXT_LIMIT - 1, False)])
 def test_segment_trigger_boundaries(seconds, characters, segmented):
     evidence = sources(2)
     evidence[1].update(kind="frame", start_seconds=600, end_seconds=601)
@@ -55,6 +59,7 @@ def test_segment_trigger_boundaries(seconds, characters, segmented):
     evidence[1]["text"] = "乙\r\n" + "乙" * (characters - characters // 2 - 2)
     actual, parts = split_segments(evidence, seconds)
     assert actual is segmented
+    assert len(parts) == (2 if segmented else 1)
     assert [item["id"] for part in parts for item in part["primary"]] == ["s0", "s1"]
     assert parts[0]["start_seconds"] == 0 and parts[-1]["end_seconds"] == seconds
 
@@ -85,7 +90,7 @@ def test_repeated_ocr_is_cleaned_before_segmentation_and_preserves_chemical_chan
     assert evidence == original
     calls = model.calls
     assert asyncio.run(coordinator.run()) == result and model.calls == calls
-    assert split_segments(coordinator.evidence, SEGMENT_SECONDS + 1)[0]
+    assert not split_segments(coordinator.evidence, 7200)[0]
 
 
 def test_unique_ocr_still_counts_towards_segment_budget():
@@ -116,10 +121,60 @@ def test_segment_estimate_leaves_full_budget_for_later_material_without_previous
 def test_same_time_records_stay_together_and_silence_has_no_empty_request():
     evidence = sources(2)
     evidence[1].update(start_seconds=3000, end_seconds=3010)
-    evidence.insert(1, {**evidence[0], "id": "frame", "kind": "frame", "end_seconds": 0})
-    _, parts = split_segments(evidence, 7200)
+    evidence.insert(1, {**evidence[0], "id": "frame", "kind": "frame", "end_seconds": 0, "text": "同一时刻画面"})
+    _, parts = split_segments(evidence, 7200, limit=18000)
     assert [[i["id"] for i in part["primary"]] for part in parts] == [["s0", "frame"], ["s1"]]
     assert [(part["start_seconds"], part["end_seconds"]) for part in parts] == [(0, 3000), (3000, 7200)]
+
+
+def test_segments_balance_evidence_counted_in_characters():
+    evidence = [{**item, "text": "原" * 30} for item in sources(6)]
+    segmented, parts = split_segments(evidence, 12000, limit=150)
+    assert segmented
+    assert [part["primary"] for part in parts] == [evidence[:3], evidence[3:]]
+
+
+def test_minimum_count_respects_first_and_later_capacity_and_atomic_records():
+    evidence = [{**item, "text": "原" * size} for item, size in zip(sources(5), (4, 1, 7, 4, 4))]
+    _, ranges = SegmentPlan(evidence, 9000).ranges(0, 10, 12)
+    assert [(left, right) for _, _, left, right in ranges] == [(0, 2), (2, 3), (3, 5)]
+    _, ranges = SegmentPlan(evidence, 9000).ranges(0, 10, 15)
+    assert [(left, right) for _, _, left, right in ranges] == [(0, 2), (2, 5)]
+
+
+def test_pause_near_average_is_preferred_over_the_most_even_cut():
+    evidence = [{"id": str(i), "kind": kind, "start_seconds": start, "end_seconds": end, "text": "原" * size}
+                for i, (kind, start, end, size) in enumerate([
+                    ("speech", 0, 9, 45), ("speech", 10, 12, 5), ("frame", 14, 14, 5), ("speech", 150, 151, 45)])]
+    _, parts = split_segments(evidence, 180, limit=60)
+    assert [part["primary"] for part in parts] == [evidence[:3], evidence[3:]]
+
+
+@pytest.mark.parametrize("linked", [(("speech", 10, 12), ("frame", 11, 11)),
+                                    (("frame", 10, 10), ("speech", 11, 14))])
+def test_outline_keeps_associated_speech_and_frame_together_across_timestamps(linked):
+    evidence = [{"id": str(i), "kind": kind, "start_seconds": start, "end_seconds": end, "text": "原" * size}
+                for i, ((kind, start, end), size) in enumerate(zip(
+                    [("speech", 0, 5), *linked, ("speech", 150, 151)], [40, 10, 20, 30]))]
+    _, parts = split_segments(evidence, 180, limit=60)
+    assert [part["primary"] for part in parts] == [evidence[:1], evidence[1:]]
+
+
+def test_overlapping_links_keep_interleaved_records_in_one_oversized_group():
+    evidence = [{"id": str(i), "kind": kind, "start_seconds": start, "end_seconds": end, "text": "原" * size}
+                for i, (kind, start, end, size) in enumerate([
+                    ("speech", 0, 1, 2), ("speech", 10, 30, 10), ("speech", 13, 15, 10),
+                    ("frame", 14, 14, 10), ("frame", 22, 22, 10), ("speech", 100, 101, 2)])]
+    _, parts = split_segments(evidence, 180, limit=30)
+    assert [part["primary"] for part in parts] == [evidence[:1], evidence[1:5], evidence[5:]]
+
+
+def test_oversized_same_time_group_is_isolated_without_splitting_records():
+    first, later = ({**item, "text": "前后"} for item in sources(2))
+    speech, frame = ({"id": kind, "kind": kind, "start_seconds": 30, "end_seconds": 35, "text": "原" * 16}
+                     for kind in ("speech", "frame"))
+    _, parts = split_segments([first, speech, frame, later], 4000, limit=30)
+    assert [part["primary"] for part in parts] == [[first], [speech, frame], [later]]
 
 
 def test_dense_material_estimates_outline_without_raw_minute_context(small_outline_budget):
@@ -191,8 +246,8 @@ def test_chapter_context_and_previous_outline_are_separate_from_primary_and_anch
 
 def test_minute_context_and_previous_outline_cross_segments_without_owning_old_evidence(tmp_path):
     evidence = [{"id": f"s{i}", "kind": "speech", "start_seconds": seconds,
-                 "end_seconds": seconds + 1, "text": f"原始证据{i}"}
-                for i, seconds in enumerate([0, 1739, 1740, 1799, 1800])]
+                 "end_seconds": seconds + 1, "text": f"原始证据{i}" + "原" * size}
+                for i, (seconds, size) in enumerate([(0, 6000), (1739, 50), (1740, 50), (1799, 4500), (1800, 16000)])]
     coordinator, model, snapshots, _ = flow(tmp_path, evidence, duration=2400)
     before = deepcopy(evidence)
     result = asyncio.run(coordinator.run())
@@ -242,8 +297,8 @@ def test_extraction_batches_use_their_own_minute_context_and_keep_previous_outli
     assert fragments == {"E3": "甲" * 3000, "E4": "乙" * 3000}
 
 
-@pytest.mark.parametrize("large_record", [0, 1])
-def test_oversized_single_record_is_extracted_inside_its_segment_without_loss(tmp_path, small_outline_budget, large_record):
+@pytest.mark.parametrize("count,large_record", [(1, 0), (2, 0), (2, 1)])
+def test_oversized_single_record_is_extracted_inside_its_segment_without_loss(tmp_path, small_outline_budget, count, large_record):
     class Model(RecordingModel):
         async def generate(self, operation, payload, validate):
             if operation == "extract":
@@ -251,7 +306,7 @@ def test_oversized_single_record_is_extracted_inside_its_segment_without_loss(tm
                 self.calls += 1
                 return validate({"facts": [{"text": "提取的重要解释与结论。"}], "issues": []})
             return await super().generate(operation, payload, validate)
-    evidence = sources(2)
+    evidence = sources(count)
     evidence[large_record]["text"] = "完整原文" * 5000 + "末尾条件"
     coordinator, model, snapshots, _ = flow(tmp_path, evidence, Model, duration=2400)
     model.settings.llm_input_text_limit = 15000
@@ -260,9 +315,10 @@ def test_oversized_single_record_is_extracted_inside_its_segment_without_loss(tm
                  for item in payload["chapter"]["primary"]]
     assert "".join(fragments) == evidence[large_record]["text"]
     bodies = [chapter for op, payload in model.inputs if op == "chapters" for chapter in payload["chapters"]]
-    assert "facts" in bodies[large_record] and "facts" not in bodies[1 - large_record]
-    assert [chapter["evidence_ids"] for chapter in result["chapters"]] == [["s0"], ["s1"]]
-    assert len(snapshots) == 2
+    assert [index for index, chapter in enumerate(bodies) if "facts" in chapter] == [large_record]
+    assert [chapter["evidence_ids"] for chapter in result["chapters"]] == [[item["id"]] for item in evidence]
+    assert len(snapshots) == count
+    assert len(result["segment_guides"]) == (count if count > 1 else 0)
     outline_inputs = [payload for op, payload in model.inputs if op == "outline"]
     assert all(model.input_characters("outline", payload) <= 15000 for payload in outline_inputs)
     assert all(op in {"outline", "extract", "chapters", "overview"} for op, _ in model.inputs)
@@ -320,7 +376,7 @@ def test_segments_publish_sequentially_share_body_flow_and_finish_with_one_overv
 
 
 def test_short_video_does_not_duplicate_its_overview_as_segment_guide(tmp_path):
-    coordinator, model, _, _ = flow(tmp_path, sources(1), duration=SEGMENT_SECONDS)
+    coordinator, model, _, _ = flow(tmp_path, sources(1), duration=SOURCE_INTERVAL)
     result = asyncio.run(coordinator.run())
     assert result["segment_guides"] == []
     assert [op for op, _ in model.inputs] == ["outline", "chapters", "overview"]
@@ -354,7 +410,7 @@ def test_short_outline_preview_is_published_before_body_and_restored_from_cache(
                 assert previews == ["视频介绍 TCP 慢启动与拥塞窗口增长。"]
                 assert list(tmp_path.glob("blocks-v6-outline-*.json"))
             return await super().generate(operation, payload, validate)
-    coordinator, model, _, _ = flow(tmp_path, sources(1), Model, duration=SEGMENT_SECONDS,
+    coordinator, model, _, _ = flow(tmp_path, sources(1), Model, duration=SOURCE_INTERVAL,
                                     outline_ready=previews.append)
     asyncio.run(coordinator.run())
     assert previews == ["视频介绍 TCP 慢启动与拥塞窗口增长。"]
@@ -437,14 +493,14 @@ def test_overview_failure_retries_only_overview_and_keeps_exportable_body(tmp_pa
         asyncio.run(coordinator.run())
     prefix = snapshots[-1]
     for export in (notes_text, notes_markdown):
-        assert "未完成笔记" in export("长视频", 3 * SEGMENT_SECONDS, prefix)
-        assert "3/3" in export("长视频", 3 * SEGMENT_SECONDS, prefix)
+        assert "未完成笔记" in export("长视频", 3 * SOURCE_INTERVAL, prefix)
+        assert "3/3" in export("长视频", 3 * SOURCE_INTERVAL, prefix)
     calls = model.calls
     model.fail = False
     result = asyncio.run(coordinator.run())
     assert model.calls == calls + 1 and result["chapters"] == prefix["chapters"]
     assert result["segment_guides"] == prefix["segment_guides"]
-    assert "未完成笔记" not in notes_text("长视频", 3 * SEGMENT_SECONDS, result)
+    assert "未完成笔记" not in notes_text("长视频", 3 * SOURCE_INTERVAL, result)
 
 
 def test_failed_segment_keeps_prefix_and_reuses_completed_chapter_checkpoints(tmp_path):
@@ -464,12 +520,12 @@ def test_failed_segment_keeps_prefix_and_reuses_completed_chapter_checkpoints(tm
                 await asyncio.sleep(0)
                 raise AppError("invalid_model_output", "模拟章节失败")
             return await super().generate(operation, payload, validate)
-    evidence = sources(2) + [{"id": "s2", "kind": "speech", "start_seconds": SEGMENT_SECONDS + 100,
-                             "end_seconds": SEGMENT_SECONDS + 110, "text": "第三章"}]
+    evidence = sources(2) + [{"id": "s2", "kind": "speech", "start_seconds": SOURCE_INTERVAL + 100,
+                             "end_seconds": SOURCE_INTERVAL + 110, "text": "第三章" + "原" * 5500}]
     coordinator, model, snapshots, _ = flow(tmp_path, evidence, Model, duration=2400)
     with pytest.raises(AppError):
         asyncio.run(coordinator.run())
-    assert len(snapshots) == 1 and snapshots[0]["covered_until_seconds"] == SEGMENT_SECONDS
+    assert len(snapshots) == 1 and snapshots[0]["covered_until_seconds"] == SOURCE_INTERVAL
     completed = [p for op, p in model.inputs if op == "chapters" and p["chapters"][0]["chapter_id"] == "C2"]
     assert len(completed) == 1
     model.fail = False
@@ -503,8 +559,9 @@ def test_four_inflight_requests_cancel_within_two_seconds_and_resume_saved_prefi
                     cancelled.append(payload["chapters"][0]["chapter_id"])
                     raise
             return await super().generate(operation, payload, validate)
-    evidence = sources(1) + [{"id": f"s{i + 1}", "kind": "speech", "start_seconds": SEGMENT_SECONDS + i * 10,
-                              "end_seconds": SEGMENT_SECONDS + i * 10 + 1, "text": "后续内容"} for i in range(4)]
+    evidence = sources(1) + [{"id": f"s{i + 1}", "kind": "speech", "start_seconds": SOURCE_INTERVAL + i * 10,
+                              "end_seconds": SOURCE_INTERVAL + i * 10 + 1, "text": "后续内容" + "原" * size}
+                             for i, size in enumerate((10500, 1250, 1250, 1250))]
     coordinator, model, snapshots, _ = flow(tmp_path, evidence, Model, duration=2400)
     async def run():
         task = asyncio.create_task(coordinator.run())
@@ -591,7 +648,7 @@ def test_pipeline_publishes_prefix_before_next_segment_and_retry_freezes_setting
                 assert public["notes_revision"] == 1
                 assert public["segment_progress"]["completed"] == 1
                 note = client.get(f"/api/v1/analyses/{identifier}").json()
-                assert len(note["chapters"]) == 1 and note["covered_until_seconds"] == SEGMENT_SECONDS
+                assert len(note["chapters"]) == 1 and note["covered_until_seconds"] == SOURCE_INTERVAL
                 assert note["segment_guides"][0]["first_chapter_id"] == "C1"
                 raise AppError("model_network_error", "模拟第二段正文失败")
             return await super().generate(operation, payload, validate)

@@ -13,13 +13,13 @@ from app.videos.detailed import DetailedVideoGeneration
 from app.errors import TaskPaused
 from app.videos.model import ModelClient
 from app.videos.schemas import Outline
-from app.videos.segments import SEGMENT_SECONDS
 from .fakes import model_content, outline_result
 
 
 STRATEGIES = ("先解释条件和推导，再用示例说明适用边界。", "按操作顺序整理步骤、结果和遇到的例外。")
 SUMMARIES = ("第一段讨论条件与推导。", "第二段讨论操作与例外。")
 SOURCE_TEXT = "原文条件与过程。"
+SEGMENT_TEXT = SOURCE_TEXT * 900
 
 
 @asynccontextmanager
@@ -27,8 +27,8 @@ async def video_flow(folder, texts=(SOURCE_TEXT,), strategies=STRATEGIES, repair
     calls, snapshots = [], []
     settings = Settings(llm_key="fake-writing-strategy", llm_stream=False, llm_input_text_limit=12000,
                         llm_section_concurrency=concurrency)
-    evidence = [{"id": f"s{i}", "kind": "speech", "start_seconds": i * SEGMENT_SECONDS,
-                 "end_seconds": i * SEGMENT_SECONDS + 10, "text": text} for i, text in enumerate(texts)]
+    evidence = [{"id": f"s{i}", "kind": "speech", "start_seconds": i * 100,
+                 "end_seconds": i * 100 + 10, "text": text} for i, text in enumerate(texts)]
     original = deepcopy(evidence)
 
     async def respond(request):
@@ -62,7 +62,7 @@ async def video_flow(folder, texts=(SOURCE_TEXT,), strategies=STRATEGIES, repair
         model.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
 
         def coordinator():
-            return DetailedVideoGeneration("strategy-test", model, settings, folder, evidence, len(texts) * SEGMENT_SECONDS,
+            return DetailedVideoGeneration("strategy-test", model, settings, folder, evidence, len(texts) * 100,
                                   asyncio.Event(), lambda: None, lambda _: None, {},
                                   publish=lambda result: snapshots.append(deepcopy(result)), video_title="测试视频")
         yield coordinator, model, calls, snapshots
@@ -72,7 +72,7 @@ async def video_flow(folder, texts=(SOURCE_TEXT,), strategies=STRATEGIES, repair
 @pytest.mark.parametrize("segments", [1, 2])
 def test_video_writing_strategy_follows_its_segment(tmp_path, segments):
     async def run():
-        async with video_flow(tmp_path, texts=(SOURCE_TEXT,) * segments) as (make, _, calls, snapshots):
+        async with video_flow(tmp_path, texts=(SEGMENT_TEXT,) * segments) as (make, _, calls, snapshots):
             result = await make().run()
             operations = [op for op, _, _ in calls]
             assert operations[0] == "outline" and operations.count("outline") == segments
@@ -105,7 +105,7 @@ def test_video_writing_strategy_follows_its_segment(tmp_path, segments):
 @pytest.mark.parametrize("concurrency", [1, 2])
 def test_partial_video_resume_restores_strategies_without_replanning_finished_segment(tmp_path, concurrency):
     async def run():
-        async with video_flow(tmp_path, texts=(SOURCE_TEXT, SOURCE_TEXT), concurrency=concurrency) as (make, _, calls, snapshots):
+        async with video_flow(tmp_path, texts=(SEGMENT_TEXT, SEGMENT_TEXT), concurrency=concurrency) as (make, _, calls, snapshots):
             first = make()
             publish = first.publish
             def stop_after_segment(value):
@@ -135,7 +135,7 @@ def test_partial_video_resume_restores_strategies_without_replanning_finished_se
 @pytest.mark.parametrize(("segment", "before_outline"), [(0, True), (1, True), (1, False)])
 def test_video_extraction_uses_only_its_own_planned_strategy(tmp_path, segment, before_outline):
     async def run():
-        texts = [SOURCE_TEXT, SOURCE_TEXT]
+        texts = [SEGMENT_TEXT, SEGMENT_TEXT]
         texts[segment] = "原文条件。" * (6000 if before_outline else 1500)
         strategies = STRATEGIES if before_outline else (STRATEGIES[0], STRATEGIES[1] * 240)
         async with video_flow(tmp_path, texts=texts, strategies=strategies, repair_quotes=False) as (make, model, calls, _):

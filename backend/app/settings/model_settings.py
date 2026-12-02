@@ -30,6 +30,7 @@ class ModelSettingsInput(BaseModel):
     section_concurrency: int | None = Field(default=None, ge=1, le=4, strict=True)
     request_interval_seconds: int | None = Field(default=None, ge=1, le=60, strict=True)
     input_text_limit: int | None = Field(default=None, ge=1, strict=True)
+    video_body_input_text_limit: int | None = Field(default=None, ge=1, strict=True)
     output_tokens: OutputTokensInput | None = None
     summary_prompt: str | None = Field(default=None, max_length=10000)
     note_style: Literal["concise", "detailed"] | None = None
@@ -65,6 +66,8 @@ def candidate(settings, value):
                    llm_section_concurrency=value.section_concurrency if value.section_concurrency is not None else settings.llm_section_concurrency,
                    llm_request_interval_seconds=value.request_interval_seconds if value.request_interval_seconds is not None else settings.llm_request_interval_seconds,
                    llm_input_text_limit=value.input_text_limit if value.input_text_limit is not None else settings.llm_input_text_limit,
+                   llm_video_body_input_text_limit=(value.video_body_input_text_limit if "video_body_input_text_limit" in value.model_fields_set
+                                                    else settings.llm_video_body_input_text_limit),
                    llm_output_tokens=value.output_tokens.model_dump() if value.output_tokens is not None else dict(settings.llm_output_tokens),
                    summary_prompt=value.summary_prompt if value.summary_prompt is not None else settings.summary_prompt,
                    note_style=value.note_style if value.note_style is not None else settings.note_style)
@@ -79,5 +82,6 @@ def public_settings(settings):
             "section_concurrency": settings.llm_section_concurrency,
             "request_interval_seconds": settings.llm_request_interval_seconds,
             "input_text_limit": settings.llm_input_text_limit, "note_style": settings.note_style,
+            "video_body_input_text_limit": settings.llm_video_body_input_text_limit,
             "output_tokens": dict(settings.llm_output_tokens),
             "summary_prompt": settings.summary_prompt, "default_summary_prompt": DEFAULT_SUMMARY_PROMPT}
