@@ -127,7 +127,7 @@ class DetailedVideoGeneration:
     def batches(self, operation, items, payload, reserve=0):
         """只在证据/信息边界拆分；单条过长时分片，原始 ID 和全文仍保留。"""
         if not self.fits(operation, payload([]), reserve):
-            raise AppError("model_input_budget", "章节大纲与上下文超过输入预算，请在 API 配置的高级设置中增大输入上限。")
+            raise AppError("model_input_budget", "章节大纲与上下文超过输入预算，请在「笔记风格」的「高级生成设置」中提高相应预算。")
         groups, batch = [], []
         for item in items:
             remaining = dict(item)
@@ -142,7 +142,7 @@ class DetailedVideoGeneration:
                     else:
                         high = middle - 1
                 if not low:
-                    raise AppError("model_input_budget", "章节大纲与上下文没有留出材料空间，请在 API 配置的高级设置中增大输入上限。")
+                    raise AppError("model_input_budget", "章节大纲与上下文没有留出材料空间，请在「笔记风格」的「高级生成设置」中提高相应预算。")
                 if operation == "overview":
                     for separator in ("\n\n", "\n", "。", "！", "？", ". "):
                         boundary = text.rfind(separator, low // 2, low)

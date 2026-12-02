@@ -150,7 +150,7 @@ for (const kind of ["video", "document"] as const) {
   });
 }
 
-test("风格默认值保存、清空补充要求保留选择，统一输入仅一个字段", async ({ page, request }) => {
+test("风格默认值保存、清空补充要求保留选择，简洁输入预算仅一个字段", async ({ page, request }) => {
   await page.goto("/#settings");
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
   await expect(page.getByLabel("默认笔记风格")).toHaveValue("detailed");
@@ -169,12 +169,14 @@ test("风格默认值保存、清空补充要求保留选择，统一输入仅�
   await page.reload();
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
   await expect(page.getByLabel("默认笔记风格")).toHaveValue("concise");
-  await page.getByRole("tab", { name: "API设置", exact: true }).click();
-  await page.getByText("高级设置", { exact: true }).click();
-  await expect(page.getByLabel("生成输入上限（字符）", { exact: true })).toHaveCount(1);
-  await expect(page.getByLabel("章节规划输入上限", { exact: true })).toHaveCount(0);
-  await page.getByLabel("生成输入上限（字符）", { exact: true }).fill("18000");
-  await page.getByRole("button", { name: "保存配置", exact: true }).click();
+  await page.getByText("高级生成设置", { exact: true }).click();
+  const inputBudget = page.getByLabel("生成输入预算（字符）", { exact: true });
+  await expect(inputBudget).toHaveCount(1);
+  await expect(page.getByLabel("大纲规划预算（字符）", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("正文合批预算（字符）", { exact: true })).toHaveCount(0);
+  await inputBudget.fill("18000");
+  await page.getByRole("button", { name: "保存本组预算", exact: true }).click();
+  await expect(page.getByText("生成预算保存成功。", { exact: true })).toBeVisible();
   await expect.poll(async () => (await (await request.get("/api/v1/settings/model")).json()).input_text_limit).toBe(18000);
 });
 

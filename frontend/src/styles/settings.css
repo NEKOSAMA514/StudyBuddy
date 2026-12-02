@@ -27,6 +27,8 @@
 .api-budget legend { font-size: 13px; }
 .api-budget small { display: block; margin-top: 8px; }
 .api-advanced label:not(.setting-check) { display: block; margin-top: 16px; font-size: 12px; }
+.api-advanced .prompt-heading { margin-top: 16px; }
+.api-advanced .prompt-heading label { margin: 0; }
 .file-edit-dialog {
   width: min(420px, calc(100vw - 40px));
   border: 1px solid var(--border, #e5e5e5);

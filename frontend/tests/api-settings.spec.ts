@@ -48,6 +48,7 @@ test("专属地址保存后仍识别服务商，共用地址的预设可按默�
 });
 
 test("每组配置保存输入与各阶段输出上限，刷新保留且新配置恢复默认", async ({ page, request }) => {
+  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "" } });
   await page.goto("/#settings");
   await page.getByRole("button", { name: "添加配置", exact: true }).click();
   await page.getByLabel("配置名称", { exact: true }).fill("自定义预算");
@@ -55,13 +56,30 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
   await page.getByLabel("API 地址", { exact: true }).fill("https://budget.invalid/v1");
   await page.getByLabel("模型 ID", { exact: true }).fill("budget-model");
   await page.getByText("高级设置", { exact: true }).click();
-  const inputs = { "生成输入上限（字符）": 22000, "详尽视频正文输入上限（字符）": 14000 };
+  const inputs = { "大纲规划预算（字符）": 22000, "正文合批预算（字符）": 14000 };
   const outputs = { outline: 12000, extract: 13000, chapters: 14000, overview: 6000, issue_quotes: 15000, connection_test: 512 };
   const labels = ["章节规划", "信息提取", "正文生成（详尽／简洁）", "整体概览", "存疑引文修正", "连接测试"];
-  for (const [label, value] of Object.entries(inputs)) await page.getByLabel(label, { exact: true }).fill(String(value));
+  for (const label of [...Object.keys(inputs), "生成输入上限（字符）", "详尽视频正文输入上限（字符）"]) {
+    await expect(page.getByLabel(label, { exact: true })).toHaveCount(0);
+  }
   for (const [index, value] of Object.values(outputs).entries()) await page.getByLabel(`${labels[index]}输出上限`, { exact: true }).fill(String(value));
   await page.getByRole("button", { name: "保存配置", exact: true }).click();
   await expect(page.locator(".notice[role='status']")).toContainText("配置已保存");
+  const profile = (await (await request.get(root)).json()).profiles.at(-1);
+  const noteStyleTab = page.getByRole("tab", { name: "笔记风格", exact: true });
+  const apiTab = page.getByRole("tab", { name: "API设置", exact: true });
+  const advancedGeneration = page.getByText("高级生成设置", { exact: true });
+  const inputBudget = page.locator("details").filter({ has: advancedGeneration });
+  const budgetProfile = inputBudget.getByLabel("API 配置");
+  const saveBudget = page.getByRole("button", { name: "保存本组预算", exact: true });
+  const budgetSaved = page.getByText("生成预算保存成功。", { exact: true });
+  await noteStyleTab.click();
+  await expect(inputBudget).toHaveJSProperty("open", false);
+  await advancedGeneration.click();
+  await budgetProfile.selectOption(profile.id);
+  for (const [label, value] of Object.entries(inputs)) await page.getByLabel(label, { exact: true }).fill(String(value));
+  await saveBudget.click();
+  await expect(budgetSaved).toBeVisible();
   const stored = (await (await request.get(root)).json()).profiles.at(-1);
   expect(stored).not.toHaveProperty("outline_text_limit");
   expect(stored.input_text_limit).toBe(22000);
@@ -70,31 +88,49 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
   await page.reload();
   await page.getByRole("button", { name: /自定义预算/ }).click();
   await page.getByText("高级设置", { exact: true }).click();
-  for (const [label, value] of Object.entries(inputs)) await expect(page.getByLabel(label, { exact: true })).toHaveValue(String(value));
   for (const [index, value] of Object.values(outputs).entries()) await expect(page.getByLabel(`${labels[index]}输出上限`, { exact: true })).toHaveValue(String(value));
-  for (const width of [1280, 375]) {
-    await page.setViewportSize({ width, height: 871 });
-    for (const theme of ["light", "dark"]) {
-      await page.locator("html").evaluate((el, value) => el.setAttribute("data-theme", value), theme);
-      for (const [index, group] of ["input", "output"].entries()) {
-        await page.locator(".api-budget").nth(index).scrollIntoViewIfNeeded();
+  const outputBudget = page.getByRole("group", { name: "各阶段输出上限（Token）", exact: true });
+  for (const group of ["output", "input"]) {
+    if (group === "input") {
+      await noteStyleTab.click();
+      await advancedGeneration.click();
+      await budgetProfile.selectOption(profile.id);
+      for (const [label, value] of Object.entries(inputs)) await expect(page.getByLabel(label, { exact: true })).toHaveValue(String(value));
+    }
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 871 });
+      for (const theme of ["light", "dark"]) {
+        await page.locator("html").evaluate((el, value) => el.setAttribute("data-theme", value), theme);
+        await (group === "output" ? outputBudget : inputBudget).scrollIntoViewIfNeeded();
         await page.screenshot({ path: test.info().outputPath(`budget-${group}-${theme}-${width}.png`), animations: "disabled" });
+        const dialog = page.getByRole("dialog", { name: "设置", exact: true });
+        expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       }
-      const dialog = page.getByRole("dialog", { name: "设置", exact: true });
-      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
   }
-  const bodyLimit = page.getByLabel("详尽视频正文输入上限（字符）", { exact: true });
+  const bodyLimit = page.getByLabel("正文合批预算（字符）", { exact: true });
   await bodyLimit.fill("");
-  await page.getByRole("button", { name: "保存配置", exact: true }).click();
-  await expect(page.locator(".notice[role='status']")).toContainText("配置已保存");
+  await saveBudget.click();
+  await expect(budgetSaved).toBeVisible();
   expect((await (await request.get(root)).json()).profiles.at(-1).video_body_input_text_limit).toBeNull();
+  await apiTab.click();
   await page.getByRole("button", { name: "添加配置", exact: true }).click();
-  await expect(page.getByLabel("生成输入上限（字符）", { exact: true })).toHaveValue("25000");
-  await expect(bodyLimit).toHaveValue("");
+  await page.getByText("高级设置", { exact: true }).click();
   await expect(page.getByLabel("正文生成（详尽／简洁）输出上限", { exact: true })).toHaveValue("32768");
   await expect(page.getByLabel("整体概览输出上限", { exact: true })).toHaveValue("16384");
   await expect(page.getByLabel("连接测试输出上限", { exact: true })).toHaveValue("1024");
+  await page.getByLabel("配置名称", { exact: true }).fill("默认预算");
+  await page.getByLabel("服务商", { exact: true }).selectOption("custom");
+  await page.getByLabel("API 地址", { exact: true }).fill("https://budget.invalid/v1");
+  await page.getByLabel("模型 ID", { exact: true }).fill("default-budget-model");
+  await page.getByRole("button", { name: "保存配置", exact: true }).click();
+  await expect(page.locator(".notice[role='status']")).toContainText("配置已保存");
+  const newProfile = (await (await request.get(root)).json()).profiles.at(-1);
+  await noteStyleTab.click();
+  await advancedGeneration.click();
+  await budgetProfile.selectOption(newProfile.id);
+  await expect(page.getByLabel("大纲规划预算（字符）", { exact: true })).toHaveValue("25000");
+  await expect(bodyLimit).toHaveValue("");
 });
 
 test("多组连接保存、启用、刷新、编辑、清空密钥和删除相互隔离", async ({ page, request }) => {
