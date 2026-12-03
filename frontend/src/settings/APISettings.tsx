@@ -1,4 +1,4 @@
-import { useAPISettings, outputStages } from "./useAPISettings";
+import { useAPISettings } from "./useAPISettings";
 import { apiProviders } from "./apiProviders";
 
 // 主操作是保存连接；厂商、密钥和模型优先，自定义地址与高级参数按需展示。
@@ -63,13 +63,6 @@ export function APISettings({ onSaved }: { onSaved: (close: boolean) => void }) 
           <label>请求发送间隔（秒）<input type="number" required min={1} max={60} step={1} value={editing.request_interval_seconds}
             onChange={e => update({ request_interval_seconds: e.target.value === "" ? "" : Number(e.target.value) })} /></label>
           <small>默认并发 3、间隔 3 秒。重试与格式修正共用发送间隔；按服务商限流调整。</small>
-          <fieldset className="api-budget"><legend>各阶段输出上限（Token）</legend>
-            {outputStages.map(([key, label]) => <label key={key}>{label}输出上限<input type="number" required min={1} step={1}
-              value={editing.output_tokens[key]} onChange={e => update({ output_tokens: {
-                ...editing.output_tokens, [key]: e.target.value === "" ? "" : Number(e.target.value),
-              } })} /></label>)}
-            <small>这是单次请求的最大输出量，不是目标篇幅；请按模型支持范围填写。保存后用于新任务，继续／重试沿用原任务参数。</small>
-          </fieldset>
           <label className="setting-check"><input type="checkbox" checked={editing.stream} onChange={e => update({ stream: e.target.checked })} />使用流式响应</label>
           <label className="setting-check"><input type="checkbox" checked={editing.json_mode} onChange={e => update({ json_mode: e.target.checked })} />启用接口 JSON 模式（需模型支持）</label>
         </details>

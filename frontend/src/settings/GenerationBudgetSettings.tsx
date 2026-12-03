@@ -2,10 +2,15 @@ import { useRef } from "react";
 import type { NoteStyle } from "../types";
 
 const defaultInputLimit = 25000;
+const outputStages = [
+  ["outline", "章节规划"], ["extract", "信息提取"], ["chapters", "正文生成（详尽／简洁）"],
+  ["overview", "整体概览"], ["issue_quotes", "存疑引文修正"], ["connection_test", "连接测试"],
+] as const;
 
 export type GenerationBudgetDraft = {
   input_text_limit: number | "";
   video_body_input_text_limit: number | null;
+  output_tokens: Record<typeof outputStages[number][0], number | "">;
 };
 
 export function GenerationBudgetSettings({ noteStyle, budgets, busy, onChange }: {
@@ -29,6 +34,13 @@ export function GenerationBudgetSettings({ noteStyle, budgets, busy, onChange }:
       : "控制简洁笔记每次生成可读入的材料量。提高预算可减少分段。"} 两种风格及所有 API 配置共用此上限，默认 25,000 字符，含提示词和上下文。</small>
     {detailed && <VideoBodyBudget value={budgets.video_body_input_text_limit} busy={busy}
       onChange={video_body_input_text_limit => onChange({ video_body_input_text_limit })} />}
+    <fieldset className="generation-output-budget" disabled={busy}><legend>各阶段输出上限（Token）</legend>
+      {outputStages.map(([key, label]) => <label key={key}>{label}输出上限<input type="number" required min={1} step={1}
+        value={budgets.output_tokens[key]} onChange={e => onChange({ output_tokens: {
+          ...budgets.output_tokens, [key]: e.target.value === "" ? "" : Number(e.target.value),
+        } })} /></label>)}
+      <small>这是单次请求的最大输出量，不是目标篇幅；请按模型支持范围填写。保存后用于新任务，继续／重试沿用原任务参数。</small>
+    </fieldset>
   </details>;
 }
 

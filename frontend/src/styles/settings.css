@@ -23,9 +23,9 @@
 .api-profile-form > small { display: block; margin-top: 8px; }
 .api-advanced { margin: 20px 0; padding: 14px; border: 1px solid var(--control-border); border-radius: 10px; }
 .api-advanced summary { cursor: pointer; font-size: 13px; }
-.api-budget { min-width: 0; margin: 20px 0; padding: 14px; border: 1px solid var(--control-border); border-radius: 10px; }
-.api-budget legend { font-size: 13px; }
-.api-budget small { display: block; margin-top: 8px; }
+.generation-output-budget { min-width: 0; margin: 20px 0; padding: 14px; border: 1px solid var(--control-border); border-radius: 10px; }
+.generation-output-budget legend { font-size: 13px; font-weight: 600; padding: 0; }
+.generation-output-budget small { display: block; margin-top: 8px; }
 .api-advanced label:not(.setting-check) { display: block; margin-top: 16px; font-size: 12px; }
 .api-advanced .prompt-heading { margin-top: 16px; }
 .api-advanced .prompt-heading label { margin: 0; }

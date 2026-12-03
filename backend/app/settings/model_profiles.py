@@ -4,9 +4,9 @@ from dataclasses import replace
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..errors import AppError
-from .model_settings import InputTextLimit, ModelSettingsInput, candidate, public_note_style, public_settings
+from .model_settings import InputTextLimit, ModelSettingsInput, OutputTokensInput, candidate, public_note_style, public_settings
 from .model_defaults import MODELSCOPE_BASE_URL
-from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT, OUTPUT_TOKENS, task_budgets, restore_task_budgets
+from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT, task_budgets, restore_task_budgets
 
 EXECUTION_FIELDS = ("llm_base_url", "llm_stream", "llm_json_mode", "summary_prompt", "note_style",
                     "llm_section_concurrency", "llm_request_interval_seconds")
@@ -55,9 +55,10 @@ class ProfileCollection(BaseModel):
 
 
 class ProfileStore(ProfileCollection):
-    version: Literal[3] = 3
+    version: Literal[4] = 4
     input_text_limit: InputTextLimit = DEFAULT_INPUT_TEXT_LIMIT
     video_body_input_text_limit: InputTextLimit | None = None
+    output_tokens: OutputTokensInput = Field(default_factory=OutputTokensInput)
 
 
 def record(settings, identifier, name):
@@ -89,7 +90,7 @@ def find(settings, identifier):
 def for_profile(settings, profile):
     value = ModelSettingsInput.model_validate({k: v for k, v in profile.items() if k not in {"id", "name"}})
     # 存储的密钥（包括空密钥）优先，绝不回退到其他连接或环境变量。
-    base = replace(settings, llm_key="", llm_output_tokens=dict(OUTPUT_TOKENS))
+    base = replace(settings, llm_key="")
     return replace(candidate(base, value), llm_profile_id=profile["id"],
                    summary_prompt=settings.summary_prompt, note_style=settings.note_style)
 
@@ -140,13 +141,14 @@ def remove(settings, identifier):
 
 
 def stored_profiles(settings):
-    return {"version": 3, "active_id": active_id(settings), "profiles": profiles(settings), **public_note_style(settings)}
+    return {"version": 4, "active_id": active_id(settings), "profiles": profiles(settings), **public_note_style(settings)}
 
 
 def load_profiles(settings, store: ProfileStore):
     updated = replace(settings, llm_profile_id="", llm_profiles=tuple(p.model_dump(exclude={"summary_prompt"}) for p in store.profiles),
                       summary_prompt=store.summary_prompt, note_style=store.note_style,
-                      llm_input_text_limit=store.input_text_limit, llm_video_body_input_text_limit=store.video_body_input_text_limit)
+                      llm_input_text_limit=store.input_text_limit, llm_video_body_input_text_limit=store.video_body_input_text_limit,
+                      llm_output_tokens=store.output_tokens.model_dump())
     return activate(updated, store.active_id)
 
 

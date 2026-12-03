@@ -1,6 +1,7 @@
 import json
 import pytest
 from fastapi.testclient import TestClient
+from app.analysis.budgets import OUTPUT_TOKENS
 from app.config import Settings
 from app.main import create_app
 from app.errors import AppError
@@ -158,14 +159,17 @@ def test_older_saved_settings_without_concurrency_use_environment_default(tmp_pa
 
 
 def test_note_style_saves_and_clears_without_overwriting_model_settings(client, app, tmp_path):
-    client.put("/api/v1/settings/model", json={"token": "fake-preserved", "model": "test/preserved",
-        "stream": False, "json_mode": True, "free_tier_confirmed": True, "section_concurrency": 2})
+    connection = {"model": "test/preserved", "stream": False, "json_mode": True,
+                  "free_tier_confirmed": True, "section_concurrency": 2}
+    client.put("/api/v1/settings/model", json={**connection, "token": "fake-preserved"})
     original = app.state.pipeline.get_settings()
     expected = client.get("/api/v1/settings/model").json()
     defaults = client.get("/api/v1/settings/note-style").json()
     assert defaults == {"summary_prompt": "", "note_style": "detailed",
-                        "input_text_limit": original.llm_input_text_limit, "video_body_input_text_limit": None}
-    budgets = {"input_text_limit": 16000, "video_body_input_text_limit": 11000}
+                        "input_text_limit": original.llm_input_text_limit, "video_body_input_text_limit": None,
+                        "output_tokens": OUTPUT_TOKENS}
+    budgets = {"input_text_limit": 16000, "video_body_input_text_limit": 11000,
+               "output_tokens": {**OUTPUT_TOKENS, "chapters": 12345}}
     response = client.put("/api/v1/settings/note-style", json={"summary_prompt": "  先解释条件，再给出例子。  ", **budgets})
     styles = {"summary_prompt": "先解释条件，再给出例子。", "note_style": "detailed"}
     assert response.status_code == 200 and response.json() == {**styles, **budgets}
@@ -174,8 +178,12 @@ def test_note_style_saves_and_clears_without_overwriting_model_settings(client, 
     assert client.get("/api/v1/settings/model").json() == {**expected, **styles}
     assert original.summary_prompt == "" and app.state.pipeline.get_settings().llm_key == "fake-preserved"
     assert app.state.pipeline.get_settings().summary_prompt == response.json()["summary_prompt"]
+    assert app.state.pipeline.get_settings().llm_output_tokens == budgets["output_tokens"]
     with TestClient(create_app(Settings(data_dir=original.data_dir, static_dir=tmp_path / "absent"), start_worker=False)) as restarted:
         assert restarted.get("/api/v1/settings/note-style").json() == response.json()
+        legacy = restarted.put("/api/v1/settings/model", json={**connection, "summary_prompt": "", "note_style": "concise"})
+        assert legacy.status_code == 200 and legacy.json() == {**expected, "note_style": "concise"}
+        assert restarted.get("/api/v1/settings/note-style").json() == {"summary_prompt": "", "note_style": "concise", **budgets}
         cleared = restarted.put("/api/v1/settings/note-style", json={"summary_prompt": ""})
         assert cleared.json() == {"summary_prompt": "", "note_style": "detailed", **budgets}
         assert restarted.get("/api/v1/settings/model").json() == expected

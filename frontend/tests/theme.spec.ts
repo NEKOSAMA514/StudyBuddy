@@ -1,6 +1,5 @@
 import { settingsRead } from "./support/settings";
 import { readEmptyMindMap, taskResponse } from "./support/taskContract";
-import { modelBudgets, noteInputBudgets } from "./support/modelContract";
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
@@ -54,12 +53,11 @@ async function mockAPI(page: Page) {
     } else if (path.endsWith("/image")) {
       await route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ1cAAAAASUVORK5CYII=", "base64") });
       return;
-    } else if (path === "/api/v1/settings/model/profiles") body = { active_id: "default", profiles: [{ ...modelBudgets, id: "default", name: "魔搭", base_url: "https://test.invalid", model: "fake", has_token: false,
+    } else if (path === "/api/v1/settings/model/profiles") body = { active_id: "default", profiles: [{ id: "default", name: "魔搭", base_url: "https://test.invalid", model: "fake", has_token: false,
       stream: true, json_mode: false, free_tier_confirmed: true, section_concurrency: 3, request_interval_seconds: 3 }] };
     else if (path === "/api/v1/settings/model") body = { base_url: "https://test.invalid", model: "fake", has_token: false,
       stream: true, json_mode: false, free_tier_confirmed: true, section_concurrency: 3, request_interval_seconds: 3, summary_prompt: "" };
     else if (path.endsWith("/analysis-preview")) body = { character_count: null, estimated_segments: null, reason: "识别材料尚未就绪。" };
-    else if (path === "/api/v1/settings/note-style") body = { summary_prompt: "", note_style: "detailed", ...noteInputBudgets };
     else if (path === "/api/v1/settings/recognition") body = { settings: { asr_option: "paraformer", ocr_option: "rapidocr", language: "zh" }, models, active_download: null };
     else if (await settingsRead(route)) return;
     else {

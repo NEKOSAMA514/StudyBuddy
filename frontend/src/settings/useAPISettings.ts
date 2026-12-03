@@ -4,26 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { api, isAbortError, ReportedError } from "../api";
 import { apiProviders, providerForURL } from "./apiProviders";
 
-export const outputStages = [
-  ["outline", "章节规划"], ["extract", "信息提取"], ["chapters", "正文生成（详尽／简洁）"],
-  ["overview", "整体概览"], ["issue_quotes", "存疑引文修正"], ["connection_test", "连接测试"],
-] as const;
-type OutputTokens = Record<typeof outputStages[number][0], number>;
-
 type Profile = APIProfileSummary & {
   base_url: string;
   stream: boolean; json_mode: boolean; section_concurrency: number; request_interval_seconds: number;
-  output_tokens: OutputTokens;
 };
 type Profiles = { active_id: string; profiles: Profile[] };
-type Draft = Omit<Profile, "request_interval_seconds" | "output_tokens"> & {
+type Draft = Omit<Profile, "request_interval_seconds"> & {
   request_interval_seconds: number | "";
-  output_tokens: Record<keyof OutputTokens, number | "">;
 };
 const empty: Draft = {
   id: "", name: "", base_url: "", model: "", has_token: false,
   stream: true, json_mode: false, section_concurrency: 3, request_interval_seconds: 3,
-  output_tokens: { outline: 32768, extract: 32768, chapters: 32768, overview: 16384, issue_quotes: 32768, connection_test: 1024 },
 };
 const root = "/settings/model/profiles";
 
@@ -97,7 +88,6 @@ export function useAPISettings(onSaved: (close: boolean) => void) {
     const p = editing!;
     return { name: p.name, base_url: p.base_url, model: p.model, stream: p.stream, json_mode: p.json_mode,
       section_concurrency: p.section_concurrency, request_interval_seconds: p.request_interval_seconds,
-      output_tokens: p.output_tokens,
       token: clear ? "" : token, clear_token: clear };
   }
   // 以保存返回值更新连接列表和表单，再通知新任务可使用已确认配置。

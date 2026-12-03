@@ -35,7 +35,7 @@
 
 | 文件 | 磁盘格式 | 说明 |
 |---|---|---|
-| `_private/model-settings.json` | DPAPI 加密的完整业务 JSON | API 连接及密钥、各连接的输出 Token 上限、全局笔记风格及输入预算 |
+| `_private/model-settings.json` | DPAPI 加密的完整业务 JSON | API 连接及密钥、全局笔记风格、输入预算和各阶段输出 Token 上限 |
 | `_private/mineru.json` | 同一加密包装 | 独立 MinerU 凭据 |
 | `_private/bilibili-session.bin` | 原有 DPAPI 二进制密文 | 保持历史登录文件兼容；持久化失败会提示本次运行有效 |
 | `_private/recognition-settings.json` | 普通 JSON | 识别型号等非凭据设置 |
@@ -44,7 +44,9 @@
 
 前两种文件保留 `.json` 路径，外层只有 `storage_version`、`protection` 和 Base64 `ciphertext`；解密后才得到原业务结构。`protection` 为 `dpapi-user`，字节加解密、回解核对和原子保存集中在 [private_storage.py](../backend/app/util/private_storage.py)。
 
-模型配置的业务版本为 3。`input_text_limit` 和 `video_body_input_text_limit` 与 `note_style`、`summary_prompt` 同处顶层。`active_id` 指向启用的连接，`profiles` 保存各连接的参数和输出上限。首次加载旧版多组配置时，会先加密备份，再把启用连接的实际输入预算迁到顶层。旧单组配置使用该连接的值。缺少输入预算时采用 25,000，缺少正文预算时保留空值，原先显式设置的正文预算以当时实际生效的较小值迁入。
+模型配置的业务版本为 4。顶层的 `input_text_limit`、`video_body_input_text_limit` 和 `output_tokens` 由所有连接共用，与 `note_style`、`summary_prompt` 一起保存。`active_id` 指向启用的连接，`profiles` 保存各连接的参数和密钥。
+
+首次加载旧版配置时，程序先加密备份，再原子替换主文件。v3 保留已有的两项全局输入预算，将当时启用连接的各阶段输出上限迁到顶层，缺失的阶段分别补默认值。v2 和旧单组配置同时迁移输入与输出预算。输入预算缺失时采用 25,000，正文预算缺失时保留空值，已填写的正文预算取该连接当时的有效值。
 
 密文先在内存中生成并回解验证，再写入同目录独占临时文件，刷盘后原子替换目标。保存失败保留主文件，设置服务不发布候选快照，不回退明文保存。
 

@@ -1,11 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { noteGenerationBudgets } from "./support/settings";
 
 test.beforeEach(async ({ request }) => {
   expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
   await request.put("/api/v1/settings/model", { data: { token: "fake-style-browser", stream: false } });
-  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "", input_text_limit: 25000, video_body_input_text_limit: null } });
+  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "", ...noteGenerationBudgets } });
 });
 
 async function screenshots(page: Page, name: string) {
@@ -150,7 +151,7 @@ for (const kind of ["video", "document"] as const) {
   });
 }
 
-test("风格默认值保存、清空补充要求保留选择，简洁输入预算仅一个字段", async ({ page, request }) => {
+test("风格默认值与补充要求可保存，简洁模式也可设置各阶段输出上限", async ({ page, request }) => {
   await page.goto("/#settings");
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
   await expect(page.getByLabel("默认笔记风格")).toHaveValue("detailed");
@@ -171,18 +172,27 @@ test("风格默认值保存、清空补充要求保留选择，简洁输入预�
   await page.reload();
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
   await expect(page.getByLabel("默认笔记风格")).toHaveValue("concise");
-  await page.getByText("高级生成设置", { exact: true }).click();
-  const inputBudget = page.getByLabel("生成输入预算（字符）", { exact: true });
+  const advanced = page.getByText("高级生成设置", { exact: true });
+  await advanced.click();
+  const generation = page.locator("details").filter({ has: advanced });
+  const inputBudget = generation.getByLabel("生成输入预算（字符）", { exact: true });
   await expect(inputBudget).toHaveCount(1);
-  await expect(page.getByLabel("大纲规划预算（字符）", { exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("正文合批预算（字符）", { exact: true })).toHaveCount(0);
+  await expect(generation.getByLabel("大纲规划预算（字符）", { exact: true })).toHaveCount(0);
+  await expect(generation.getByLabel("正文合批预算（字符）", { exact: true })).toHaveCount(0);
+  await expect(generation.getByRole("spinbutton").nth(1)).toHaveAccessibleName("章节规划输出上限");
+  const outputBudget = generation.getByRole("group", { name: "各阶段输出上限（Token）", exact: true });
+  await expect(outputBudget.getByRole("spinbutton")).toHaveCount(6);
+  const overviewOutput = outputBudget.getByLabel("整体概览输出上限", { exact: true });
   await inputBudget.fill("18000");
+  await overviewOutput.fill("8000");
   await save.click();
   await expect.poll(async () => (await (await request.get("/api/v1/settings/note-style")).json())).toMatchObject({
     note_style: "concise", input_text_limit: 18000, video_body_input_text_limit: 12000,
+    output_tokens: { ...noteGenerationBudgets.output_tokens, overview: 8000 },
   });
   await page.getByLabel("默认笔记风格").selectOption("detailed");
   await expect(page.getByLabel("正文合批预算（字符）", { exact: true })).toHaveValue("12000");
+  await expect(overviewOutput).toHaveValue("8000");
 });
 
 test("文档本次简洁覆盖、短文下载与详尽版本切换", async ({ page, request }) => {

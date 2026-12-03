@@ -32,7 +32,6 @@ class ModelSettingsInput(BaseModel):
     free_tier_confirmed: bool = False  # 兼容旧设置文件，不再作为调用前置条件。
     section_concurrency: int | None = Field(default=None, ge=1, le=4, strict=True)
     request_interval_seconds: int | None = Field(default=None, ge=1, le=60, strict=True)
-    output_tokens: OutputTokensInput | None = None
     summary_prompt: str | None = Field(default=None, max_length=10000)
     note_style: Literal["concise", "detailed"] | None = None
 
@@ -56,18 +55,22 @@ class NoteStyleInput(BaseModel):
     note_style: Literal["concise", "detailed"] = "detailed"
     input_text_limit: InputTextLimit = DEFAULT_INPUT_TEXT_LIMIT
     video_body_input_text_limit: InputTextLimit | None = None
+    output_tokens: OutputTokensInput | None = None
 
 
 def note_style_candidate(settings, value: NoteStyleInput):
     changes = {f"llm_{field}": getattr(value, field) for field in ("input_text_limit", "video_body_input_text_limit")
                if field in value.model_fields_set}
+    if value.output_tokens is not None:
+        changes["llm_output_tokens"] = value.output_tokens.model_dump()
     return replace(settings, summary_prompt=value.summary_prompt, note_style=value.note_style, **changes)
 
 
 def public_note_style(settings):
     return {"summary_prompt": settings.summary_prompt, "note_style": settings.note_style,
             "input_text_limit": settings.llm_input_text_limit,
-            "video_body_input_text_limit": settings.llm_video_body_input_text_limit}
+            "video_body_input_text_limit": settings.llm_video_body_input_text_limit,
+            "output_tokens": dict(settings.llm_output_tokens)}
 
 
 # 按留空保留、显式清除和地址变更规则计算候选设置，不直接写盘。
@@ -80,7 +83,6 @@ def candidate(settings, value):
                    free_tier_confirmed=value.free_tier_confirmed,
                    llm_section_concurrency=value.section_concurrency if value.section_concurrency is not None else settings.llm_section_concurrency,
                    llm_request_interval_seconds=value.request_interval_seconds if value.request_interval_seconds is not None else settings.llm_request_interval_seconds,
-                   llm_output_tokens=value.output_tokens.model_dump() if value.output_tokens is not None else dict(settings.llm_output_tokens),
                    summary_prompt=value.summary_prompt if value.summary_prompt is not None else settings.summary_prompt,
                    note_style=value.note_style if value.note_style is not None else settings.note_style)
 
@@ -94,5 +96,4 @@ def public_settings(settings):
             "section_concurrency": settings.llm_section_concurrency,
             "request_interval_seconds": settings.llm_request_interval_seconds,
             "note_style": settings.note_style,
-            "output_tokens": dict(settings.llm_output_tokens),
             "summary_prompt": settings.summary_prompt, "default_summary_prompt": DEFAULT_SUMMARY_PROMPT}

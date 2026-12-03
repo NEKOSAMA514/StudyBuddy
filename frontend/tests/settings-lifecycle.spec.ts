@@ -2,7 +2,6 @@ import { settingsRead } from "./support/settings";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { modelBudgets } from "./support/modelContract";
 
 function gate() {
   let release!: () => void;
@@ -11,7 +10,7 @@ function gate() {
 }
 
 async function settingsAPI(page: Page) {
-  const profile = { ...modelBudgets, id: "default", name: "测试连接", base_url: "https://test.invalid/v1", model: "test-model",
+  const profile = { id: "default", name: "测试连接", base_url: "https://test.invalid/v1", model: "test-model",
     has_token: true, stream: true, json_mode: false, section_concurrency: 3, request_interval_seconds: 3 };
   const catalog = { settings: { asr_option: "paraformer", ocr_option: "rapidocr", language: "zh" },
     active_download: null as string | null,

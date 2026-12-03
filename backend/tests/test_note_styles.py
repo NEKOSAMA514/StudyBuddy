@@ -499,44 +499,49 @@ def test_document_pause_resume_reuses_manifest_and_complete_body(tmp_path, conci
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("invalid", [False, True])
-def test_single_profile_budget_consolidation_validates_before_replace(tmp_path, invalid):
+@pytest.mark.parametrize("invalid_field", [None, "input_text_limit", "output_tokens"])
+def test_single_profile_budget_consolidation_validates_before_replace(tmp_path, invalid_field):
     from pydantic import ValidationError
     from app.util.private_storage import read_private_json, decode_private
     path = tmp_path / "_private" / "model-settings.json"
     path.parent.mkdir()
-    path.write_text(json.dumps({"outline_text_limit": 3000, "input_text_limit": 7000 if not invalid else 0,
+    path.write_text(json.dumps({"outline_text_limit": 3000, "input_text_limit": 0 if invalid_field == "input_text_limit" else 7000,
         "video_body_input_text_limit": 6000, "token": "", "clear_token": True,
-        "output_tokens": {**OUTPUT_TOKENS, "chapters": 14000}}), "utf-8")
+        "output_tokens": {"chapters": 0 if invalid_field == "output_tokens" else 14000}}), "utf-8")
     before = path.read_bytes()
-    if invalid:
+    if invalid_field:
         with pytest.raises(ValidationError):
             load_settings(Settings(data_dir=tmp_path))
         assert path.read_bytes() == before
         assert not list(path.parent.glob("*.bak"))
     else:
         value = load_settings(Settings(data_dir=tmp_path, llm_key="environment-fake"))
-        assert value.llm_key == "" and value.llm_input_text_limit == 7000 and value.llm_output_tokens["chapters"] == 14000
+        assert value.llm_key == "" and value.llm_input_text_limit == 7000
+        assert value.llm_output_tokens == {**OUTPUT_TOKENS, "chapters": 14000}
         assert value.llm_video_body_input_text_limit == 6000
         saved = read_private_json(path)
-        assert saved["version"] == 3 and saved["input_text_limit"] == 7000
+        assert saved["version"] == 4 and saved["input_text_limit"] == 7000
         assert saved["video_body_input_text_limit"] == 6000
-        assert {"outline_text_limit", "input_text_limit", "video_body_input_text_limit"}.isdisjoint(saved["profiles"][0])
+        assert saved["output_tokens"] == value.llm_output_tokens
+        assert {"outline_text_limit", "input_text_limit", "video_body_input_text_limit", "output_tokens"}.isdisjoint(saved["profiles"][0])
         assert decode_private(next(path.parent.glob("*.bak")).read_bytes()) == (before, True)
 
 
+@pytest.mark.parametrize("version", [2, 3])
 @pytest.mark.parametrize("fail", [False, True])
-def test_v2_store_uses_active_profile_budgets_and_migrates_atomically(tmp_path, monkeypatch, fail):
+def test_profile_store_uses_active_profile_budgets_and_migrates_atomically(tmp_path, monkeypatch, version, fail):
     from app.util.private_storage import read_private_json, decode_private
     folder = tmp_path / "_private"
     folder.mkdir()
     path = folder / "model-settings.json"
-    value = {"version": 2, "active_id": "two", "summary_prompt": "偏好", "note_style": "concise", "profiles": [
-        {"id": "one", "name": "一", "token": "", "clear_token": True, "outline_text_limit": 4000,
-         "input_text_limit": 16000, "video_body_input_text_limit": 6000,
-         "output_tokens": {**OUTPUT_TOKENS, "chapters": 15000}},
-        {"id": "two", "name": "二", "token": "fake-secret", "outline_text_limit": 3000, "input_text_limit": 12000,
-         "video_body_input_text_limit": 13000}]}
+    one = {"id": "one", "name": "一", "token": "", "clear_token": True, "output_tokens": {"chapters": 15000}}
+    two = {"id": "two", "name": "二", "token": "fake-secret", "output_tokens": {"extract": 11000}}
+    value = {"version": version, "active_id": "two", "summary_prompt": "偏好", "note_style": "concise", "profiles": [one, two]}
+    if version == 2:
+        one.update(outline_text_limit=4000, input_text_limit=16000, video_body_input_text_limit=6000)
+        two.update(outline_text_limit=3000, input_text_limit=12000, video_body_input_text_limit=13000)
+    else:
+        value.update(input_text_limit=12000, video_body_input_text_limit=13000)
     path.write_text(json.dumps(value), "utf-8")
     before = path.read_bytes()
     if fail:
@@ -547,15 +552,17 @@ def test_v2_store_uses_active_profile_budgets_and_migrates_atomically(tmp_path, 
     else:
         loaded = load_settings(Settings(data_dir=tmp_path))
         assert loaded.llm_profile_id == "two" and loaded.llm_key == "fake-secret"
-        assert loaded.llm_input_text_limit == loaded.llm_video_body_input_text_limit == 12000
-        assert loaded.llm_output_tokens == OUTPUT_TOKENS
+        assert loaded.llm_input_text_limit == 12000
+        body_limit = 12000 if version == 2 else 13000
+        assert loaded.llm_video_body_input_text_limit == body_limit
+        assert loaded.llm_output_tokens == {**OUTPUT_TOKENS, "extract": 11000}
         assert loaded.summary_prompt == "偏好" and loaded.note_style == "concise"
         saved = read_private_json(path)
-        assert saved["version"] == 3 and saved["input_text_limit"] == saved["video_body_input_text_limit"] == 12000
-        assert all({"outline_text_limit", "input_text_limit", "video_body_input_text_limit"}.isdisjoint(p)
-                   for p in saved["profiles"])
+        assert saved["version"] == 4 and saved["input_text_limit"] == 12000
+        assert saved["video_body_input_text_limit"] == body_limit and saved["output_tokens"] == loaded.llm_output_tokens
+        legacy_fields = {"outline_text_limit", "input_text_limit", "video_body_input_text_limit", "output_tokens"}
+        assert all(legacy_fields.isdisjoint(p) for p in saved["profiles"])
         assert saved["profiles"][0]["token"] == "" and saved["profiles"][0]["clear_token"]
-        assert saved["profiles"][0]["output_tokens"]["chapters"] == 15000
         migrated = path.read_bytes()
         assert load_settings(Settings(data_dir=tmp_path)) == loaded
         assert path.read_bytes() == migrated

@@ -1,11 +1,17 @@
 import type { Route } from "@playwright/test";
-import { modelBudgets, noteInputBudgets } from "./modelContract";
+
+export const noteGenerationBudgets = {
+  input_text_limit: 25000,
+  video_body_input_text_limit: null,
+  output_tokens: { outline: 32768, extract: 32768, chapters: 32768,
+    overview: 16384, issue_quotes: 32768, connection_test: 1024 },
+};
 
 // Only shared, read-only settings. Scenario-specific routes remain in each test.
-const profiles = { active_id: "default", profiles: [{ ...modelBudgets, id: "default", name: "测试 API", model: "fake", has_token: true,
+const profiles = { active_id: "default", profiles: [{ id: "default", name: "测试 API", model: "fake", has_token: true,
   base_url: "https://test.invalid", stream: false, json_mode: false, free_tier_confirmed: true, section_concurrency: 3, request_interval_seconds: 3 }] };
 export const settingsValues: Record<string, unknown> = {
-  "/settings/note-style": { note_style: "detailed", summary_prompt: "", ...noteInputBudgets },
+  "/settings/note-style": { note_style: "detailed", summary_prompt: "", ...noteGenerationBudgets },
   "/settings/mineru": { has_token: false },
   "/settings/model/profiles": profiles,
   "/settings/model": profiles.profiles[0],

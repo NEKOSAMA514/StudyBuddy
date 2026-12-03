@@ -127,10 +127,11 @@ def test_uncommitted_writer_temporary_is_quarantined_and_restart_succeeds(tmp_pa
     assert getattr(loaded, field) == secret
     if name == "model-settings.json":
         saved = storage.read_private_json(main)
-        assert saved["version"] == 3
+        assert saved["version"] == 4
         assert saved["input_text_limit"] == settings.llm_input_text_limit and saved["video_body_input_text_limit"] is None
-        assert saved["profiles"][0]["token"] == secret
-        backup, = folder.glob("model-settings.json.before-input-limit-*.bak")
+        assert saved["output_tokens"] == settings.llm_output_tokens
+        assert saved["profiles"][0]["token"] == secret and "output_tokens" not in saved["profiles"][0]
+        backup, = folder.glob("model-settings.json.before-generation-budgets-*.bak")
         assert storage.decode_private(backup.read_bytes()) == storage.decode_private(original)
         assert_encrypted(folder)
     else:

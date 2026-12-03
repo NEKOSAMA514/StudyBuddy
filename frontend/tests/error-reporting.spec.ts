@@ -1,5 +1,4 @@
 import { taskResponse } from "./support/taskContract";
-import { modelBudgets } from "./support/modelContract";
 import { settingsRead } from "./support/settings";
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -42,7 +41,7 @@ async function mockAPI(page: Page) {
     else if (path === "/api/v1/settings/mineru") body = { has_token: false };
     else if (route.request().method() === "GET" && /\/videos\/[^/]+\/analyses$/.test(path)) body = [];
     else if (/\/videos\/[^/]+\/playback$/.test(path)) body = { status: "unprepared", direct: true, mime_type: "video/mp4", original_url: path.replace(/\/playback$/, "/content"), url: null, error: null };
-    else if (path === "/api/v1/settings/model/profiles") body = { active_id: "default", profiles: [{ ...modelBudgets, id: "default", name: "魔搭", model: "fake", has_token: false,
+    else if (path === "/api/v1/settings/model/profiles") body = { active_id: "default", profiles: [{ id: "default", name: "魔搭", model: "fake", has_token: false,
       base_url: "https://test.invalid", stream: true, json_mode: false, free_tier_confirmed: false, section_concurrency: 3, request_interval_seconds: 3 }] };
     else if (path === "/api/v1/settings/model") body = { model: "fake", has_token: false,
       base_url: "https://test.invalid", stream: true, json_mode: false, free_tier_confirmed: false, section_concurrency: 3, request_interval_seconds: 3, summary_prompt: "" };
