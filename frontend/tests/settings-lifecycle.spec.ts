@@ -199,6 +199,27 @@ test("设置保存失败只显示错误通知", async ({ page }) => {
   await expect(page.locator(".error-notification.success")).toHaveCount(0);
 });
 
+test("旧后端缺少输出预算时仍可打开和保存笔记风格", async ({ page }) => {
+  await settingsAPI(page);
+  const legacy = { note_style: "detailed", summary_prompt: "保留例子", input_text_limit: 18000, video_body_input_text_limit: 9000 };
+  await page.route("**/settings/note-style", route => route.request().method() === "GET"
+    ? route.fulfill({ json: legacy }) : route.fallback());
+  await page.goto("/#settings");
+  await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
+  const prompt = page.getByLabel("笔记补充要求（选填）");
+  await expect(prompt).toHaveValue(legacy.summary_prompt);
+  await page.getByText("高级生成设置", { exact: true }).click();
+  const input = page.getByLabel("大纲规划预算（字符）", { exact: true });
+  await expect(input).toHaveValue("18000");
+  await expect(page.getByText(/重启 StudyBuddy 后端/)).toBeVisible();
+  await expect(page.getByRole("group", { name: "各阶段输出上限（Token）" })).toHaveCount(0);
+  await input.fill("20000");
+  const write = page.waitForRequest(r => r.method() === "PUT" && r.url().endsWith("/settings/note-style"));
+  await page.getByRole("button", { name: "保存笔记风格", exact: true }).click();
+  expect((await write).postDataJSON()).toEqual({ ...legacy, input_text_limit: 20000 });
+  await expect(page.locator(".error-notification.success")).toBeVisible();
+});
+
 test("笔记风格保存保留设置且成功通知不依赖健康接口返回", async ({ page }) => {
   await settingsAPI(page);
   const held = gate();

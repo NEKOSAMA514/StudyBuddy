@@ -10,7 +10,7 @@ const outputStages = [
 export type GenerationBudgetDraft = {
   input_text_limit: number | "";
   video_body_input_text_limit: number | null;
-  output_tokens: Record<typeof outputStages[number][0], number | "">;
+  output_tokens?: Record<typeof outputStages[number][0], number | "">;
 };
 
 export function GenerationBudgetSettings({ noteStyle, budgets, busy, onChange }: {
@@ -20,6 +20,7 @@ export function GenerationBudgetSettings({ noteStyle, budgets, busy, onChange }:
   onChange: (value: Partial<GenerationBudgetDraft>) => void;
 }) {
   const detailed = noteStyle === "detailed";
+  const outputTokens = budgets.output_tokens;
   return <details className="api-advanced" onInvalid={event => { event.currentTarget.open = true; }}>
     <summary>高级生成设置</summary>
     <div className="prompt-heading">
@@ -34,13 +35,13 @@ export function GenerationBudgetSettings({ noteStyle, budgets, busy, onChange }:
       : "控制简洁笔记每次生成可读入的材料量。提高预算可减少分段。"} 两种风格及所有 API 配置共用此上限，默认 25,000 字符，含提示词和上下文。</small>
     {detailed && <VideoBodyBudget value={budgets.video_body_input_text_limit} busy={busy}
       onChange={video_body_input_text_limit => onChange({ video_body_input_text_limit })} />}
-    <fieldset className="generation-output-budget" disabled={busy}><legend>各阶段输出上限（Token）</legend>
+    {outputTokens ? <fieldset className="generation-output-budget" disabled={busy}><legend>各阶段输出上限（Token）</legend>
       {outputStages.map(([key, label]) => <label key={key}>{label}输出上限<input type="number" required min={1} step={1}
-        value={budgets.output_tokens[key]} onChange={e => onChange({ output_tokens: {
-          ...budgets.output_tokens, [key]: e.target.value === "" ? "" : Number(e.target.value),
+        value={outputTokens[key]} onChange={e => onChange({ output_tokens: {
+          ...outputTokens, [key]: e.target.value === "" ? "" : Number(e.target.value),
         } })} /></label>)}
       <small>这是单次请求的最大输出量，不是目标篇幅；请按模型支持范围填写。保存后用于新任务，继续／重试沿用原任务参数。</small>
-    </fieldset>
+    </fieldset> : <p className="settings-help">请重启 StudyBuddy 后端，再重新打开「笔记风格」以设置各阶段输出上限。</p>}
   </details>;
 }
 
