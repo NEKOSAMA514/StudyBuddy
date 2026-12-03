@@ -1,6 +1,5 @@
 import time
 import threading
-from dataclasses import replace
 import httpx
 from sqlalchemy import select
 from ..config import Settings
@@ -11,7 +10,8 @@ from ..analysis.llm import ModelClient
 from ..recognition.extraction import extraction_config
 from ..videos.video_reader import VIDEO_EXTENSIONS
 from ..documents.extraction import DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES
-from .model_settings import ModelSettingsInput, NoteStyleInput, candidate, public_settings
+from .model_settings import (ModelSettingsInput, NoteStyleInput, candidate, public_settings,
+                             note_style_candidate, public_note_style)
 from . import model_profiles
 from . import mineru
 from .model_store import load_settings, save_settings
@@ -144,12 +144,10 @@ class SettingsService:
         return self._update(lambda current: candidate(current, value), save_settings, public_settings)
 
     def get_note_style(self):
-        current = self.current
-        return {"summary_prompt": current.summary_prompt, "note_style": current.note_style}
+        return public_note_style(self.current)
 
     async def update_note_style(self, value: NoteStyleInput):
-        return self._update(lambda current: replace(current, summary_prompt=value.summary_prompt, note_style=value.note_style),
-                            save_settings, lambda updated: {"summary_prompt": updated.summary_prompt, "note_style": updated.note_style})
+        return self._update(lambda current: note_style_candidate(current, value), save_settings, public_note_style)
 
     # 用候选连接发送一次小请求验证可用性，不改变已保存设置。
     async def test_model_settings(self, value: ModelSettingsInput, identifier=None, profile=False):

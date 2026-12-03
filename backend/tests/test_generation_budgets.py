@@ -18,49 +18,63 @@ from .conftest import upload
 from .fakes import FakeModel, FakeRecognizer, model_validator
 
 ROOT = "/api/v1/settings/model/profiles"
+STYLE = "/api/v1/settings/note-style"
+INPUT_FIELDS = {"input_text_limit", "video_body_input_text_limit"}
 OUTPUT = {key: 2000 + index * 100 for index, key in enumerate(OUTPUT_TOKENS)}
-VALUES = {"input_text_limit": 9000, "output_tokens": OUTPUT}
 
 
-def test_profile_budgets_persist_and_do_not_bleed_between_profiles(client, app):
-    created = client.post(ROOT, json={"name": "小预算", "model": "custom", **VALUES})
+def test_input_budgets_are_global_and_output_budgets_are_per_profile(client, app):
+    budgets = {"input_text_limit": 9000, "video_body_input_text_limit": 8500}
+    assert client.put(STYLE, json={"summary_prompt": "", **budgets}).status_code == 200
+    created = client.post(ROOT, json={"name": "小预算", "model": "custom", "output_tokens": OUTPUT})
     assert created.status_code == 201, created.text
     profiles = created.json()["profiles"]
     identifier = profiles[-1]["id"]
-    for key, value in VALUES.items():
-        assert profiles[-1][key] == value
-    assert profiles[0]["input_text_limit"] == 25000
+    assert all(INPUT_FIELDS.isdisjoint(profile) for profile in profiles)
+    assert profiles[-1]["output_tokens"] == OUTPUT
     assert profiles[0]["output_tokens"] == OUTPUT_TOKENS
     assert client.post(f"{ROOT}/{identifier}/activate").status_code == 200
     loaded = load_settings(Settings(data_dir=app.state.pipeline.get_settings().data_dir))
-    assert loaded.llm_input_text_limit == 9000
+    assert loaded.llm_input_text_limit == 9000 and video_body_limit(loaded) == 8500
     assert loaded.llm_output_tokens == OUTPUT
     assert client.post(ROOT + "/default/activate").status_code == 200
-    assert client.get("/api/v1/settings/model").json()["output_tokens"] == OUTPUT_TOKENS
+    model = client.get("/api/v1/settings/model").json()
+    assert model["output_tokens"] == OUTPUT_TOKENS and INPUT_FIELDS.isdisjoint(model)
+    expected = {"summary_prompt": "", "note_style": "detailed", **budgets}
+    assert client.get(STYLE).json() == expected
+    assert client.put(ROOT + "/default", json={"name": "默认连接", "model": "updated"}).status_code == 200
+    assert client.get(STYLE).json() == expected
 
 
-def test_optional_video_body_budget_persists_clears_and_defaults_for_new_profiles(client, app):
+def test_optional_video_body_budget_persists_and_can_return_to_general_limit(client, app):
     field = "video_body_input_text_limit"
-    assert client.get(ROOT).json()["profiles"][0][field] is None
-    response = client.put(ROOT + "/default", json={"input_text_limit": 9000, field: 11000})
-    assert response.json()["profiles"][0][field] == 11000
+    assert client.get(STYLE).json()[field] is None
+    response = client.put(STYLE, json={"summary_prompt": "", "input_text_limit": 9000, field: 11000})
+    assert response.status_code == 200 and response.json()[field] == 11000
     saved = load_settings(Settings(data_dir=app.state.pipeline.get_settings().data_dir))
     assert saved.llm_video_body_input_text_limit == 11000 and video_body_limit(saved) == 9000
-    response = client.post(ROOT, json={"name": "继承通用上限"})
-    assert response.status_code == 201 and response.json()["profiles"][-1][field] is None
-    response = client.put(ROOT + "/default", json={"model": "updated"})
-    assert response.json()["profiles"][0][field] == 11000
-    response = client.put(ROOT + "/default", json={field: None})
-    assert response.json()["profiles"][0][field] is None
+    response = client.put(STYLE, json={"summary_prompt": "保留预算", "note_style": "concise"})
+    assert response.json() == {"summary_prompt": "保留预算", "note_style": "concise", "input_text_limit": 9000, field: 11000}
+    response = client.put(STYLE, json={"summary_prompt": "保留预算", "note_style": "concise", field: None})
+    assert response.json()[field] is None
     loaded = load_settings(Settings(data_dir=saved.data_dir))
     assert loaded.llm_video_body_input_text_limit is None and video_body_limit(loaded) == 9000
+    assert client.put(STYLE, json={"summary_prompt": "", "input_text_limit": None}).status_code == 422
 
 
-@pytest.mark.parametrize("field", ["input_text_limit", "video_body_input_text_limit", *OUTPUT_TOKENS])
+@pytest.mark.parametrize("field", [*sorted(INPUT_FIELDS), *OUTPUT_TOKENS])
 @pytest.mark.parametrize("value", [0, -1, 1.5, True, "2000"])
 def test_budget_fields_require_positive_integers(client, field, value):
-    body = {field: value} if field.endswith("text_limit") else {"output_tokens": {field: value}}
-    assert client.put("/api/v1/settings/model", json=body).status_code == 422
+    if field in INPUT_FIELDS:
+        assert client.put(STYLE, json={"summary_prompt": "", field: value}).status_code == 422
+    else:
+        assert client.put("/api/v1/settings/model", json={"output_tokens": {field: value}}).status_code == 422
+
+
+@pytest.mark.parametrize("field", sorted(INPUT_FIELDS))
+def test_model_settings_and_profiles_reject_global_input_budget_fields(client, field):
+    assert client.put("/api/v1/settings/model", json={field: 9000}).status_code == 422
+    assert client.put(ROOT + "/default", json={field: 9000}).status_code == 422
 
 
 def test_task_budget_restore_uses_only_current_snapshot():
@@ -197,7 +211,8 @@ def test_custom_budget_changes_segments_and_cache_keys(tmp_path):
 
 
 def test_queued_video_and_retry_use_snapshot_after_settings_change(client, app, video_file, monkeypatch):
-    assert client.put("/api/v1/settings/model", json={"token": "fake-budget", **VALUES, "video_body_input_text_limit": 8500}).status_code == 200
+    assert client.put("/api/v1/settings/model", json={"token": "fake-budget", "output_tokens": OUTPUT}).status_code == 200
+    assert client.put(STYLE, json={"summary_prompt": "", "input_text_limit": 9000, "video_body_input_text_limit": 8500}).status_code == 200
     video = upload(client, video_file)
     captured = []
     class Model(FakeModel):
@@ -213,7 +228,8 @@ def test_queued_video_and_retry_use_snapshot_after_settings_change(client, app, 
     pipeline.model_factory, pipeline.recognizer_factory = Model, FakeRecognizer
     monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda source, target, media_info=None: target.write_bytes(b"audio"))
     task_id = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
-    client.put("/api/v1/settings/model", json={"input_text_limit": 20000, "video_body_input_text_limit": None, "output_tokens": OUTPUT_TOKENS})
+    assert client.put("/api/v1/settings/model", json={"output_tokens": OUTPUT_TOKENS}).status_code == 200
+    assert client.put(STYLE, json={"summary_prompt": "", "input_text_limit": 20000, "video_body_input_text_limit": None}).status_code == 200
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "failed"
     assert client.post(f"/api/v1/tasks/{task_id}/retry").status_code == 202
@@ -224,7 +240,7 @@ def test_queued_video_and_retry_use_snapshot_after_settings_change(client, app, 
         assert session.get(Task, task_id).config["llm_output_tokens"] == OUTPUT
 
 
-def test_document_execution_ignores_current_profile_budget_changes():
+def test_document_execution_restores_snapshotted_input_and_output_budgets():
     from app.documents.tasks import task_config
     from app.documents.tasks import preview
     original = Settings(llm_input_text_limit=9000)

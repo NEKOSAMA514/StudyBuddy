@@ -98,24 +98,28 @@ def test_regenerate_reuses_extraction_and_keeps_other_material_notes(client, app
     assert (app.state.document_analyses.documents.folder(first["id"]) / "content.json").read_bytes() == saved
 
 
-def test_profile_budget_preview_and_queued_document_requests_use_snapshot(client, app, document_models):
+def test_global_input_budget_preview_and_queued_document_requests_use_snapshot(client, app, document_models):
     from app.analysis.budgets import OUTPUT_TOKENS
     tokens = {**OUTPUT_TOKENS, "outline": 4500, "chapters": 5500, "overview": 6500}
     response = client.post("/api/v1/settings/model/profiles", json={"name": "小范围", "token": "fake-budget",
-        "input_text_limit": 6000, "output_tokens": tokens, "stream": False})
+        "output_tokens": tokens, "stream": False})
     assert response.status_code == 201
     profile = response.json()["profiles"][-1]["id"]
     doc = upload(client, raw=("材料原文。" * 10000).encode())
     uri = f'/api/v1/documents/{doc["id"]}'
     normal = client.get(uri + "/analysis-preview").json()
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "input_text_limit": 6000}).status_code == 200
     selected = client.get(uri + "/analysis-preview", params={"llm_profile_id": profile}).json()
+    assert selected == client.get(uri + "/analysis-preview").json()
     assert normal["eligible"] and selected["eligible"]
     assert selected["estimated_segments"] > normal["estimated_segments"]
     assert client.get(uri + "/analysis-preview?llm_profile_id=missing").status_code == 404
     response = client.post(uri + "/analyses", json={"llm_profile_id": profile})
     assert response.status_code == 202, response.text
     task_id = response.json()["task_id"]
-    assert client.put(f"/api/v1/settings/model/profiles/{profile}", json={"name": "改大范围", "input_text_limit": 25000, "output_tokens": OUTPUT_TOKENS}).status_code == 200
+    assert client.put(f"/api/v1/settings/model/profiles/{profile}",
+                      json={"name": "改输出预算", "output_tokens": OUTPUT_TOKENS}).status_code == 200
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "input_text_limit": 25000}).status_code == 200
     app.state.document_pipeline.run(task_id)
     status = client.get(f"/api/v1/document-tasks/{task_id}").json()
     assert status["status"] == "succeeded", status
@@ -724,7 +728,8 @@ def test_selected_document_type_is_forwarded_to_all_later_stages(client, app, do
 
 def test_continuing_outline_cannot_replace_initial_document_type(client, app, document_models):
     doc = upload(client, raw=("事件经过与结果。" * 1000).encode())
-    client.put("/api/v1/settings/model", json={"token": "fake-type", "input_text_limit": 6000, "stream": False})
+    assert client.put("/api/v1/settings/model", json={"token": "fake-type", "stream": False}).status_code == 200
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "input_text_limit": 6000}).status_code == 200
     identifier = client.post(f'/api/v1/documents/{doc["id"]}/analyses').json()["task_id"]
     changed = False
     def classify(_request, payload):

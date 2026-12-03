@@ -1,11 +1,11 @@
 import type { Route } from "@playwright/test";
-import { modelBudgets } from "./modelContract";
+import { modelBudgets, noteInputBudgets } from "./modelContract";
 
 // Only shared, read-only settings. Scenario-specific routes remain in each test.
 const profiles = { active_id: "default", profiles: [{ ...modelBudgets, id: "default", name: "测试 API", model: "fake", has_token: true,
   base_url: "https://test.invalid", stream: false, json_mode: false, free_tier_confirmed: true, section_concurrency: 3, request_interval_seconds: 3 }] };
 export const settingsValues: Record<string, unknown> = {
-  "/settings/note-style": { note_style: "detailed", summary_prompt: "" },
+  "/settings/note-style": { note_style: "detailed", summary_prompt: "", ...noteInputBudgets },
   "/settings/mineru": { has_token: false },
   "/settings/model/profiles": profiles,
   "/settings/model": profiles.profiles[0],

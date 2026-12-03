@@ -1,11 +1,14 @@
 """仅由后端读取的本机模型设置；公开响应永不包含密钥。"""
 from dataclasses import replace
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .model_defaults import DEFAULT_SUMMARY_PROMPT
 from .model_defaults import MODELSCOPE_PROVIDER, MODELSCOPE_BASE_URL, DEFAULT_LLM_MODEL
-from ..analysis.budgets import OUTPUT_TOKENS
+from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT, OUTPUT_TOKENS
+
+
+InputTextLimit = Annotated[int, Field(ge=1, strict=True)]
 
 
 class OutputTokensInput(BaseModel):
@@ -29,8 +32,6 @@ class ModelSettingsInput(BaseModel):
     free_tier_confirmed: bool = False  # 兼容旧设置文件，不再作为调用前置条件。
     section_concurrency: int | None = Field(default=None, ge=1, le=4, strict=True)
     request_interval_seconds: int | None = Field(default=None, ge=1, le=60, strict=True)
-    input_text_limit: int | None = Field(default=None, ge=1, strict=True)
-    video_body_input_text_limit: int | None = Field(default=None, ge=1, strict=True)
     output_tokens: OutputTokensInput | None = None
     summary_prompt: str | None = Field(default=None, max_length=10000)
     note_style: Literal["concise", "detailed"] | None = None
@@ -53,6 +54,20 @@ class NoteStyleInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     summary_prompt: str = Field(max_length=10000)
     note_style: Literal["concise", "detailed"] = "detailed"
+    input_text_limit: InputTextLimit = DEFAULT_INPUT_TEXT_LIMIT
+    video_body_input_text_limit: InputTextLimit | None = None
+
+
+def note_style_candidate(settings, value: NoteStyleInput):
+    changes = {f"llm_{field}": getattr(value, field) for field in ("input_text_limit", "video_body_input_text_limit")
+               if field in value.model_fields_set}
+    return replace(settings, summary_prompt=value.summary_prompt, note_style=value.note_style, **changes)
+
+
+def public_note_style(settings):
+    return {"summary_prompt": settings.summary_prompt, "note_style": settings.note_style,
+            "input_text_limit": settings.llm_input_text_limit,
+            "video_body_input_text_limit": settings.llm_video_body_input_text_limit}
 
 
 # 按留空保留、显式清除和地址变更规则计算候选设置，不直接写盘。
@@ -65,9 +80,6 @@ def candidate(settings, value):
                    free_tier_confirmed=value.free_tier_confirmed,
                    llm_section_concurrency=value.section_concurrency if value.section_concurrency is not None else settings.llm_section_concurrency,
                    llm_request_interval_seconds=value.request_interval_seconds if value.request_interval_seconds is not None else settings.llm_request_interval_seconds,
-                   llm_input_text_limit=value.input_text_limit if value.input_text_limit is not None else settings.llm_input_text_limit,
-                   llm_video_body_input_text_limit=(value.video_body_input_text_limit if "video_body_input_text_limit" in value.model_fields_set
-                                                    else settings.llm_video_body_input_text_limit),
                    llm_output_tokens=value.output_tokens.model_dump() if value.output_tokens is not None else dict(settings.llm_output_tokens),
                    summary_prompt=value.summary_prompt if value.summary_prompt is not None else settings.summary_prompt,
                    note_style=value.note_style if value.note_style is not None else settings.note_style)
@@ -81,7 +93,6 @@ def public_settings(settings):
             "free_tier_confirmed": settings.free_tier_confirmed,
             "section_concurrency": settings.llm_section_concurrency,
             "request_interval_seconds": settings.llm_request_interval_seconds,
-            "input_text_limit": settings.llm_input_text_limit, "note_style": settings.note_style,
-            "video_body_input_text_limit": settings.llm_video_body_input_text_limit,
+            "note_style": settings.note_style,
             "output_tokens": dict(settings.llm_output_tokens),
             "summary_prompt": settings.summary_prompt, "default_summary_prompt": DEFAULT_SUMMARY_PROMPT}

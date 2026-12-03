@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 test.beforeEach(async ({ request }) => {
   expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
-  await request.put("/api/v1/settings/model", { data: { token: "fake-style-browser", input_text_limit: 25000, stream: false } });
-  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "" } });
+  await request.put("/api/v1/settings/model", { data: { token: "fake-style-browser", stream: false } });
+  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "", input_text_limit: 25000, video_body_input_text_limit: null } });
 });
 
 async function screenshots(page: Page, name: string) {
@@ -154,6 +154,8 @@ test("风格默认值保存、清空补充要求保留选择，简洁输入预�
   await page.goto("/#settings");
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
   await expect(page.getByLabel("默认笔记风格")).toHaveValue("detailed");
+  await page.getByText("高级生成设置", { exact: true }).click();
+  await page.getByLabel("正文合批预算（字符）", { exact: true }).fill("12000");
   await page.getByLabel("默认笔记风格").selectOption("concise");
   const prompt = page.getByLabel("笔记补充要求（选填）");
   await prompt.fill("突出重点");
@@ -175,9 +177,12 @@ test("风格默认值保存、清空补充要求保留选择，简洁输入预�
   await expect(page.getByLabel("大纲规划预算（字符）", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("正文合批预算（字符）", { exact: true })).toHaveCount(0);
   await inputBudget.fill("18000");
-  await page.getByRole("button", { name: "保存本组预算", exact: true }).click();
-  await expect(page.getByText("生成预算保存成功。", { exact: true })).toBeVisible();
-  await expect.poll(async () => (await (await request.get("/api/v1/settings/model")).json()).input_text_limit).toBe(18000);
+  await save.click();
+  await expect.poll(async () => (await (await request.get("/api/v1/settings/note-style")).json())).toMatchObject({
+    note_style: "concise", input_text_limit: 18000, video_body_input_text_limit: 12000,
+  });
+  await page.getByLabel("默认笔记风格").selectOption("detailed");
+  await expect(page.getByLabel("正文合批预算（字符）", { exact: true })).toHaveValue("12000");
 });
 
 test("文档本次简洁覆盖、短文下载与详尽版本切换", async ({ page, request }) => {

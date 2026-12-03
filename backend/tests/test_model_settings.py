@@ -162,16 +162,22 @@ def test_note_style_saves_and_clears_without_overwriting_model_settings(client, 
         "stream": False, "json_mode": True, "free_tier_confirmed": True, "section_concurrency": 2})
     original = app.state.pipeline.get_settings()
     expected = client.get("/api/v1/settings/model").json()
-    response = client.put("/api/v1/settings/note-style", json={"summary_prompt": "  先解释条件，再给出例子。  "})
-    assert response.status_code == 200 and response.json() == {"summary_prompt": "先解释条件，再给出例子。", "note_style": "detailed"}
+    defaults = client.get("/api/v1/settings/note-style").json()
+    assert defaults == {"summary_prompt": "", "note_style": "detailed",
+                        "input_text_limit": original.llm_input_text_limit, "video_body_input_text_limit": None}
+    budgets = {"input_text_limit": 16000, "video_body_input_text_limit": 11000}
+    response = client.put("/api/v1/settings/note-style", json={"summary_prompt": "  先解释条件，再给出例子。  ", **budgets})
+    styles = {"summary_prompt": "先解释条件，再给出例子。", "note_style": "detailed"}
+    assert response.status_code == 200 and response.json() == {**styles, **budgets}
     assert response.headers["cache-control"] == "no-store"
     assert client.get("/api/v1/settings/note-style").json() == response.json()
-    assert client.get("/api/v1/settings/model").json() == {**expected, **response.json()}
+    assert client.get("/api/v1/settings/model").json() == {**expected, **styles}
     assert original.summary_prompt == "" and app.state.pipeline.get_settings().llm_key == "fake-preserved"
     assert app.state.pipeline.get_settings().summary_prompt == response.json()["summary_prompt"]
     with TestClient(create_app(Settings(data_dir=original.data_dir, static_dir=tmp_path / "absent"), start_worker=False)) as restarted:
         assert restarted.get("/api/v1/settings/note-style").json() == response.json()
-        assert restarted.put("/api/v1/settings/note-style", json={"summary_prompt": ""}).json() == {"summary_prompt": "", "note_style": "detailed"}
+        cleared = restarted.put("/api/v1/settings/note-style", json={"summary_prompt": ""})
+        assert cleared.json() == {"summary_prompt": "", "note_style": "detailed", **budgets}
         assert restarted.get("/api/v1/settings/model").json() == expected
 
 

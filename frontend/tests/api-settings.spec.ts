@@ -47,8 +47,9 @@ test("专属地址保存后仍识别服务商，共用地址的预设可按默�
   await expect(provider).toHaveValue("qwen-token-plan-individual");
 });
 
-test("每组配置保存输入与各阶段输出上限，刷新保留且新配置恢复默认", async ({ page, request }) => {
-  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "" } });
+test("笔记风格统一保存生成预算，切换连接只切换各阶段输出上限", async ({ page, request }) => {
+  const stylePath = "/api/v1/settings/note-style";
+  await request.put(stylePath, { data: { note_style: "detailed", summary_prompt: "", input_text_limit: 25000, video_body_input_text_limit: null } });
   await page.goto("/#settings");
   await page.getByRole("button", { name: "添加配置", exact: true }).click();
   await page.getByLabel("配置名称", { exact: true }).fill("自定义预算");
@@ -65,28 +66,31 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
   for (const [index, value] of Object.values(outputs).entries()) await page.getByLabel(`${labels[index]}输出上限`, { exact: true }).fill(String(value));
   await page.getByRole("button", { name: "保存配置", exact: true }).click();
   await expect(page.locator(".notice[role='status']")).toContainText("配置已保存");
-  const profile = (await (await request.get(root)).json()).profiles.at(-1);
+  const profiles = await (await request.get(root)).json();
+  const profile = profiles.profiles.at(-1);
+  expect(profile.output_tokens).toEqual(outputs);
+  expect(profile).not.toHaveProperty("input_text_limit");
+  expect(profile).not.toHaveProperty("video_body_input_text_limit");
   const noteStyleTab = page.getByRole("tab", { name: "笔记风格", exact: true });
   const apiTab = page.getByRole("tab", { name: "API设置", exact: true });
   const advancedGeneration = page.getByText("高级生成设置", { exact: true });
   const inputBudget = page.locator("details").filter({ has: advancedGeneration });
-  const budgetProfile = inputBudget.getByLabel("API 配置");
-  const saveBudget = page.getByRole("button", { name: "保存本组预算", exact: true });
-  const budgetSaved = page.getByText("生成预算保存成功。", { exact: true });
+  const saveStyle = page.getByRole("button", { name: "保存笔记风格", exact: true });
   await noteStyleTab.click();
   await expect(inputBudget).toHaveJSProperty("open", false);
   await advancedGeneration.click();
-  await budgetProfile.selectOption(profile.id);
+  await expect(inputBudget.getByRole("combobox")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "保存本组预算" })).toHaveCount(0);
   for (const [label, value] of Object.entries(inputs)) await page.getByLabel(label, { exact: true }).fill(String(value));
-  await saveBudget.click();
-  await expect(budgetSaved).toBeVisible();
-  const stored = (await (await request.get(root)).json()).profiles.at(-1);
-  expect(stored).not.toHaveProperty("outline_text_limit");
-  expect(stored.input_text_limit).toBe(22000);
-  expect(stored.video_body_input_text_limit).toBe(14000);
-  expect(stored.output_tokens).toEqual(outputs);
+  await saveStyle.click();
+  await expect.poll(async () => (await (await request.get(stylePath)).json())).toMatchObject({
+    input_text_limit: 22000, video_body_input_text_limit: 14000,
+  });
+  expect(await (await request.get(root)).json()).toEqual(profiles);
   await page.reload();
   await page.getByRole("button", { name: /自定义预算/ }).click();
+  await page.getByRole("button", { name: "启用此配置" }).click();
+  await expect(page.locator(".notice[role='status']")).toContainText("已启用");
   await page.getByText("高级设置", { exact: true }).click();
   for (const [index, value] of Object.values(outputs).entries()) await expect(page.getByLabel(`${labels[index]}输出上限`, { exact: true })).toHaveValue(String(value));
   const outputBudget = page.getByRole("group", { name: "各阶段输出上限（Token）", exact: true });
@@ -94,7 +98,6 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
     if (group === "input") {
       await noteStyleTab.click();
       await advancedGeneration.click();
-      await budgetProfile.selectOption(profile.id);
       for (const [label, value] of Object.entries(inputs)) await expect(page.getByLabel(label, { exact: true })).toHaveValue(String(value));
     }
     for (const width of [1280, 375]) {
@@ -108,11 +111,6 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
       }
     }
   }
-  const bodyLimit = page.getByLabel("正文合批预算（字符）", { exact: true });
-  await bodyLimit.fill("");
-  await saveBudget.click();
-  await expect(budgetSaved).toBeVisible();
-  expect((await (await request.get(root)).json()).profiles.at(-1).video_body_input_text_limit).toBeNull();
   await apiTab.click();
   await page.getByRole("button", { name: "添加配置", exact: true }).click();
   await page.getByText("高级设置", { exact: true }).click();
@@ -125,12 +123,18 @@ test("每组配置保存输入与各阶段输出上限，刷新保留且新配�
   await page.getByLabel("模型 ID", { exact: true }).fill("default-budget-model");
   await page.getByRole("button", { name: "保存配置", exact: true }).click();
   await expect(page.locator(".notice[role='status']")).toContainText("配置已保存");
-  const newProfile = (await (await request.get(root)).json()).profiles.at(-1);
+  await page.getByRole("button", { name: "启用此配置" }).click();
+  await expect(page.locator(".notice[role='status']")).toContainText("已启用");
   await noteStyleTab.click();
   await advancedGeneration.click();
-  await budgetProfile.selectOption(newProfile.id);
-  await expect(page.getByLabel("大纲规划预算（字符）", { exact: true })).toHaveValue("25000");
-  await expect(bodyLimit).toHaveValue("");
+  for (const [label, value] of Object.entries(inputs)) await expect(page.getByLabel(label, { exact: true })).toHaveValue(String(value));
+  await page.getByRole("button", { name: "恢复大纲规划预算默认值" }).click();
+  await page.getByRole("button", { name: "恢复正文合批预算默认值" }).click();
+  await saveStyle.click();
+  await expect.poll(async () => (await (await request.get(stylePath)).json())).toMatchObject({
+    input_text_limit: 25000, video_body_input_text_limit: null,
+  });
+  expect((await request.post(`${root}/${profiles.active_id}/activate`)).ok()).toBe(true);
 });
 
 test("多组连接保存、启用、刷新、编辑、清空密钥和删除相互隔离", async ({ page, request }) => {

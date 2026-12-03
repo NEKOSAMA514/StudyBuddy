@@ -123,10 +123,23 @@ def test_uncommitted_writer_temporary_is_quarantined_and_restart_succeeds(tmp_pa
     fragment = pending if cut is None else pending[:cut]
     temporary.write_bytes(fragment)
     settings = Settings(data_dir=folder.parent, model_dir=tmp_path / "models", log_dir=tmp_path / "log")
+    loaded = load_application_settings(settings)
+    assert getattr(loaded, field) == secret
+    if name == "model-settings.json":
+        saved = storage.read_private_json(main)
+        assert saved["version"] == 3
+        assert saved["input_text_limit"] == settings.llm_input_text_limit and saved["video_body_input_text_limit"] is None
+        assert saved["profiles"][0]["token"] == secret
+        backup, = folder.glob("model-settings.json.before-input-limit-*.bak")
+        assert storage.decode_private(backup.read_bytes()) == storage.decode_private(original)
+        assert_encrypted(folder)
+    else:
+        assert main.read_bytes() == original
+    committed = main.read_bytes()
     for _ in range(2):
         loaded = load_application_settings(settings)
         assert getattr(loaded, field) == secret
-        assert main.read_bytes() == original
+        assert main.read_bytes() == committed
     retained = list((folder / "_uncommitted").iterdir())
     assert len(retained) == 1 and retained[0].read_bytes() == fragment
     assert not temporary.exists()

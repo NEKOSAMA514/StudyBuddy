@@ -506,7 +506,8 @@ def test_single_profile_budget_consolidation_validates_before_replace(tmp_path, 
     path = tmp_path / "_private" / "model-settings.json"
     path.parent.mkdir()
     path.write_text(json.dumps({"outline_text_limit": 3000, "input_text_limit": 7000 if not invalid else 0,
-        "token": "", "clear_token": True, "output_tokens": {**OUTPUT_TOKENS, "chapters": 14000}}), "utf-8")
+        "video_body_input_text_limit": 6000, "token": "", "clear_token": True,
+        "output_tokens": {**OUTPUT_TOKENS, "chapters": 14000}}), "utf-8")
     before = path.read_bytes()
     if invalid:
         with pytest.raises(ValidationError):
@@ -516,20 +517,26 @@ def test_single_profile_budget_consolidation_validates_before_replace(tmp_path, 
     else:
         value = load_settings(Settings(data_dir=tmp_path, llm_key="environment-fake"))
         assert value.llm_key == "" and value.llm_input_text_limit == 7000 and value.llm_output_tokens["chapters"] == 14000
-        assert "outline_text_limit" not in read_private_json(path)
+        assert value.llm_video_body_input_text_limit == 6000
+        saved = read_private_json(path)
+        assert saved["version"] == 3 and saved["input_text_limit"] == 7000
+        assert saved["video_body_input_text_limit"] == 6000
+        assert {"outline_text_limit", "input_text_limit", "video_body_input_text_limit"}.isdisjoint(saved["profiles"][0])
         assert decode_private(next(path.parent.glob("*.bak")).read_bytes()) == (before, True)
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_config_consolidation_all_profiles_and_atomic_failure(tmp_path, monkeypatch, fail):
+def test_v2_store_uses_active_profile_budgets_and_migrates_atomically(tmp_path, monkeypatch, fail):
     from app.util.private_storage import read_private_json, decode_private
     folder = tmp_path / "_private"
     folder.mkdir()
     path = folder / "model-settings.json"
-    value = {"version": 2, "active_id": "one", "summary_prompt": "偏好", "profiles": [
-        {"id": "one", "name": "一", "token": "fake-secret", "outline_text_limit": 3000, "input_text_limit": 12000},
-        {"id": "two", "name": "二", "token": "", "clear_token": True, "outline_text_limit": 4000,
-         "input_text_limit": 16000, "output_tokens": {**OUTPUT_TOKENS, "chapters": 15000}}]}
+    value = {"version": 2, "active_id": "two", "summary_prompt": "偏好", "note_style": "concise", "profiles": [
+        {"id": "one", "name": "一", "token": "", "clear_token": True, "outline_text_limit": 4000,
+         "input_text_limit": 16000, "video_body_input_text_limit": 6000,
+         "output_tokens": {**OUTPUT_TOKENS, "chapters": 15000}},
+        {"id": "two", "name": "二", "token": "fake-secret", "outline_text_limit": 3000, "input_text_limit": 12000,
+         "video_body_input_text_limit": 13000}]}
     path.write_text(json.dumps(value), "utf-8")
     before = path.read_bytes()
     if fail:
@@ -539,12 +546,18 @@ def test_config_consolidation_all_profiles_and_atomic_failure(tmp_path, monkeypa
         assert path.read_bytes() == before
     else:
         loaded = load_settings(Settings(data_dir=tmp_path))
-        assert loaded.llm_key == "fake-secret" and loaded.llm_input_text_limit == 12000
+        assert loaded.llm_profile_id == "two" and loaded.llm_key == "fake-secret"
+        assert loaded.llm_input_text_limit == loaded.llm_video_body_input_text_limit == 12000
+        assert loaded.llm_output_tokens == OUTPUT_TOKENS
+        assert loaded.summary_prompt == "偏好" and loaded.note_style == "concise"
         saved = read_private_json(path)
-        assert all("outline_text_limit" not in p for p in saved["profiles"])
-        assert saved["profiles"][1]["token"] == "" and saved["profiles"][1]["clear_token"]
-        assert saved["profiles"][1]["input_text_limit"] == 16000
-        assert saved["profiles"][1]["output_tokens"]["chapters"] == 15000
-        load_settings(Settings(data_dir=tmp_path))
+        assert saved["version"] == 3 and saved["input_text_limit"] == saved["video_body_input_text_limit"] == 12000
+        assert all({"outline_text_limit", "input_text_limit", "video_body_input_text_limit"}.isdisjoint(p)
+                   for p in saved["profiles"])
+        assert saved["profiles"][0]["token"] == "" and saved["profiles"][0]["clear_token"]
+        assert saved["profiles"][0]["output_tokens"]["chapters"] == 15000
+        migrated = path.read_bytes()
+        assert load_settings(Settings(data_dir=tmp_path)) == loaded
+        assert path.read_bytes() == migrated
     backups = list(folder.glob("*.bak"))
     assert len(backups) == 1 and decode_private(backups[0].read_bytes()) == (before, True)

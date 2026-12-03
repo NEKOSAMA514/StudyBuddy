@@ -790,7 +790,7 @@ test("语言模型并发设置保存后保留且不覆盖笔记风格", async ({
   await expect(interval).toHaveAttribute("max", "60");
 
   // 模型页打开后独立保存风格，后续提交模型表单不能用旧快照覆盖风格。
-  await page.request.put("/api/v1/settings/note-style", { data: { summary_prompt: "独立保存的笔记要求" } });
+  const updatedStyle = await (await page.request.put("/api/v1/settings/note-style", { data: { summary_prompt: "独立保存的笔记要求" } })).json();
   await concurrent.selectOption("2");
   await interval.fill("0");
   await page.getByRole("button", { name: "保存配置", exact: true }).click();
@@ -804,7 +804,7 @@ test("语言模型并发设置保存后保留且不覆盖笔记风格", async ({
   expect(body.request_interval_seconds).toBe(7);
   expect(body).not.toHaveProperty("summary_prompt");
   await expect(page.locator(".notice[role='status']")).toContainText("配置已保存");
-  expect(await (await page.request.get("/api/v1/settings/note-style")).json()).toEqual({ summary_prompt: "独立保存的笔记要求", note_style: "detailed" });
+  expect(await (await page.request.get("/api/v1/settings/note-style")).json()).toEqual(updatedStyle);
   await page.reload();
   await page.getByText("高级设置", { exact: true }).click();
   await expect(concurrent).toHaveValue("2");

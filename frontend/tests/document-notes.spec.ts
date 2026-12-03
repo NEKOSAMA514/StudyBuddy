@@ -24,13 +24,14 @@ test.beforeEach(async ({ request }) => {
 });
 test.afterEach(async ({ request }) => { await clearDocuments(request); });
 
-test("文档切换 API 预算重新预检，超过八段仍可生成", async ({ page, request }) => {
+test("文档切换 API 按全局预算重新预检，超过八段仍可生成", async ({ page, request }) => {
   const doc = await upload(request, "预算预检.txt", "原文".repeat(6500));
   const created = await request.post("/api/v1/settings/model/profiles", { data: {
-    name: "小输入预算", token: "fake-preview", input_text_limit: 6000,
+    name: "另一文档连接", token: "fake-preview",
   } });
   expect(created.ok()).toBe(true);
-  const profile = (await created.json()).profiles.at(-1).id;
+  const { active_id: originalProfile, profiles } = await created.json();
+  const profile = profiles.at(-1).id;
   const pattern = `**/documents/${doc.id}/analysis-preview?llm_profile_id=${profile}&note_style=*`;
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
@@ -51,15 +52,27 @@ test("文档切换 API 预算重新预检，超过八段仍可生成", async ({ 
   await picker.selectOption(profile);
   await expect(start).toBeDisabled();
   await expect(dialog.getByRole("status")).toContainText("正在检查所选配置");
-  await picker.selectOption("default");
+  await picker.selectOption(originalProfile);
   release();
   await expect(start).toBeEnabled();
   await expect(dialog.getByText(/预计 1 段/)).toBeVisible();
   await page.unroute(pattern);
-  await picker.selectOption(profile);
-  await expect(dialog.getByText(/预计 (?:9|[1-9]\d+) 段/)).toBeVisible();
-  await expect(start).toBeEnabled();
-  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  const stylePath = "/api/v1/settings/note-style";
+  const original = await (await request.get(stylePath)).json();
+  try {
+    expect((await request.put(stylePath, { data: { ...original, input_text_limit: 6000 } })).ok()).toBe(true);
+    await picker.selectOption(profile);
+    await expect(dialog.getByText(/预计 (?:9|[1-9]\d+) 段/)).toBeVisible();
+    await expect(start).toBeEnabled();
+    const originalPreview = page.waitForResponse(r => r.url().includes(`/documents/${doc.id}/analysis-preview?`)
+      && new URL(r.url()).searchParams.get("llm_profile_id") === originalProfile);
+    await picker.selectOption(originalProfile);
+    await originalPreview;
+    await expect(dialog.getByText(/预计 (?:9|[1-9]\d+) 段/)).toBeVisible();
+    await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  } finally {
+    await request.put(stylePath, { data: original });
+  }
 });
 
 test("文档笔记复用清单与脚注修复，窄屏保留章节层级", async ({ page, request }) => {

@@ -35,7 +35,7 @@
 
 | 文件 | 磁盘格式 | 说明 |
 |---|---|---|
-| `_private/model-settings.json` | DPAPI 加密的完整业务 JSON | 多组 API、密钥、预算及笔记设置 |
+| `_private/model-settings.json` | DPAPI 加密的完整业务 JSON | API 连接及密钥、各连接的输出 Token 上限、全局笔记风格及输入预算 |
 | `_private/mineru.json` | 同一加密包装 | 独立 MinerU 凭据 |
 | `_private/bilibili-session.bin` | 原有 DPAPI 二进制密文 | 保持历史登录文件兼容；持久化失败会提示本次运行有效 |
 | `_private/recognition-settings.json` | 普通 JSON | 识别型号等非凭据设置 |
@@ -43,6 +43,8 @@
 | 仓库根目录 `.env` | 普通文本 | 启动初值，可能含凭据；不在 DPAPI 文件加密范围内 |
 
 前两种文件保留 `.json` 路径，外层只有 `storage_version`、`protection` 和 Base64 `ciphertext`；解密后才得到原业务结构。`protection` 为 `dpapi-user`，字节加解密、回解核对和原子保存集中在 [private_storage.py](../backend/app/util/private_storage.py)。
+
+模型配置的业务版本为 3。`input_text_limit` 和 `video_body_input_text_limit` 与 `note_style`、`summary_prompt` 同处顶层。`active_id` 指向启用的连接，`profiles` 保存各连接的参数和输出上限。首次加载旧版多组配置时，会先加密备份，再把启用连接的实际输入预算迁到顶层。旧单组配置使用该连接的值。缺少输入预算时采用 25,000，缺少正文预算时保留空值，原先显式设置的正文预算以当时实际生效的较小值迁入。
 
 密文先在内存中生成并回解验证，再写入同目录独占临时文件，刷盘后原子替换目标。保存失败保留主文件，设置服务不发布候选快照，不回退明文保存。
 

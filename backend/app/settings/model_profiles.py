@@ -4,7 +4,7 @@ from dataclasses import replace
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ..errors import AppError
-from .model_settings import ModelSettingsInput, candidate, public_settings
+from .model_settings import InputTextLimit, ModelSettingsInput, candidate, public_note_style, public_settings
 from .model_defaults import MODELSCOPE_BASE_URL
 from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT, OUTPUT_TOKENS, task_budgets, restore_task_budgets
 
@@ -39,9 +39,8 @@ class StoredProfile(ProfileInput):
     id: str = Field(min_length=1, max_length=64)
 
 
-class ProfileStore(BaseModel):
+class ProfileCollection(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    version: Literal[2] = 2
     active_id: str
     profiles: list[StoredProfile] = Field(min_length=1, max_length=50)
     summary_prompt: str = Field(default="", max_length=10000)
@@ -53,6 +52,12 @@ class ProfileStore(BaseModel):
         if len(ids) != len(set(ids)) or self.active_id not in ids:
             raise ValueError("连接编号重复或当前连接不存在")
         return self
+
+
+class ProfileStore(ProfileCollection):
+    version: Literal[3] = 3
+    input_text_limit: InputTextLimit = DEFAULT_INPUT_TEXT_LIMIT
+    video_body_input_text_limit: InputTextLimit | None = None
 
 
 def record(settings, identifier, name):
@@ -84,16 +89,13 @@ def find(settings, identifier):
 def for_profile(settings, profile):
     value = ModelSettingsInput.model_validate({k: v for k, v in profile.items() if k not in {"id", "name"}})
     # 存储的密钥（包括空密钥）优先，绝不回退到其他连接或环境变量。
-    base = replace(settings, llm_key="",
-                   llm_input_text_limit=DEFAULT_INPUT_TEXT_LIMIT, llm_video_body_input_text_limit=None,
-                   llm_output_tokens=dict(OUTPUT_TOKENS))
+    base = replace(settings, llm_key="", llm_output_tokens=dict(OUTPUT_TOKENS))
     return replace(candidate(base, value), llm_profile_id=profile["id"],
                    summary_prompt=settings.summary_prompt, note_style=settings.note_style)
 
 
 def preview(settings, value, identifier=None):
-    base = (for_profile(settings, find(settings, identifier)) if identifier else
-            replace(settings, llm_key="", llm_video_body_input_text_limit=None))
+    base = for_profile(settings, find(settings, identifier)) if identifier else replace(settings, llm_key="")
     return candidate(base, value)
 
 
@@ -138,14 +140,13 @@ def remove(settings, identifier):
 
 
 def stored_profiles(settings):
-    return {"version": 2, "active_id": active_id(settings), "profiles": profiles(settings),
-            "summary_prompt": settings.summary_prompt, "note_style": settings.note_style}
+    return {"version": 3, "active_id": active_id(settings), "profiles": profiles(settings), **public_note_style(settings)}
 
 
-def load_profiles(settings, raw):
-    store = ProfileStore.model_validate(raw)
+def load_profiles(settings, store: ProfileStore):
     updated = replace(settings, llm_profile_id="", llm_profiles=tuple(p.model_dump(exclude={"summary_prompt"}) for p in store.profiles),
-                      summary_prompt=store.summary_prompt, note_style=store.note_style)
+                      summary_prompt=store.summary_prompt, note_style=store.note_style,
+                      llm_input_text_limit=store.input_text_limit, llm_video_body_input_text_limit=store.video_body_input_text_limit)
     return activate(updated, store.active_id)
 
 

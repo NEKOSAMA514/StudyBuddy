@@ -12,20 +12,17 @@ type OutputTokens = Record<typeof outputStages[number][0], number>;
 
 type Profile = APIProfileSummary & {
   base_url: string;
-  stream: boolean; json_mode: boolean; free_tier_confirmed?: boolean; section_concurrency: number; request_interval_seconds: number;
-  input_text_limit: number; video_body_input_text_limit: number | null; output_tokens: OutputTokens;
+  stream: boolean; json_mode: boolean; section_concurrency: number; request_interval_seconds: number;
+  output_tokens: OutputTokens;
 };
 type Profiles = { active_id: string; profiles: Profile[] };
-type Draft = Omit<Profile, "request_interval_seconds" | "input_text_limit" | "output_tokens"> & {
-  request_interval_seconds: number | ""; input_text_limit: number | "";
+type Draft = Omit<Profile, "request_interval_seconds" | "output_tokens"> & {
+  request_interval_seconds: number | "";
   output_tokens: Record<keyof OutputTokens, number | "">;
 };
-export const defaultInputLimit = 25000;
 const empty: Draft = {
   id: "", name: "", base_url: "", model: "", has_token: false,
   stream: true, json_mode: false, section_concurrency: 3, request_interval_seconds: 3,
-  input_text_limit: defaultInputLimit,
-  video_body_input_text_limit: null,
   output_tokens: { outline: 32768, extract: 32768, chapters: 32768, overview: 16384, issue_quotes: 32768, connection_test: 1024 },
 };
 const root = "/settings/model/profiles";
@@ -100,7 +97,6 @@ export function useAPISettings(onSaved: (close: boolean) => void) {
     const p = editing!;
     return { name: p.name, base_url: p.base_url, model: p.model, stream: p.stream, json_mode: p.json_mode,
       section_concurrency: p.section_concurrency, request_interval_seconds: p.request_interval_seconds,
-      ...(!p.id && { input_text_limit: defaultInputLimit }),
       output_tokens: p.output_tokens,
       token: clear ? "" : token, clear_token: clear };
   }
@@ -114,30 +110,6 @@ export function useAPISettings(onSaved: (close: boolean) => void) {
         ? "配置已保存，后续新任务使用此连接；运行中的任务保持原设置。"
         : "配置已保存，点击“启用此配置”供新任务使用。");
       notifySuccess(clear ? "API 密钥已删除。" : "API 配置保存成功。");
-    });
-  }
-  function saveBudgets(detailed: boolean) {
-    const draft = editing!;
-    const previous = saved!.profiles.find(p => p.id === draft.id)!;
-    return run(async signal => {
-      // 连接编辑接口同时接收地址与模型。按编号读取最新值，避免用预算表单的旧草稿覆盖连接设置。
-      const latest = await request<Profiles>(signal);
-      const profile = latest.profiles.find(p => p.id === draft.id);
-      const inputChanged = previous.input_text_limit !== draft.input_text_limit;
-      const bodyChanged = detailed && previous.video_body_input_text_limit !== draft.video_body_input_text_limit;
-      if (!profile || (!inputChanged && !bodyChanged)) return latest;
-      const { name, base_url, model, stream, json_mode, free_tier_confirmed } = profile;
-      return request<Profiles>(signal, `/${encodeURIComponent(draft.id)}`, "PUT", {
-        name, base_url, model, stream, json_mode, free_tier_confirmed,
-        ...(inputChanged && { input_text_limit: draft.input_text_limit }),
-        ...(bodyChanged && { video_body_input_text_limit: draft.video_body_input_text_limit ?? null }),
-      });
-    }, result => {
-      const profile = result.profiles.find(p => p.id === draft.id);
-      setSaved(result);
-      select(profile ?? result.profiles.find(p => p.id === result.active_id)!);
-      if (profile) { onSaved(false); notifySuccess("生成预算保存成功。"); }
-      else setMessage("这组 API 配置已删除，请选择其他配置。");
     });
   }
   const query = editing?.id ? `?profile_id=${encodeURIComponent(editing.id)}` : "";
@@ -169,5 +141,5 @@ export function useAPISettings(onSaved: (close: boolean) => void) {
   const hasCredential = !!token || canReuseSavedToken;
   return { saved, editing, update, providerId, changeProvider, token, changeToken, models, manualModel, setManualModel, busy, message, failed,
     select, create: () => select({ ...empty, name: apiProviders[0].name, base_url: apiProviders[0].baseURL }),
-    save, saveBudgets, readModels, test, activate, remove, original, hasCredential, canReuseSavedToken };
+    save, readModels, test, activate, remove, original, hasCredential, canReuseSavedToken };
 }

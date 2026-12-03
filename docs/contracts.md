@@ -82,11 +82,11 @@
 | MinerU 批次与演示文稿 | 每个 PDF 批次或每份 PPT、PPTX 的上限为轻量 20 页／10 MiB、精准 200 页／200 MiB。PDF 按页数和大小分批，原件仍受文档上传上限约束 | [imports.py](../backend/app/documents/imports.py) |
 | 视频画面识别 | 新任务每秒检查文字区域，逐行识别并保留置信度至少 0.90 的结果；历史任务按保存的采样配置恢复 | [recognition/extraction.py](../backend/app/recognition/extraction.py) |
 | 详尽视频大纲 | 清洗材料可放入一次请求时规划整个视频。超出容量时按当前可用预算求最少段数，靠近平均负载的切点优先选材料停顿。续段计入实际前段大纲 | [segments.py](../backend/app/videos/segments.py) |
-| 详尽视频正文 | 按实际请求容量合批完整章节。`video_body_input_text_limit` 是 API 配置组的可选字符上限，留空时继承 `input_text_limit`，填写时取两者较小值。正文及其材料提取共用这个上限 | [detailed.py](../backend/app/videos/detailed.py)、[budgets.py](../backend/app/analysis/budgets.py) |
+| 详尽视频正文 | 按实际请求容量合批完整章节。全局笔记设置中的 `video_body_input_text_limit` 留空时继承 `input_text_limit`，填写时取两者较小值。正文及其材料提取共用这个上限 | [detailed.py](../backend/app/videos/detailed.py)、[budgets.py](../backend/app/analysis/budgets.py) |
 | 模型并发与间隔 | 默认并发 3、发送间隔 3 秒；设置允许 1～4 和 1～60 秒 | [model_settings.py](../backend/app/settings/model_settings.py) |
 | 默认输入预算 | 25,000 个 Python 字符，不是 Token；实际计量包含系统及发送文字，排除材料 JSON 包装和部分定位元数据 | [budgets.py](../backend/app/analysis/budgets.py) |
 
-各 API 组可保存预算。默认输出上限：规划、提取、章节和引文修正各 32,768 Token，概览 16,384，连接测试 1,024；简洁阶段使用章节输出预算。配置值还需符合所用模型接口能力。
+两项输入预算通过 `/settings/note-style` 与笔记风格一起读取和保存，由所有 API 共用。各 API 组分别保存输出 Token 上限。规划、提取、章节和引文修正默认各 32,768 Token，概览默认 16,384，连接测试默认 1,024。简洁阶段使用章节输出预算。配置值还需符合所用模型接口能力。
 
 输入过大时按流程拆分或压缩发送材料；不能用截掉未覆盖原文来伪造完整结果。文档预检不通过仍可查看已提取材料，提取上限与生成上限不是同一个概念。
 

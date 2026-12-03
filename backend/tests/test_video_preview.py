@@ -146,7 +146,7 @@ def test_detailed_preview_and_generation_share_cleaned_material(tmp_path, monkey
     assert len(list(tmp_path.glob("cleaned-material-*.json"))) == 2
 
 
-def test_preview_api_is_read_only_validates_options_and_recomputes_profile(client, app, video_file):
+def test_preview_api_is_read_only_and_uses_global_input_budget(client, app, video_file):
     video = upload(client, video_file)
     url = f'/api/v1/videos/{video["id"]}/analysis-preview'
     assert client.get(url).json()["character_count"] is None
@@ -162,8 +162,10 @@ def test_preview_api_is_read_only_validates_options_and_recomputes_profile(clien
     assert client.get(url, params={"llm_profile_id": "default", "model": "other"}).status_code == 422
     assert client.get(url, params={"llm_profile_id": "missing"}).status_code == 404
     assert client.get('/api/v1/videos/missing/analysis-preview').status_code == 404
-    profile = client.post('/api/v1/settings/model/profiles', json={"name": "tiny", "input_text_limit": 20}).json()["profiles"][-1]
+    profile = client.post('/api/v1/settings/model/profiles', json={"name": "另一组连接"}).json()["profiles"][-1]
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "input_text_limit": 20}).status_code == 200
     limited = client.get(url, params={"llm_profile_id": profile["id"], "note_style": "concise"}).json()
+    assert limited == client.get(url, params={"note_style": "concise"}).json()
     assert limited["character_count"] == response.json()["character_count"]
     assert limited["estimated_segments"] is None and limited["reason"]
     with app.state.sessions() as session:
