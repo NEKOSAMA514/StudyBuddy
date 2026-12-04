@@ -82,13 +82,13 @@ class DetailedVideoGeneration:
             # 清洗可能删除或移动一行。只有原残片和前后完整读数仍能定位时才采用裁切提示。
             recomposed = {source for sources in self.merged_sources.values() for source in sources}
             intact = {key for key, item in self.material_by_id.items()
-                      if item["text"] == quote_source_text(self.original[key]).strip("\n")}
+                      if quote_source_text(item) == quote_source_text(self.original[key]).strip("\n")}
             for source, clips in clipped_lines.items():
                 key = aliases[source]
                 if key not in self.material_by_id or key in recomposed:
                     continue
                 original_lines = quote_source_text(self.original[key]).split("\n")
-                cleaned_lines = self.material_by_id[key]["text"].split("\n")
+                cleaned_lines = quote_source_text(self.material_by_id[key]).split("\n")
                 for line, before, after in clips:
                     before, after = aliases[before], aliases[after]
                     if {before, after} & recomposed:

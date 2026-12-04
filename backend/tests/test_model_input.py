@@ -40,9 +40,7 @@ def test_deduplication_preserves_speech_and_distinct_ocr_values_across_the_timel
         "E3": evidence[2]["text"].splitlines()[-1],
         "E4": evidence[3]["text"].splitlines()[-1],
     }
-    assert {item["id"]: item["text"] for item in records if item["kind"] == "frame"} == {
-        identifier: text.translate(MATERIAL_PUNCTUATION) for identifier, text in expected.items()
-    }
+    assert {item["id"]: item["text"] for item in records if item["kind"] == "frame"} == expected
     assert timeline == before and clean_detailed_evidence(timeline) == records
     assert sum(len(item["text"]) for item in records) < sum(len(item["text"]) for item in timeline)
 
@@ -123,7 +121,7 @@ def test_ocr_filtered_as_speech_can_reappear_outside_that_speech():
     text = "这里介绍新版本与旧版本的主要差异"
     spoken = {"id": "S1", "kind": "speech", "text": text, "start_seconds": 0, "end_seconds": 2}
     frame = {"id": "E1", "kind": "frame", "text": text, "start_seconds": 1.5, "end_seconds": 1.5}
-    later = {**frame, "id": "E2", "start_seconds": 9, "end_seconds": 9}
+    later = {**frame, "id": "E2", "start_seconds": 30, "end_seconds": 30}
     assert clean_detailed_evidence([spoken, frame, later]) == [spoken, later]
 
 
@@ -189,7 +187,8 @@ def test_sent_plain_text_matches_actual_request_budget(operation):
     else:
         assert all(isinstance(item["text"], str) for item in records)
         assert [(item["id"], item["text"]) for item in records] == [
-            (item["id"], item["text"].replace("\n", " ") if item["kind"] == "frame" else item["text"])
+            (item["id"], item["text"].translate(MATERIAL_PUNCTUATION).replace("\n", " ")
+             if item["kind"] == "frame" else item["text"])
             for item in evidence]
         text_length = sum(len(item["text"]) for item in records)
     assert "start_seconds" not in json.dumps(sent) and "end_seconds" not in json.dumps(sent)
@@ -214,7 +213,7 @@ def test_caption_punctuation_is_ignored_but_formula_and_decimal_differences_rema
                  "text": "第十回合，地图中间刷出星星，往后每二十回合刷一批\n实验结果 Fe3＋ 与 0．01mL。\n实验结果 Fe2＋ 与 0．1mL。"}]
     cleaned = clean_detailed_evidence(evidence)
     assert cleaned == [
-        evidence[0], {**evidence[1], "text": "实验结果 Fe3+ 与 0.01mL。"}]
+        evidence[0], {**evidence[1], "text": "实验结果 Fe3＋ 与 0．01mL。"}]
     sent, _ = pack_chapter_material({"primary": cleaned})
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
         "> [F1] 实验结果 Fe3+ 与 0.01mL。",
@@ -251,10 +250,9 @@ def test_actual_requests_budget_and_repair_use_deduplicated_material(tmp_path, m
     sent_chapter = sent["chapters"][0] if operation == "chapters" else sent["chapter"]
     expected_frames = [evidence[0]["text"].strip().replace("\r\n", "\n")]
     expected_frames.extend(row["text"].splitlines()[-1] for row in evidence[1:])
-    expected_frames = [text.translate(MATERIAL_PUNCTUATION) for text in expected_frames]
     assert [item["text"] for item in coordinator.evidence] == expected_frames
     assert list(coordinator.original.values()) == evidence
-    sent_frames = [text.replace("\n", " ") for text in expected_frames]
+    sent_frames = [text.translate(MATERIAL_PUNCTUATION).replace("\n", " ") for text in expected_frames]
     if operation == "chapters":
         assert sent_chapter == {
             "chapter_id": "C1",
@@ -388,7 +386,7 @@ def test_cleaning_normalizes_sentence_marks_and_keeps_distinct_formulas():
                for index, text in enumerate((exclamation, reread, *formulas))]
 
     cleaned = clean_detailed_evidence(records)
-    assert cleaned == [{**records[0], "text": reread, "source_ids": ["E0", "E1"],
+    assert cleaned == [{**records[0], "source_ids": ["E0", "E1"],
                         "source_end_seconds": 1}, *records[2:]]
     sent, sources = pack_chapter_material({"primary": cleaned})
 
@@ -415,7 +413,7 @@ def test_clipped_ocr_keeps_the_fragment_when_the_complete_line_is_in_another_cha
     assert sources["F1"] == [clipped]
 
 
-def test_cleaned_clip_uses_its_new_line_index_and_requires_both_readings_in_the_chapter(tmp_path):
+def test_globally_covered_clip_keeps_its_independent_label_and_uses_no_stale_hint(tmp_path):
     part = "观察沉淀的转化"
     whole = f"加入硝基苯试剂并充分搅拌，{part}"
     caption = "请大家看一下这个实验。"
@@ -426,14 +424,16 @@ def test_cleaned_clip_uses_its_new_line_index_and_requires_both_readings_in_the_
     model = ModelClient(Settings())
     flow = DetailedVideoGeneration("clip", model, model.settings, tmp_path, raw, 8, asyncio.Event(),
                                    lambda: None, lambda _: None, {}, clipped_lines={"clip": [(1, "first", "last")]})
-    assert next(item for item in flow.evidence if item["id"] == "E3")["text"] == f"{part}\nGrok"
+    assert next(item for item in flow.evidence if item["id"] == "E3")["text"] == "Grok"
+    assert not flow.clipped_lines
     chapter = {"primary": flow.evidence, "context": [], "start_seconds": 0, "end_seconds": 8}
     sent, _ = pack_chapter_material({**chapter, "clipped_lines": flow.chapter_clips(chapter)})
     assert "> [F2] Grok" in sent["primary"].splitlines()
     early = {**chapter, "end_seconds": 2.5,
              "primary": [item for item in chapter["primary"] if item["id"] != "E4"]}
     early_sent, _ = pack_chapter_material({**early, "clipped_lines": flow.chapter_clips(early)})
-    assert f"> [F2] {part} Grok" in early_sent["primary"].splitlines()
+    assert f"> [F1] {whole.translate(MATERIAL_PUNCTUATION)}" in early_sent["primary"].splitlines()
+    assert "> [F2] Grok" in early_sent["primary"].splitlines()
 
 
 def test_chapter_context_is_plain_timeline_text_and_crossing_frames_are_citable():
@@ -634,10 +634,8 @@ def test_cleaning_deduplicates_identical_formula_lines_and_keeps_value_changes()
     before = deepcopy(records)
 
     cleaned = clean_detailed_evidence(records)
-    assert cleaned == [records[0], {**first, "text": formula.replace('，', ','),
-                                  "source_ids": ["E2", "E3"], "source_end_seconds": 6},
-                       {**clipped, "text": "观察沉淀转化"}, {**different, "text": changed.replace('，', ',')},
-                       {**later, "text": formula.replace('，', ',')}]
+    assert cleaned == [records[0], {**first, "source_ids": ["E2", "E3"], "source_end_seconds": 6},
+                       {**clipped, "text": "观察沉淀转化"}, different, later]
     sent, sources = pack_chapter_material({"primary": cleaned})
 
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
@@ -779,7 +777,7 @@ def test_outline_counts_every_record_and_ocr_line_separator_during_repair(monkey
     assert "ocr_texts" not in sent
     assert "anchors" not in sent
     assert sent == {"context": payload["context"], "evidence": [
-        {"id": identifier, "text": item["text"].replace("\r\n", "\n").replace("\n", " ")
+        {"id": identifier, "text": item["text"].translate(MATERIAL_PUNCTUATION).replace("\r\n", "\n").replace("\n", " ")
          if item["kind"] == "frame" else item["text"]}
         for identifier, item in zip(("F1", "S1", "F2", "F3", "F4"), evidence, strict=True)]}
     overhead = model.input_characters("outline", {"evidence": [], "context": payload["context"]})

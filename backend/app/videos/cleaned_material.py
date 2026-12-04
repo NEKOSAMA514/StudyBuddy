@@ -8,7 +8,7 @@ from .model_input import clean_detailed_evidence
 from .versions import digest
 
 
-CLEANING_VERSION = "v2"
+CLEANING_VERSION = "v3"
 
 
 def detailed_material(folder, ordered, *, persist):
@@ -33,6 +33,6 @@ def detailed_material(folder, ordered, *, persist):
         with TemporaryDirectory(dir=folder) as temporary:
             pending = Path(temporary) / path.name
             pending.write_text(json.dumps({"checksum": digest([key, materials]), "materials": materials},
-                                          ensure_ascii=False), encoding="utf-8")
+                                          ensure_ascii=False, indent=2), encoding="utf-8")
             replace_file(pending, path)
     return materials
