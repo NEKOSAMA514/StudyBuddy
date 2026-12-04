@@ -4,8 +4,9 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import accumulate, count, groupby
+from itertools import accumulate, count
 from ..recognition.ocr_text import FORMULA_SYMBOLS, OCR_SYMBOLS, requires_literal_match
+from .fixed_material import deduplicate_fixed_lines
 from .ocr_recovery import (NEGATIONS, OCR_REPEAT_SECONDS, SLIDE_REPEAT_SECONDS, _normalized,
                            _ocr_line_endings, quote_source_text, recover_ocr)
 
@@ -247,10 +248,6 @@ def _speech_comparison_text(text):
     return "".join(text[index] for index in _speech_offsets(text))
 
 
-def _join_ocr_parts(parts):
-    return "\n".join("".join(text for _, text in line) for _, line in groupby(parts, key=lambda part: part[0]))
-
-
 @dataclass(frozen=True, slots=True)
 class _SpeechPassage:
     raw: str
@@ -480,7 +477,6 @@ def clean_detailed_evidence(records):
         return _spoken_join(left, right, left_offset, right_end, passages)
 
     frames = sorted((item for item in records if item["kind"] == "frame"), key=_start_order)
-    frame_order = {item["id"]: index for index, item in enumerate(frames)}
     recovered = defaultdict(list)
     for part in recover_ocr(frames, confirm_join):
         recovered[part.frame_id].append(part)
@@ -492,22 +488,7 @@ def clean_detailed_evidence(records):
             # 局部去重后，最早能支持剩余文字的帧可能已经变化。
             retained[part.frame_id].append(part)
 
-    cleaned = []
-    for item in records:
-        if item["kind"] != "frame":
-            cleaned.append(item)
-            continue
-        parts = sorted(retained[item["id"]], key=lambda part: (part.row, part.part, part.offset))
-        text = _join_ocr_parts((part.row, part.text) for part in parts).strip("\n")
-        if not text.strip():
-            continue
-        material = {**item, "text": text}
-        source_ids = {source for part in parts if part.text.strip() for source in part.source_ids}
-        if len(source_ids) > 1:
-            material["source_ids"] = sorted(source_ids, key=frame_order.__getitem__)
-            material["source_end_seconds"] = max(part.end_seconds for part in parts if part.text.strip())
-        cleaned.append(material)
-    return cleaned
+    return deduplicate_fixed_lines(records, frames, retained)
 
 
 def _chapter_frame_texts(items, seen_frames, clipped_lines):

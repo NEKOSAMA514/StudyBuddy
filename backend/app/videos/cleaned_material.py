@@ -8,7 +8,7 @@ from .model_input import clean_detailed_evidence
 from .versions import digest
 
 
-CLEANING_VERSION = "v3"
+CLEANING_VERSION = "v4"
 
 
 def detailed_material(folder, ordered, *, persist):

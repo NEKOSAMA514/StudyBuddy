@@ -156,6 +156,26 @@ def _cuts_token(text, i):
             or a.isdigit() and b in ".:%/+-" or a in ".:%/+-" and b.isdigit())
 
 
+def _coverage_offset(whole, fragment, literal, *, allow_negated_prefix_crop=False):
+    if not fragment or len(whole) <= len(fragment):
+        return None
+    pos = whole.find(fragment)
+    if pos < 0 or whole.find(fragment, pos + 1) >= 0:
+        return None
+    end = pos + len(fragment)
+    if literal:
+        # 独立表达式只接受整条相等；含数值的讲解不能截在数值与单位之间。
+        if not re.search(r"[\u3400-\u9fff]", fragment):
+            return None
+        after = whole[end:].lstrip()
+        if _ascii_word(fragment[-1]) and after and after[0] not in PROSE_MARKS:
+            return None
+    if (NEGATED_END.search(whole[:pos]) and not (allow_negated_prefix_crop and end == len(whole))
+            or _cuts_token(whole, pos) or _cuts_token(whole, end)):
+        return None
+    return pos
+
+
 def _same_frame_overlap(left, right, shift):
     by_frame = defaultdict(list)
     for s in left.sources:
@@ -243,22 +263,12 @@ class _LocalOCR:
                 and len(shared - {""}) >= 2 and 2 * len(shared) >= min(len(rows_a), len(rows_b)))
 
     def _covers(self, whole, fragment):
-        if (not fragment.key or whole.structural or fragment.structural
-                or len(whole.key) <= len(fragment.key)):
+        if whole.structural or fragment.structural:
             return None
-        pos = whole.key.find(fragment.key)
+        pos = _coverage_offset(whole.key, fragment.key, fragment.literal)
+        if pos is None or _same_frame_overlap(whole, fragment, pos):
+            return None
         end = pos + len(fragment.key)
-        if fragment.literal:
-            # 独立表达式只接受整条相等；含数值的讲解可以被包含，但不能截在数值与单位之间。
-            if not re.search(r"[\u3400-\u9fff]", fragment.key):
-                return None
-            if (_ascii_word(fragment.key[-1]) and whole.key[end:].lstrip()
-                    and whole.key[end:].lstrip()[0] not in PROSE_MARKS):
-                return None
-        if (pos < 0 or whole.key.find(fragment.key, pos+1) >= 0 or NEGATED_END.search(whole.key[:pos])
-                or _cuts_token(whole.key, pos) or _cuts_token(whole.key, end)
-                or _same_frame_overlap(whole, fragment, pos)):
-            return None
         if any(_near(a, b, RECOVERY_WINDOW_SECONDS) for a in whole.sources for b in fragment.sources
                if a.at < end and pos < a.at + len(a.positions)):
             return pos
