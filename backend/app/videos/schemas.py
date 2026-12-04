@@ -71,7 +71,7 @@ def current_notes(result):
 
 
 def ground_chapters(chapters, issues, evidence, duration, *, start=0.0, end=None,
-                    legacy_ocr_line_join=False, format_version=LEGACY_FORMAT_VERSION, primary_ids=None):
+                    legacy_ocr_line_join=False, format_version=LEGACY_FORMAT_VERSION, primary_ids=None, issue_scopes=None):
     end = duration if end is None else end
     if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end <= duration):
         raise AppError("invalid_timestamp", "笔记覆盖范围无效。")
@@ -83,9 +83,14 @@ def ground_chapters(chapters, issues, evidence, duration, *, start=0.0, end=None
         raise AppError("invalid_evidence", "无法校验当前笔记格式。")
     seen = {chapter["chapter_id"] for chapter in result}
     for issue in issues:
-        ground_timestamps(issue["evidence_ids"], evidence, duration)
+        ids = issue["evidence_ids"]
+        ground_timestamps(ids, evidence, duration)
+        if issue_scopes is not None:
+            allowed, citable = issue_scopes.get(issue["chapter_id"], (set(), set()))
+            if not allowed.issuperset(ids) or not citable.intersection(ids):
+                raise AppError("invalid_evidence", "存疑项引用的证据不属于对应章节材料。")
         if issue["chapter_id"] not in seen or issue.get("quote") and find_source_quote(
-                issue["quote"], (evidence[i] for i in issue["evidence_ids"]), legacy_ocr_line_join=legacy_ocr_line_join) is None:
+                issue["quote"], (evidence[i] for i in ids), legacy_ocr_line_join=legacy_ocr_line_join) is None:
             raise AppError("invalid_evidence", "存疑原文与对应证据不一致。")
     return result
 

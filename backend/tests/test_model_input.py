@@ -36,7 +36,7 @@ def test_deduplication_preserves_speech_and_distinct_ocr_values_across_the_timel
     assert [item["id"] for item in records] == ["S1", "E2", "E3", "E4"]
     assert records[0] == speech
     expected = {
-        "E2": evidence[1]["text"].rstrip().replace("\r\n", "\n"),
+        "E2": evidence[1]["text"].splitlines()[-1],
         "E3": evidence[2]["text"].splitlines()[-1],
         "E4": evidence[3]["text"].splitlines()[-1],
     }
@@ -51,7 +51,8 @@ def test_identical_frames_are_removed_but_repeated_matrix_rows_in_one_frame_rema
     text = "矩阵计算过程如下\n1 0 0\n1 0 0\n0 1 0"
     evidence = [{"id": f"E{i}", "kind": "frame", "text": text, "start_seconds": i, "end_seconds": i}
                 for i in range(2)]
-    assert clean_detailed_evidence(evidence) == evidence[:1]
+    assert clean_detailed_evidence(evidence) == [{**evidence[0], "source_ids": ["E0", "E1"],
+                                                   "source_end_seconds": 1}]
     unique = [evidence[0], {**evidence[1], "text": "矩阵计算的新步骤\n1 0 0\n0 0 1"}]
     assert clean_detailed_evidence(unique) == unique
 
@@ -114,14 +115,15 @@ def test_repeated_slide_body_is_compacted_while_labels_and_new_values_are_kept()
     later = {**first, "id": "E2", "start_seconds": 10, "end_seconds": 10,
              "text": f"DeepSeek\n{repeated}\n试剂用量是0.01毫升"}
     assert clean_detailed_evidence([first, later]) == [
-        first, {**later, "text": "DeepSeek\n试剂用量是0.01毫升"}]
+        {**first, "source_ids": ["E1", "E2"], "source_end_seconds": 10},
+        {**later, "text": "DeepSeek\n试剂用量是0.01毫升"}]
 
 
 def test_ocr_filtered_as_speech_can_reappear_outside_that_speech():
     text = "这里介绍新版本与旧版本的主要差异"
     spoken = {"id": "S1", "kind": "speech", "text": text, "start_seconds": 0, "end_seconds": 2}
     frame = {"id": "E1", "kind": "frame", "text": text, "start_seconds": 1.5, "end_seconds": 1.5}
-    later = {**frame, "id": "E2", "start_seconds": 2.5, "end_seconds": 2.5}
+    later = {**frame, "id": "E2", "start_seconds": 9, "end_seconds": 9}
     assert clean_detailed_evidence([spoken, frame, later]) == [spoken, later]
 
 
@@ -386,7 +388,8 @@ def test_cleaning_normalizes_sentence_marks_and_keeps_distinct_formulas():
                for index, text in enumerate((exclamation, reread, *formulas))]
 
     cleaned = clean_detailed_evidence(records)
-    assert cleaned == [{**records[0], "text": reread}, *records[2:]]
+    assert cleaned == [{**records[0], "text": reread, "source_ids": ["E0", "E1"],
+                        "source_end_seconds": 1}, *records[2:]]
     sent, sources = pack_chapter_material({"primary": cleaned})
 
     assert sent["primary"].splitlines() == [
@@ -423,12 +426,14 @@ def test_cleaned_clip_uses_its_new_line_index_and_requires_both_readings_in_the_
     model = ModelClient(Settings())
     flow = DetailedVideoGeneration("clip", model, model.settings, tmp_path, raw, 8, asyncio.Event(),
                                    lambda: None, lambda _: None, {}, clipped_lines={"clip": [(1, "first", "last")]})
-    assert flow.evidence[-1]["text"] == f"{part}\nGrok"
+    assert next(item for item in flow.evidence if item["id"] == "E3")["text"] == f"{part}\nGrok"
     chapter = {"primary": flow.evidence, "context": [], "start_seconds": 0, "end_seconds": 8}
     sent, _ = pack_chapter_material({**chapter, "clipped_lines": flow.chapter_clips(chapter)})
     assert "> [F2] Grok" in sent["primary"].splitlines()
-    early = {**chapter, "end_seconds": 3}
-    assert not flow.chapter_clips(early)
+    early = {**chapter, "end_seconds": 2.5,
+             "primary": [item for item in chapter["primary"] if item["id"] != "E4"]}
+    early_sent, _ = pack_chapter_material({**early, "clipped_lines": flow.chapter_clips(early)})
+    assert f"> [F2] {part} Grok" in early_sent["primary"].splitlines()
 
 
 def test_chapter_context_is_plain_timeline_text_and_crossing_frames_are_citable():
@@ -546,9 +551,9 @@ def test_cleaning_matches_exact_prose_across_visual_line_breaks():
                          f"{different}{visual}\n"
                          f"{quantity}\n能仅凭画面判定整道题目的答案。\n{outside}")
     chapter = {"primary": [
-        timed_record("E1", "speech", 31, 32, "本章需要说明怎样"),
-        timed_record("E2", "speech", 38, 39, "整理这份原始材料"),
-        timed_record("E3", "speech", 44, 46, long_line + "证明材料。"),
+        timed_record("E1", "speech", 60, 60.5, "本章需要说明怎样"),
+        timed_record("E2", "speech", 60.5, 61, "整理这份原始材料"),
+        timed_record("E3", "speech", 61, 62, long_line + "证明材料。"),
         frame,
         timed_record("E5", "speech", 87, 89, "这份补充资料可以帮助整理完整的复习笔记。"
                      f"{quantity}2。不能仅凭画面判定整道题目的答案。"),
@@ -579,13 +584,13 @@ def test_cleaning_uses_the_speech_block_where_the_frame_appears():
         timed_record("E6", "frame", 62, 63, following),
     ]
     cleaned = clean_detailed_evidence(records)
-    cleaned_crossing = {**crossing, "text": following}
-    assert cleaned == [*records[:2], cleaned_crossing, gap, records[4]]
+    cleaned_crossing = {**crossing, "text": first}
+    assert cleaned == [*records[:2], cleaned_crossing, records[4]]
     sent, sources = pack_chapter_material({"primary": cleaned})
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
-        f"> [F1] {following}", f"> [F2] {following}",
+        f"> [F1] {first}",
     ]
-    assert sources == {"New_S1": records[:2], "New_S2": [records[4]], "F1": [cleaned_crossing], "F2": [gap]}
+    assert sources == {"New_S1": records[:2], "New_S2": [records[4]], "F1": [cleaned_crossing]}
 
 
 def test_cleaning_removes_spoken_short_phrases_and_continuous_repeated_sentences():
@@ -608,6 +613,7 @@ def test_cleaning_removes_spoken_short_phrases_and_continuous_repeated_sentences
     before = deepcopy(records)
     cleaned = clean_detailed_evidence(records)
     cleaned_extra = {**extra, "text": "画面另有一条提醒。"}
+    first = {**first, "source_ids": ["E2", "E4", "E6"], "source_end_seconds": 3}
     assert cleaned == [records[0], first, label, records[4], cleaned_extra, later, records[-1]]
     sent, sources = pack_chapter_material({"primary": cleaned})
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
@@ -628,7 +634,8 @@ def test_cleaning_deduplicates_identical_formula_lines_and_keeps_value_changes()
     before = deepcopy(records)
 
     cleaned = clean_detailed_evidence(records)
-    assert cleaned == [records[0], {**first, "text": formula.replace('，', ',')},
+    assert cleaned == [records[0], {**first, "text": formula.replace('，', ','),
+                                  "source_ids": ["E2", "E3"], "source_end_seconds": 6},
                        {**clipped, "text": "观察沉淀转化"}, {**different, "text": changed.replace('，', ',')},
                        {**later, "text": formula.replace('，', ',')}]
     sent, sources = pack_chapter_material({"primary": cleaned})

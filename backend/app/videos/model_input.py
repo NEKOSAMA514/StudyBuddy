@@ -2,23 +2,18 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
+from functools import lru_cache
 from itertools import accumulate, count, groupby
 from ..recognition.ocr_text import FORMULA_SYMBOLS, OCR_SYMBOLS, requires_literal_match
+from .ocr_recovery import (NEGATIONS, OCR_REPEAT_SECONDS, SLIDE_REPEAT_SECONDS, _normalized,
+                           _ocr_line_endings, _short_ocr_label, quote_source_text, recover_ocr)
 
 
-OCR_REPEAT_SECONDS = 2
-SLIDE_REPEAT_SECONDS = 30
 CONTEXT_SECONDS = 60
 SPEECH_LINK_SECONDS = 1
 SPEECH_BLOCK_SECONDS = 60
 MIN_OCR_TEXT_MATCH = 5
-NEGATIONS = "不没未无非别勿否"
 EXPRESSION_DELIMITERS = ".,:。!?;；、…“”‘’\"'"
-OCR_SENTENCE_END = re.compile(r"(?<=。)|(?<=[\u3400-\u9fff][!?])|(?<=[!?])(?=[\u3400-\u9fff])")
-
-
-def _ocr_line_endings(text):
-    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def ocr_request_text(text):
@@ -37,11 +32,6 @@ def outline_source_aliases(records):
         counts[prefix] += 1
         aliases[item["id"]] = f"{prefix}{counts[prefix]}"
     return aliases
-
-
-def quote_source_text(item):
-    text = item["text"]
-    return _ocr_line_endings(text).translate(OCR_SYMBOLS) if item.get("kind") == "frame" else text
 
 
 def find_source_quote(quote, sources, *, legacy_ocr_line_join=False):
@@ -89,10 +79,6 @@ def _speech_at_frames(frames, records, tolerance):
         yield frame, overlapping(t - tolerance, t + tolerance)
 
 
-def _normalized(text):
-    return re.sub(r'[\s，,。；;：:、！？!?“”"‘’]', "", text)
-
-
 def _expression_edge(char):
     return (char.isdigit() or char in FORMULA_SYMBOLS + "." or
             (char.isalpha() and not "\u3400" <= char <= "\u9fff"))
@@ -117,11 +103,10 @@ def _literal_in_speech(candidate, speech):
     return False
 
 
-def _without_repeated_lines(lines, current, previous, gap, *, preserve_labels=False):
+def _without_repeated_lines(lines, current, previous, gap):
     minimum = 6 if gap <= OCR_REPEAT_SECONDS else 12
     repeats = {line for line, count in current.items()
-               if previous[line] == count and len(_normalized(line)) >= minimum
-               and not (preserve_labels and _short_ocr_label("".join(line.split())))}
+               if previous[line] == count and len(_normalized(line)) >= minimum}
     if gap <= OCR_REPEAT_SECONDS or (len(repeats) >= 2 and
             2 * sum(map(len, repeats)) >= sum(map(len, current))):
         return [line for line in lines if line.strip() not in repeats]
@@ -231,110 +216,120 @@ def _speech_comparison_text(text):
     return re.sub(r"(?<![A-Za-z0-9])[.·]|[.·](?![A-Za-z0-9])", "", _normalized(text).replace("…", ""))
 
 
-def _spoken_duplicate(raw, plain, spoken, normalized_speech):
-    literal = requires_literal_match(raw)
-    if len(plain) < (12 if literal else MIN_OCR_TEXT_MATCH):
-        return False
-    if literal:
-        candidate = re.sub(r"。+$|(?<=[\u3400-\u9fff])[!?]+$", "", raw.strip())
-        return _literal_in_speech(candidate, spoken)
-    return plain in normalized_speech and bool(re.search(rf"(?<![{NEGATIONS}]){re.escape(plain)}", normalized_speech))
-
-
-def _ocr_text_parts(text):
-    return [(row, part) for row, line in enumerate(text.split("\n"))
-            for part in OCR_SENTENCE_END.split(line) if part or not line]
-
-
 def _join_ocr_parts(parts):
     return "\n".join("".join(text for _, text in line) for _, line in groupby(parts, key=lambda part: part[0]))
 
 
-def _short_ocr_label(raw):
-    return raw.isalpha() and (len(raw) <= 3 or (raw.isascii() and len(raw) < 12))
+def _local_speech_passages(records):
+    overlapping = _overlap_lookup(item for item in records if item["kind"] == "speech" and item["text"].strip())
+
+    @lru_cache(maxsize=128)
+    def passages_at(start, end):
+        if start is None or end is None:
+            return ()
+        runs = []
+        last_end = None
+        for item in overlapping(start - SPEECH_LINK_SECONDS, end + SPEECH_LINK_SECONDS):
+            if last_end is None or item["start_seconds"] > last_end + SPEECH_LINK_SECONDS:
+                runs.append([])
+            runs[-1].append(_ocr_line_endings(item["text"]).translate(OCR_SYMBOLS))
+            last_end = max(last_end or 0, item["end_seconds"])
+        passages = []
+        for fragments in runs:
+            parts = [_speech_comparison_text(text) for text in fragments]
+            seams = frozenset(accumulate(map(len, parts[:-1])))
+            passages.append(("".join(fragments), "".join(parts), seams))
+        return passages
+
+    return passages_at
 
 
-def _without_spoken_lines(text, spoken, normalized_speech):
-    longest = len(normalized_speech) + 1
-    parts = _ocr_text_parts(text)
-    # 独立成行的短词可能是角色或图表名牌，保留它们的出现位置。
-    labels = [_short_ocr_label("".join(part.split())) for _, part in parts]
+def _spoken_duplicate(raw, plain, passages, *, joined=False):
+    if not plain or not passages:
+        return False
+    literal = requires_literal_match(raw)
+    if literal or re.search(r"[A-Za-z]", raw):
+        # 英文术语保留原词边界；去除空格后的子串可能是另一个标识符。
+        candidate = re.sub(r"。+$|(?<=[\u3400-\u9fff])[!?]+$", "", raw.strip())
+        minimum = 12 if literal else MIN_OCR_TEXT_MATCH
+        return len(plain) >= minimum and any(_literal_in_speech(candidate, spoken) for spoken, _, _ in passages)
+
+    short = len(plain) < MIN_OCR_TEXT_MATCH
+    if short and not re.fullmatch(r"[\u3400-\u9fff]{2,}", plain):
+        return False
+    # 短字幕的内部停顿与原始语音记录边界对齐，才能单独证明跨记录的重复。
+    pauses = ()
+    if short and len(plain) >= 3:
+        pauses = tuple(len(_speech_comparison_text(raw[:m.start()])) for m in re.finditer(r"[,;。!?]", raw))
+    for _, speech, seams in passages:
+        if plain not in speech:
+            continue
+        for match in re.finditer(rf"(?<![{NEGATIONS}]){re.escape(plain)}", speech):
+            if speech[:match.start()].endswith(("不能", "不会", "没有", "禁止", "不得", "不要", "无法", "不可", "不再")):
+                continue
+            if not short or joined or any(0 < p < len(plain) and match.start() + p in seams for p in pauses):
+                return True
+    return False
+
+
+def _unspoken_parts(parts, passages):
+    if not passages:
+        return parts
     retained = []
     index = 0
     while index < len(parts):
         raw, last_match = "", index
         for end in range(index, len(parts)):
-            if labels[end]:
+            part = parts[end]
+            if not part.text.strip() or (not part.joined and _short_ocr_label("".join(part.text.split()))):
                 break
-            row, part = parts[end]
-            raw += part
-            if row != parts[index][0] and requires_literal_match(raw):
+            raw += part.text
+            if part.row != parts[index].row and requires_literal_match(raw):
                 break
             plain = _speech_comparison_text(raw)
-            if len(plain) > longest:
+            if not any(plain in speech for _, speech, _ in passages):
                 break
-            if _spoken_duplicate(raw, plain, spoken, normalized_speech):
+            if _spoken_duplicate(raw, plain, passages, joined=part.joined and end == index):
                 last_match = end + 1
         if last_match == index:
             retained.append(parts[index])
         index = max(index + 1, last_match)
-    return _join_ocr_parts(retained).strip("\n")
+    return retained
 
 
 def clean_detailed_evidence(records):
-    """在完整时间线上匹配口播和相邻画面，输出带原始 ID、时间和换行的材料。"""
-    speech_blocks = _speech_blocks([item for item in records if item["kind"] == "speech" and item["text"].strip()])
-    blocks_at = _overlap_lookup(speech_blocks)
-    speech_texts = {}
-    for block in speech_blocks:
-        spoken = _ocr_line_endings("\n".join(fragment["text"] for fragment in block["fragments"])).translate(OCR_SYMBOLS)
-        speech_texts[block["fragments"][0]["id"]] = (spoken, _speech_comparison_text(spoken))
-    previous_parts = {}
-    previous_start, previous_block, previous_text, previous_lines = None, None, None, Counter()
-    retained = []
+    """先恢复全片画面文字，再按各候选自身的时间范围与连续语音核对。"""
+    passages_at = _local_speech_passages(records)
+
+    def confirm_join(text, start, end):
+        return _spoken_duplicate(text, _speech_comparison_text(text), passages_at(start, end), joined=True)
+
+    frames = sorted((item for item in records if item["kind"] == "frame"), key=_start_order)
+    frame_order = {item["id"]: index for index, item in enumerate(frames)}
+    recovered = defaultdict(list)
+    for part in recover_ocr(frames, confirm_join):
+        recovered[part.frame_id].append(part)
+
+    cleaned = []
     for item in records:
         if item["kind"] != "frame":
-            retained.append(item)
+            cleaned.append(item)
             continue
-        start, end = item.get("start_seconds"), item.get("end_seconds")
-        timed = start is not None and end is not None
-        text = quote_source_text(item).strip("\n")
-        overlapping = blocks_at(start, end) if timed else []
-        block_id = None
-        if overlapping:
-            # 优先使用画面开始时的语音块，若从停顿延续进语音，则用首个相交块。
-            block = next((block for block in reversed(overlapping) if block["start_seconds"] <= start), overlapping[0])
-            block_id = block["fragments"][0]["id"]
-            text = _without_spoken_lines(text, *speech_texts[block_id])
-        if timed:
-            lines = text.splitlines(keepends=True)
-            current = Counter(line.strip() for line in lines)
-            gap = start - previous_start if previous_start is not None and previous_block == block_id else float("inf")
-            parts = _ocr_text_parts(text)
-            repeated = set()
-            for part, count in Counter(part.strip() for _, part in parts).items():
-                if (len(_normalized(part)) < MIN_OCR_TEXT_MATCH
-                        or _short_ocr_label("".join(part.split()))):
-                    continue
-                # 画面之间用统一符号后的整行比较，数值或运算符不同的行分别保留。
-                key = (block_id, part)
-                previous = previous_parts.get(key)
-                # 逐字出现的字幕会重复带上此前的整句，即使其间插入了名牌等画面。
-                if previous and previous[0] < start <= previous[1] + OCR_REPEAT_SECONDS and previous[2] == count:
-                    repeated.add(part)
-                previous_parts[key] = (start, end, count)
-            visible = text
-            if 0 <= gap <= OCR_REPEAT_SECONDS and visible == previous_text:
-                text = ""
-            elif 0 <= gap <= SLIDE_REPEAT_SECONDS:
-                text = "".join(_without_repeated_lines(lines, current, previous_lines, gap, preserve_labels=True)).strip("\n")
-            previous_start, previous_block, previous_text, previous_lines = start, block_id, visible, current
-            if text and repeated:
-                text = _join_ocr_parts((row, part) for row, part in _ocr_text_parts(text)
-                                       if part.strip() not in repeated).strip("\n")
-        if text.strip():
-            retained.append({**item, "text": text})
-    return retained
+        # 只组合代表帧中相邻且来自同组原图的行句，避免借用其他时刻的语音判断重复。
+        parts = []
+        for _, group in groupby(recovered[item["id"]], key=lambda part: part.source_ids):
+            group = list(group)
+            parts.extend(_unspoken_parts(group, passages_at(group[0].start_seconds, group[0].end_seconds)))
+        text = _join_ocr_parts((part.row, part.text) for part in parts).strip("\n")
+        if not text.strip():
+            continue
+        material = {**item, "text": text}
+        source_ids = {source for part in parts if part.text.strip() for source in part.source_ids}
+        if len(source_ids) > 1:
+            material["source_ids"] = sorted(source_ids, key=frame_order.__getitem__)
+            material["source_end_seconds"] = max(part.end_seconds for part in parts if part.text.strip())
+        cleaned.append(material)
+    return cleaned
 
 
 def _chapter_frame_texts(items, seen_frames, clipped_lines):

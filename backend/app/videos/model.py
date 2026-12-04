@@ -44,7 +44,8 @@ class ModelClient(BaseModelClient):
                     for item in chapter[key]:
                         if key == "context" and item["kind"] == "frame" and (item["id"], item["text"]) in primary_frames:
                             continue
-                        record = {field: value for field, value in item.items() if field not in {"start_seconds", "end_seconds"}}
+                        record = {field: value for field, value in item.items() if field not in {
+                            "start_seconds", "end_seconds", "source_ids", "source_end_seconds"}}
                         record["text"] = evidence_request_text(item)
                         if key == "primary" and item["id"] in links:
                             record["nearby_speech_id"] = links[item["id"]]

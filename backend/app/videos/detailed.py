@@ -69,21 +69,30 @@ class DetailedVideoGeneration:
         ordered = sorted(evidence, key=lambda e: (e["start_seconds"], e["end_seconds"], e["id"]))
         self.original = {f"E{i + 1}": item for i, item in enumerate(ordered)}
         aliases = {item["id"]: alias for alias, item in self.original.items()}
-        self.evidence = [{**item, "id": aliases[item["id"]]} for item in detailed_material(folder, ordered, persist=True)]
+        # 参与重组的原始画面仅用于引用，模型材料和章节归属只使用代表记录。
+        self.evidence, self.merged_sources = [], {}
+        for item in detailed_material(folder, ordered, persist=True):
+            identifier = aliases[item["id"]]
+            if source_ids := item.get("source_ids"):
+                self.merged_sources[identifier] = tuple(aliases[source] for source in source_ids)
+            self.evidence.append({"id": identifier, **{key: item[key] for key in ("kind", "start_seconds", "end_seconds", "text")}})
         self.material_by_id = {item["id"]: item for item in self.evidence}
         self.clipped_lines = {}
         if clipped_lines:
             # 清洗可能删除或移动一行。只有原残片和前后完整读数仍能定位时才采用裁切提示。
+            recomposed = {source for sources in self.merged_sources.values() for source in sources}
             intact = {key for key, item in self.material_by_id.items()
                       if item["text"] == quote_source_text(self.original[key]).strip("\n")}
             for source, clips in clipped_lines.items():
                 key = aliases[source]
-                if key not in self.material_by_id:
+                if key not in self.material_by_id or key in recomposed:
                     continue
                 original_lines = quote_source_text(self.original[key]).split("\n")
                 cleaned_lines = self.material_by_id[key]["text"].split("\n")
                 for line, before, after in clips:
                     before, after = aliases[before], aliases[after]
+                    if {before, after} & recomposed:
+                        continue
                     if not {before, after} <= intact:
                         # 完全相同的两次读数可能已合并，只在同章时允许用留下的一次核对残片。
                         if (not {before, after} & intact or {before, after} <= self.material_by_id.keys()
@@ -194,12 +203,12 @@ class DetailedVideoGeneration:
                         identifiers = []
                         quote = issue["quote"]
                         for identifier in issue["evidence_ids"]:
-                            originals = sources.get(identifier)
-                            if originals is None:
+                            records = sources.get(identifier)
+                            if records is None:
                                 identifiers.append(identifier)
                                 continue
-                            matches = [item["id"] for item in originals if quote and find_source_quote(quote, (item,))]
-                            identifiers.extend(matches or (item["id"] for item in originals))
+                            matches = [item["id"] for item in records if quote and self.source_quote(quote, (item["id"],))]
+                            identifiers.extend(matches or (item["id"] for item in records))
                         issue["evidence_ids"] = list(dict.fromkeys(identifiers))
         elif operation == "issue_quotes":
             expected = payload["repairs"]
@@ -694,14 +703,40 @@ class DetailedVideoGeneration:
         if self.model.diagnostics:
             self.model.diagnostics.record(code, message, task_id=self.common["task_id"], **details)
 
+    def original_ids(self, identifiers):
+        return list(dict.fromkeys(source for identifier in identifiers
+                                  for source in self.merged_sources.get(identifier, (identifier,))))
+
+    def source_quote(self, quote, identifiers):
+        return find_source_quote(quote, (self.original[i] for i in self.original_ids(identifiers)))
+
+    def recomposed_quote(self, quote, identifiers):
+        # 显示时会压平换行。仅用显示文本识别跨帧拼接，引文本身仍须逐条核对原文。
+        def displayed(text):
+            return "".join(quote_source_text({"kind": "frame", "text": text}).split())
+
+        candidate = displayed(quote)
+        for identifier in identifiers:
+            if identifier not in self.merged_sources or candidate not in displayed(self.material_by_id[identifier]["text"]):
+                continue
+            if not any(candidate in displayed(self.original[i]["text"])
+                       for i in self.merged_sources[identifier]):
+                return True
+        return False
+
+    @staticmethod
+    def issue_scope(chapter):
+        primary = {item["id"] for item in chapter["primary"]}
+        citable = primary | {item["id"] for group in chapter_material_groups(chapter)
+                              for item in split_chapter_context(group)[0]}
+        return primary | {item["id"] for item in chapter["context"]}, citable
+
     # 核对存疑项的证据归属和连续原文，必要时单独修正引文。
     async def source_issues(self, chapters, drafts):
         issues, repairs = [], []
+        scopes = {chapter["chapter_id"]: self.issue_scope(chapter) for chapter in chapters}
         for chapter, draft in zip(chapters, drafts):
-            primary = {item["id"] for item in chapter["primary"]}
-            citable = primary | {item["id"] for group in chapter_material_groups(chapter)
-                                 for item in split_chapter_context(group)[0]}
-            allowed = primary | {item["id"] for item in chapter["context"]}
+            allowed, citable = scopes[chapter["chapter_id"]]
             for raw in draft["issues"]:
                 try:
                     issue = SourceIssue.model_validate(raw).model_dump()
@@ -719,15 +754,17 @@ class DetailedVideoGeneration:
                 issues.append(issue)
                 quote = issue.get("quote")
                 if quote:
-                    issue["quote"] = find_source_quote(quote, (self.original[i] for i in ids))
-                    if issue["quote"] is None:
+                    issue["quote"] = self.source_quote(quote, ids)
+                    # 重组记录的无效引文直接降级，修正请求仍沿用普通证据。
+                    repair_ids = [i for i in ids if i not in self.merged_sources]
+                    if issue["quote"] is None and citable.intersection(repair_ids) and not self.recomposed_quote(quote, ids):
                         repairs.append({"chapter_id": chapter["chapter_id"], "block_index": len(issues) - 1,
-                                        "quote": quote, "reason": issue["reason"], "evidence_ids": ids})
+                                        "quote": quote, "reason": issue["reason"], "evidence_ids": repair_ids})
         if repairs:
             def make(group):
                 ids = list(dict.fromkeys(i for item in group for i in item["evidence_ids"]))
                 return {"repairs": group, "sources": [{key: self.material_by_id[i][key] for key in ("id", "kind", "text")}
-                                                      for i in ids]}
+                                                       for i in ids]}
             try:
                 groups = self.batches("issue_quotes", repairs, make)
                 def received(job, result):
@@ -742,8 +779,20 @@ class DetailedVideoGeneration:
         cleaned, seen = [], set()
         for issue in issues:
             quote = issue.get("quote")
-            invalid = quote and find_source_quote(quote, (self.original[i] for i in issue["evidence_ids"])) is None
-            if invalid or not quote:
+            if quote and self.source_quote(quote, issue["evidence_ids"]) is not None:
+                citable = scopes[issue["chapter_id"]][1]
+                grounded = {}
+                for i in issue["evidence_ids"]:
+                    sources = self.merged_sources.get(i)
+                    grounded[i] = ([source for source in sources if find_source_quote(quote, (self.original[source],))]
+                                   if sources else [i])
+                if any(grounded[i] for i in citable.intersection(grounded)):
+                    issue["evidence_ids"] = list(dict.fromkeys(source for ids in grounded.values() for source in ids))
+                else:
+                    quote = None
+            else:
+                quote = None
+            if not quote:
                 if not issue["critical"]:
                     continue
                 issue["quote"] = None
@@ -759,9 +808,17 @@ class DetailedVideoGeneration:
                    "evidence_ids": [self.original[i["id"]]["id"] for i in chapter["primary"]],
                    "time_ranges": chapter["time_ranges"]}
                   for chapter, draft in zip(chapters, drafts)]
+        return self.ground_result(result, issues, chapters)
+
+    def ground_result(self, result, issues, chapters):
         evidence = {item["id"]: item for item in self.original.values()}
+        cited_chapters = {issue["chapter_id"] for issue in issues}
+        scopes = {chapter["chapter_id"]: tuple({self.original[i]["id"] for i in self.original_ids(ids)}
+                                               for ids in self.issue_scope(chapter))
+                  for chapter in chapters if chapter["chapter_id"] in cited_chapters}
         return ground_chapters(result, issues, evidence, self.duration, start=self.range_start, end=self.range_end,
-                               format_version=FORMAT_VERSION, primary_ids=[self.original[i["id"]]["id"] for i in self.evidence])
+                               format_version=FORMAT_VERSION, primary_ids=[self.original[i["id"]]["id"] for i in self.evidence],
+                               issue_scopes=scopes)
 
     async def take_next_outline(self):
         if self.next_outline is None:
@@ -925,10 +982,7 @@ class DetailedVideoGeneration:
                     if (saved["evidence_ids"] != ids or saved["time_ranges"] != chapter["time_ranges"]
                             or saved["title"] != chapter["title"]):
                         raise AppError("invalid_checkpoint", "片段检查点的章节区间或材料归属与大纲不一致。")
-                ground_chapters(record["chapters"], record["source_issues"],
-                                {item["id"]: item for item in self.original.values()}, self.duration,
-                                start=self.range_start, end=self.range_end, format_version=FORMAT_VERSION,
-                                primary_ids=[self.original[i["id"]]["id"] for i in self.evidence])
+                self.ground_result(record["chapters"], record["source_issues"], expected)
                 if not segmented:
                     self.outline_ready(record["outline"]["video_summary"])
                 logger.info("task=%s segment=%s cached=true", base["task_id"], segment["index"])
@@ -945,11 +999,13 @@ class DetailedVideoGeneration:
                                "end_seconds": self.range_end, "first_chapter_id": record["chapters"][0]["chapter_id"],
                                "summary": record["outline"]["video_summary"], "writing_strategy": record["outline"]["writing_strategy"]})
             progress(segment, segment["index"], "completed")
+            owned_ids = list(dict.fromkeys(i for chapter in body for i in chapter["evidence_ids"]))
+            source_ids = list(dict.fromkeys([*owned_ids, *(i for issue in issues for i in issue["evidence_ids"])]))
             self.publish({"format_version": FORMAT_VERSION, "note_style": "detailed", "writing_strategy": records[0]["outline"]["writing_strategy"], "title": "", "tags": [], "overview_paragraphs": [],
                           "chapters": list(body), "segment_guides": list(guides), "source_issues": list(issues), "complete": False,
                           "covered_until_seconds": self.range_end, "completed_segments": segment["index"],
                           "total_segments": total, "generation_key": generation_key,
-                          "evidence_ids": list(dict.fromkeys(i for chapter in body for i in chapter["evidence_ids"]))})
+                           "evidence_ids": owned_ids, **({"source_ids": source_ids} if source_ids != owned_ids else {})})
             next_start = self.range_end
         if len(manifest) != len(records):
             raise AppError("invalid_checkpoint", "分段检查点与原文不一致，请重新生成笔记。")

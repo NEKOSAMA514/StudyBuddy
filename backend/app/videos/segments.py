@@ -4,7 +4,7 @@ from itertools import groupby
 from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT
 from .model_input import CONTEXT_SECONDS, SPEECH_LINK_SECONDS, evidence_request_text, nearby_speech_ids, preceding_context
 
-FLOW_VERSION = "video-flow-v25-budget-segments"
+FLOW_VERSION = "video-flow-v26-cleaned-ocr-provenance"
 CONCISE_FLOW_VERSION = "video-flow-v20-30-minute-segments"
 
 
