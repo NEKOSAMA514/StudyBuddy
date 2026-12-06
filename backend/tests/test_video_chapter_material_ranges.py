@@ -25,12 +25,11 @@ def test_material_ranges_pack_independently_and_share_chapter_source_numbers():
                "context": [earlier, crossing, later], "primary": [before, fragment, first, second, after],
                "clipped_lines": {0: {"E4": [(0, "E3", "E8")]}}}
 
-    sent, sources = pack_chapter_material(chapter)
+    sent, context_texts, sources = pack_chapter_material(chapter)
+    assert context_texts == ["第一次的前文", "第二次的前文"]
     assert sent == {"chapter_id": "C1", "material_ranges": [
-        {"primary": "> [F1] 两次开头都可见\n> [F2] 前次完整读数\n> [F3] 裁切读数\n[New_S1]\n第一次讲解",
-         "context": "第一次的前文"},
-        {"primary": "> [F1] 两次开头都可见\n[New_S2]\n第二次讲解\n> [F4] 后次完整读数",
-         "context": "第二次的前文"}]}
+        {"primary": "> [F1] 两次开头都可见\n> [F2] 前次完整读数\n> [F3] 裁切读数\n[New_S1]\n第一次讲解"},
+        {"primary": "> [F1] 两次开头都可见\n[New_S2]\n第二次讲解\n> [F4] 后次完整读数"}]}
     assert sources == {"F1": [crossing], "F2": [before], "F3": [fragment], "F4": [after],
                        "New_S1": [first], "New_S2": [second]}
 
@@ -54,7 +53,7 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
                 self.repairs.extend(sent["repairs"])
                 assert [item["id"] for item in sent["sources"]] == ["E3"]
                 return validate({"repairs": [{"chapter_id": "C1", "block_index": 0, "quote": "后次开头仍可见"}]})
-            self.bodies.extend(sent["chapters"])
+            self.bodies.append(sent)
             value = await super().generate(operation, payload, validate)
             value["chapters"][0]["issues"] = [{"kind": "source_issue", "quote": "待修正引文", "evidence_ids": ["F1"],
                                                "reason": "需要核对", "critical": True}]
@@ -74,8 +73,11 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
     drafts = asyncio.run(flow.writing([chapter], "导览", WRITING_STRATEGY))
     assert [draft["chapter_id"] for draft in drafts] == ["C1"]
     assert len(model.bodies) == 1
-    first, second = model.bodies[0]["material_ranges"]
-    assert first["context"] == "" and second["context"] == "另一章的内容"
+    batch = model.bodies[0]
+    assert batch["context"] == [{"chapter_id": "C1", "range_index": 1, "text": "另一章的内容"}]
+    chapter_body, = batch["chapters"]
+    first, second = chapter_body["material_ranges"]
+    assert all("context" not in material for material in (chapter_body, first, second))
     assert "primary" not in first and second["primary"] == "> [F1] 后次开头仍可见"
     assert first["facts"] and all(fact == {"text": "甲" * 10} for fact in first["facts"])
     assert second["facts"] and all(fact == {"text": "乙" * 10} for fact in second["facts"])

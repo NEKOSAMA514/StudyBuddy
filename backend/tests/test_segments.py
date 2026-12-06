@@ -221,13 +221,22 @@ def test_chapter_context_and_previous_outline_are_separate_from_primary_and_anch
               "start_anchor_ids": [f"E{index + 1}"]} for i, index in enumerate([0, 4, 6, 8])]
     chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plans, "video_summary": "导览"})
     assert [[item["id"] for item in c["context"]] for c in chapters] == [[], ["E3", "E4"], ["E5", "E6"], ["E7", "E8"]]
-    for index, chapter in enumerate(chapters):
+    payload = {"video_summary": "导览", "writing_strategy": WRITING_STRATEGY, "chapters": chapters}
+    batch = json.loads(model.messages("chapters", payload)[-1]["content"])
+    assert list(batch) == ["video_summary", "writing_strategy", "context", "chapters"]
+    assert batch["context"] == [
+        {"chapter_id": "C2", "range_index": 0, "text": "原文2"},
+        {"chapter_id": "C3", "range_index": 0, "text": "原文4\n原文5"},
+        {"chapter_id": "C4", "range_index": 0, "text": "原文6\n原文7"},
+    ]
+    for index, (chapter, sent) in enumerate(zip(chapters, batch["chapters"], strict=True)):
         assert not {item["id"] for item in chapter["primary"]} & {item["id"] for item in chapter["context"]}
         assert chapter["previous_chapter_outline"] == ({key: plans[index - 1][key] for key in ("title", "core_question", "topics")} if index else {})
-        sent = json.loads(model.messages("chapters", {"chapters": [chapter]})[-1]["content"])["chapters"][0]
+        assert sent["chapter_id"] == chapter["chapter_id"]
+        assert sent["previous_chapter_outline"] == chapter["previous_chapter_outline"]
+        assert "context" not in sent
         assert "start_seconds" not in json.dumps(sent)
-        assert sent["context"] == ["", "原文2", "原文4\n原文5", "原文6\n原文7"][index]
-        _, sources = pack_chapter_material(chapter)
+        _, _, sources = pack_chapter_material(chapter)
         expected_primary = {item["id"] for item in chapter["primary"]}
         if index == 1:
             expected_primary.add("E4")

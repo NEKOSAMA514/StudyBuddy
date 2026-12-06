@@ -198,7 +198,7 @@ class DetailedVideoGeneration:
             for request, chapter in zip(payload["chapters"], value["chapters"]):
                 validate_markdown(chapter["markdown"])
                 if chapter["issues"]:
-                    _, sources = pack_chapter_material(request)
+                    _, _, sources = pack_chapter_material(request)
                     for issue in chapter["issues"]:
                         identifiers = []
                         quote = issue["quote"]

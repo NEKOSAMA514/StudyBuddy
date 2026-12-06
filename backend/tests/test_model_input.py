@@ -58,8 +58,9 @@ def test_identical_frames_are_removed_but_repeated_matrix_rows_in_one_frame_rema
 def test_chapter_packing_does_not_repeat_ocr_cleaning_on_its_context():
     frame = {"id": "E1", "kind": "frame", "text": "这里是完整的主要画面材料", "start_seconds": 0, "end_seconds": 0}
     payload = {"primary": [frame], "context": [{**frame, "id": "S1", "kind": "speech"}]}
-    sent, sources = pack_chapter_material(payload)
-    assert sent == {"primary": f"> [F1] {frame['text']}", "context": frame["text"]}
+    sent, context_texts, sources = pack_chapter_material(payload)
+    assert sent == {"primary": f"> [F1] {frame['text']}"}
+    assert context_texts == [frame["text"]]
     assert sources == {"F1": [frame]}
 
 
@@ -214,7 +215,7 @@ def test_caption_punctuation_is_ignored_but_formula_and_decimal_differences_rema
     cleaned = clean_detailed_evidence(evidence)
     assert cleaned == [
         evidence[0], {**evidence[1], "text": "实验结果 Fe3＋ 与 0．01mL。"}]
-    sent, _ = pack_chapter_material({"primary": cleaned})
+    sent, _, _ = pack_chapter_material({"primary": cleaned})
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
         "> [F1] 实验结果 Fe3+ 与 0.01mL。",
     ]
@@ -254,10 +255,10 @@ def test_actual_requests_budget_and_repair_use_deduplicated_material(tmp_path, m
     assert list(coordinator.original.values()) == evidence
     sent_frames = [text.translate(MATERIAL_PUNCTUATION).replace("\n", " ") for text in expected_frames]
     if operation == "chapters":
+        assert sent["context"] == [{"chapter_id": "C1", "range_index": 0, "text": sent_frames[3]}]
         assert sent_chapter == {
             "chapter_id": "C1",
             "primary": "\n".join(f"> [F{index}] {text}" for index, text in enumerate(sent_frames[:3], 1)),
-            "context": sent_frames[3],
         }
     else:
         frames = [{"id": item["id"], "kind": "frame", "text": text}
@@ -388,7 +389,7 @@ def test_cleaning_normalizes_sentence_marks_and_keeps_distinct_formulas():
     cleaned = clean_detailed_evidence(records)
     assert cleaned == [{**records[0], "source_ids": ["E0", "E1"],
                         "source_end_seconds": 1}, *records[2:]]
-    sent, sources = pack_chapter_material({"primary": cleaned})
+    sent, _, sources = pack_chapter_material({"primary": cleaned})
 
     assert sent["primary"].splitlines() == [
         f"> [F1] {reread}", f"> [F2] {formulas[0]}", f"> [F3] {formulas[1]}",
@@ -402,13 +403,13 @@ def test_clipped_ocr_keeps_the_fragment_when_the_complete_line_is_in_another_cha
     following = {**original, "id": "E3", "start_seconds": 5, "end_seconds": 6}
     hints = {"E2": [[0, "E1", "E3"]]}
 
-    sent, sources = pack_chapter_material({"primary": [original, clipped, following], "clipped_lines": hints})
+    sent, _, sources = pack_chapter_material({"primary": [original, clipped, following], "clipped_lines": hints})
     assert "> [F2] 观察沉淀的转化" not in sent["primary"]
     assert sources["F1"] == [original]
     assert "clipped_lines" not in sent
 
-    sent, sources = pack_chapter_material({"start_seconds": 3, "primary": [clipped, following],
-                                          "context": [original], "clipped_lines": hints})
+    sent, _, sources = pack_chapter_material({"start_seconds": 3, "primary": [clipped, following],
+                                             "context": [original], "clipped_lines": hints})
     assert sent["primary"].startswith("> [F1] 观察沉淀的转化\n")
     assert sources["F1"] == [clipped]
 
@@ -427,11 +428,11 @@ def test_globally_covered_clip_keeps_its_independent_label_and_uses_no_stale_hin
     assert next(item for item in flow.evidence if item["id"] == "E3")["text"] == "Grok"
     assert not flow.clipped_lines
     chapter = {"primary": flow.evidence, "context": [], "start_seconds": 0, "end_seconds": 8}
-    sent, _ = pack_chapter_material({**chapter, "clipped_lines": flow.chapter_clips(chapter)})
+    sent, _, _ = pack_chapter_material({**chapter, "clipped_lines": flow.chapter_clips(chapter)})
     assert "> [F2] Grok" in sent["primary"].splitlines()
     early = {**chapter, "end_seconds": 2.5,
              "primary": [item for item in chapter["primary"] if item["id"] != "E4"]}
-    early_sent, _ = pack_chapter_material({**early, "clipped_lines": flow.chapter_clips(early)})
+    early_sent, _, _ = pack_chapter_material({**early, "clipped_lines": flow.chapter_clips(early)})
     assert f"> [F1] {whole.translate(MATERIAL_PUNCTUATION)}" in early_sent["primary"].splitlines()
     assert "> [F2] Grok" in early_sent["primary"].splitlines()
 
@@ -448,21 +449,19 @@ def test_chapter_context_is_plain_timeline_text_and_crossing_frames_are_citable(
     chapter = {"start_seconds": 60, "end_seconds": 70, "context": context,
                "primary": [timed_record("E7", "speech", 60, 65, "本章原话")]}
     before = deepcopy(chapter)
-    sent, sources = pack_chapter_material(chapter)
+    sent, context_texts, sources = pack_chapter_material(chapter)
     crossing_text = "> [F1] 章首还在显示\n> [F2] 跨过整章的标题"
-    assert sent == {
-        "primary": f"{crossing_text}\n[New_S1]\n本章原话",
-        "context": "接上前文 前一条说明\n旧画面 画面补充\n接着说完",
-    }
+    assert sent == {"primary": f"{crossing_text}\n[New_S1]\n本章原话"}
+    assert context_texts == ["接上前文 前一条说明\n旧画面 画面补充\n接着说完"]
     assert sources == {"F1": [context[4]], "F2": [context[5]], "New_S1": chapter["primary"]}
     assert chapter == before
 
     extracted = {key: value for key, value in chapter.items() if key != "primary"}
     extracted["facts"] = [{"text": "本章事实"}]
-    sent_after_extract, _ = pack_chapter_material(extracted)
+    sent_after_extract, extracted_context, _ = pack_chapter_material(extracted)
     assert sent_after_extract["facts"] == extracted["facts"]
     assert sent_after_extract["primary"] == crossing_text
-    assert sent_after_extract["context"] == sent["context"]
+    assert extracted_context == context_texts
 
 
 def test_chapter_material_inserts_frames_at_original_fragments_and_keeps_standalone_frames_in_order():
@@ -481,15 +480,15 @@ def test_chapter_material_inserts_frames_at_original_fragments_and_keeps_standal
     context = [timed_record("E11", "speech", 0, 10, "本章前文"), primary[1]]
     chapter = {"primary": primary, "context": context}
     before = deepcopy(chapter)
-    sent, sources = pack_chapter_material(chapter)
+    sent, context_texts, sources = pack_chapter_material(chapter)
     assert sent == {
         "primary": "\n".join([
             "[New_S1]", "> [F1] Claude", "开场原话 第一条说明", "> [F2] 短时标牌", "第一块末句",
             "[New_S2]", "第二块原话", "> [F3] 独立画面",
             "[New_S3]", "超过一分钟的单条语音", "[New_S4]", "> [F4] Claude", "仍从新块开始",
         ]),
-        "context": "本章前文",
     }
+    assert context_texts == ["本章前文"]
     assert [item["id"] for item in sources["New_S1"]] == ["E1", "E3", "E5"]
     assert sources["F1"] == [primary[1]] and sources["F4"] == [primary[-1]]
     assert chapter == before
@@ -501,7 +500,7 @@ def test_chapter_material_groups_frames_before_the_same_fragment_in_time_order()
         timed_record("E2", "frame", 1, 5, "画面甲"),
         timed_record("E3", "frame", 2, 4, "画面乙"),
     ]
-    sent, _ = pack_chapter_material({"primary": records})
+    sent, _, _ = pack_chapter_material({"primary": records})
     assert sent["primary"] == "[New_S1]\n> [F1] 画面甲\n> [F2] 画面乙\n第一句"
 
 
@@ -511,7 +510,7 @@ def test_chapter_material_inserts_frames_at_appearances_during_a_speech_gap():
         timed_record("E2", "frame", 15, 19, "过渡画面"),
         timed_record("E3", "speech", 18, 20, "停顿后的话"),
     ]
-    sent, _ = pack_chapter_material({"primary": records})
+    sent, _, _ = pack_chapter_material({"primary": records})
     assert sent["primary"] == "[New_S1]\n停顿前的话\n> [F1] 过渡画面\n停顿后的话"
 
 
@@ -531,12 +530,12 @@ def test_cleaning_keeps_labels_and_changed_values_with_speech_from_the_whole_tim
     cleaned = clean_detailed_evidence([*primary[:-1], *context, primary[-1]])
     cleaned_frame = {**primary[0], "text": f"Claude\n{number.replace('0.01', '0.1')}\n条件变化时保持 Fe3+ 而非 Fe2+"}
     assert cleaned == [cleaned_frame, *primary[1:-1], *context]
-    sent, sources = pack_chapter_material({"primary": cleaned[:-1], "context": cleaned[-1:]})
+    sent, context_texts, sources = pack_chapter_material({"primary": cleaned[:-1], "context": cleaned[-1:]})
     assert sent["primary"].splitlines() == [
         f"> [F1] Claude {number.replace('0.01', '0.1')} 条件变化时保持 Fe3+ 而非 Fe2+",
         "[New_S1]", f"{first} {second} Claude {number}",
     ]
-    assert sent["context"] == context[0]["text"] and sources["F1"] == [cleaned_frame]
+    assert context_texts == [context[0]["text"]] and sources["F1"] == [cleaned_frame]
 
 
 def test_cleaning_matches_exact_prose_across_visual_line_breaks():
@@ -563,7 +562,7 @@ def test_cleaning_matches_exact_prose_across_visual_line_breaks():
     cleaned = clean_detailed_evidence(chapter["primary"])
     cleaned_frame = {**frame, "text": f"{different}{visual}\n{quantity}\n能仅凭画面判定整道题目的答案。\n{outside}"}
     assert cleaned == [*chapter["primary"][:3], cleaned_frame, *chapter["primary"][4:]]
-    sent, sources = pack_chapter_material({"primary": cleaned})
+    sent, _, sources = pack_chapter_material({"primary": cleaned})
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
         f"> [F1] {different}{visual} {quantity} 能仅凭画面判定整道题目的答案。 {outside}",
     ]
@@ -586,7 +585,7 @@ def test_cleaning_uses_the_speech_block_where_the_frame_appears():
     cleaned = clean_detailed_evidence(records)
     cleaned_crossing = {**crossing, "text": first}
     assert cleaned == [*records[:2], cleaned_crossing, records[4]]
-    sent, sources = pack_chapter_material({"primary": cleaned})
+    sent, _, sources = pack_chapter_material({"primary": cleaned})
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
         f"> [F1] {first}",
     ]
@@ -615,7 +614,7 @@ def test_cleaning_removes_spoken_short_phrases_and_continuous_repeated_sentences
     cleaned_extra = {**extra, "text": "画面另有一条提醒。"}
     first = {**first, "source_ids": ["E2", "E4", "E6"], "source_end_seconds": 3}
     assert cleaned == [records[0], first, label, records[4], cleaned_extra, later, records[-1]]
-    sent, sources = pack_chapter_material({"primary": cleaned})
+    sent, _, sources = pack_chapter_material({"primary": cleaned})
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
         f"> [F1] {age}", "> [F2] 牢大", "> [F3] 画面另有一条提醒。", f"> [F4] {age}",
     ]
@@ -636,7 +635,7 @@ def test_cleaning_deduplicates_identical_formula_lines_and_keeps_value_changes()
     cleaned = clean_detailed_evidence(records)
     assert cleaned == [records[0], {**first, "source_ids": ["E2", "E3"], "source_end_seconds": 6},
                        {**clipped, "text": "观察沉淀转化"}, different, later]
-    sent, sources = pack_chapter_material({"primary": cleaned})
+    sent, _, sources = pack_chapter_material({"primary": cleaned})
 
     assert [line for line in sent["primary"].splitlines() if line.startswith("> ")] == [
         f"> [F1] {formula.replace('，', ',')}", "> [F2] 观察沉淀转化",
@@ -723,6 +722,8 @@ def test_writing_budget_counts_all_transmitted_content(operation, extracted):
     assert model.input_characters(operation, payload) == expected
     assert len(json.dumps(model.messages(operation, payload), ensure_ascii=False).encode()) > 24000
     if operation == "chapters":
+        without_context = {**payload, "chapters": [{**chapter, "context": []}]}
+        assert expected - model.input_characters(operation, without_context) == len("前一分钟原文")
         payload["chapters"].append(deepcopy(chapter))
         assert model.input_characters(operation, payload) == message_characters(model.messages(operation, payload))
         assert model.input_characters(operation, payload) > expected

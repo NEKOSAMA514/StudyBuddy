@@ -612,11 +612,11 @@ def _chapter_context_text(records, seen_frames, clipped_lines):
 
 
 def pack_chapter_material(chapter):
-    """组装正文发送副本，按章返回短编号与原始依据的映射。"""
+    """返回章节主体、按区间排列的前文和本章的依据编号映射。"""
     sent = {key: value for key, value in chapter.items() if key not in {
         "start_seconds", "end_seconds", "time_ranges", "clipped_lines", "primary", "context", "facts"}}
     sources, speech_numbers, frame_aliases = {}, count(1), {}
-    groups = []
+    groups, context_texts = [], []
     for group in chapter_material_groups(chapter):
         material, seen_frames = {}, set()
         crossing, preceding = split_chapter_context(group)
@@ -624,8 +624,7 @@ def pack_chapter_material(chapter):
         if "primary" in group or crossing:
             material["primary"] = _pack_chapter_primary([*crossing, *group.get("primary", [])], sources,
                                                        seen_frames, clipped_lines, speech_numbers, frame_aliases)
-        if "context" in group:
-            material["context"] = _chapter_context_text(preceding, seen_frames, clipped_lines)
+        context_texts.append(_chapter_context_text(preceding, seen_frames, clipped_lines))
         if "facts" in group:
             material["facts"] = group["facts"]
         groups.append(material)
@@ -633,4 +632,15 @@ def pack_chapter_material(chapter):
         sent["material_ranges"] = groups
     else:
         sent.update(groups[0])
-    return sent, sources
+    return sent, context_texts, sources
+
+
+def pack_chapter_batch(chapters):
+    context, bodies = [], []
+    for chapter in chapters:
+        body, context_texts, _ = pack_chapter_material(chapter)
+        bodies.append(body)
+        for index, text in enumerate(context_texts):
+            if text:
+                context.append({"chapter_id": chapter["chapter_id"], "range_index": index, "text": text})
+    return {"context": context, "chapters": bodies}

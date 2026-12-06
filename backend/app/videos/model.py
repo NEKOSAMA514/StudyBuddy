@@ -8,7 +8,7 @@ from .prompts import (SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_R
                       CONCISE_VIDEO_INSTRUCTION, CHAPTER_RANGE_INSTRUCTION)
 from .schemas import SCHEMAS
 from .model_input import (deduplicate_ocr, evidence_request_text, nearby_speech_ids, outline_source_aliases,
-                          pack_chapter_material, quote_source_text)
+                          pack_chapter_batch, quote_source_text)
 from .versions import digest
 
 
@@ -24,7 +24,8 @@ class ModelClient(BaseModelClient):
     def messages(self, operation, payload):
         range_instruction = ""
         if operation == "chapters" and "chapters" in payload:
-            payload = {**payload, "chapters": [pack_chapter_material(chapter)[0] for chapter in payload["chapters"]]}
+            guidance = {key: value for key, value in payload.items() if key != "chapters"}
+            payload = {**guidance, **pack_chapter_batch(payload["chapters"])}
             if any("material_ranges" in chapter for chapter in payload["chapters"]):
                 range_instruction = "\n" + CHAPTER_RANGE_INSTRUCTION
         elif operation == "concise":

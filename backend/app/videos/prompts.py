@@ -61,7 +61,7 @@ extract = """提取当前章节的写作材料，返回facts与issues。
 
 
 # 章节Markdown正文
-CHAPTER_RANGE_INSTRUCTION = "如有material_ranges，它按原片顺序列出同一章的多个材料区间。各区间的context只帮助理解对应的primary或facts。结合各区间的有效内容，按内容的内在逻辑整合为一份章节正文，不因时间间隔另起章节。"
+CHAPTER_RANGE_INSTRUCTION = "material_ranges按原片顺序列出同一章的多个材料区间，顶层context中的range_index从0开始，对应本章material_ranges中的位置。结合各区间的primary或facts，按内容的内在逻辑整合为一份章节正文。"
 
 
 chapters = """依据章节规划和实际材料，生成内容完整、简洁易读、可直接用于学习和回顾的Markdown笔记。按chapter_id分别返回，不增删或合并章节。
@@ -82,7 +82,7 @@ primary和facts是本章主材料。大纲、writing_strategy和video_summary用
 
 primary包含按时间交错排列的语音和画面文字。[New_S1]开启一组语音转录，普通行沿用最近的New_S编号，> [F1]等编号代表画面文字。结合相邻语音理解画面，将有效补充信息融入正文。
 
-context和previous_chapter_outline仅辅助理解与衔接，承接前文时直接展开新增内容。
+顶层context集中列出本批次的前文。每条text仅用于辅助理解chapter_id和range_index对应的章节与区间，单区间章节的range_index为0。正文事实只取自本章的primary或facts。previous_chapter_outline用于衔接前章，承接前文时直接展开新增内容。
 
 已有issues仅在本章材料消除疑问时移除，不为无关细节或普通口误新增存疑。
 
