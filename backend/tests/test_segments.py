@@ -218,7 +218,7 @@ def test_chapter_context_and_previous_outline_are_separate_from_primary_and_anch
     evidence[3]["end_seconds"] = 120
     coordinator, model, _, _ = flow(tmp_path, evidence, duration=300)
     plans = [{"title": f"第{i}章", "core_question": f"问题{i}", "topics": [f"子主题{i}"],
-              "start_anchor_ids": [f"E{index + 1}"]} for i, index in enumerate([0, 4, 6, 8])]
+              "writing_mode": "知识讲解", "start_anchor_ids": [f"E{index + 1}"]} for i, index in enumerate([0, 4, 6, 8])]
     chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plans, "video_summary": "导览"})
     assert [[item["id"] for item in c["context"]] for c in chapters] == [[], ["E3", "E4"], ["E5", "E6"], ["E7", "E8"]]
     payload = {"video_summary": "导览", "writing_strategy": WRITING_STRATEGY, "chapters": chapters}
@@ -288,8 +288,8 @@ def test_extraction_batches_use_their_own_minute_context_and_keep_previous_outli
                 for i, (seconds, text) in enumerate([(0, "开头"), (50, "前文原句"), (100, "甲" * 3000), (170, "乙" * 3000)])]
     coordinator, model, _, _ = flow(tmp_path, evidence, Model, duration=200)
     model.settings.llm_input_text_limit = 4000
-    plans = [{"title": "前章", "core_question": "前问", "topics": ["前提"], "start_anchor_ids": ["E1"]},
-             {"title": "本章", "core_question": "本问", "topics": ["本题"], "start_anchor_ids": ["E3"]}]
+    plans = [{"title": "前章", "core_question": "前问", "topics": ["前提"], "writing_mode": "知识讲解", "start_anchor_ids": ["E1"]},
+             {"title": "本章", "core_question": "本问", "topics": ["本题"], "writing_mode": "知识讲解", "start_anchor_ids": ["E3"]}]
     chapter = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plans, "video_summary": "导览"})[1]
     assert asyncio.run(coordinator.writing([chapter], "导览", WRITING_STRATEGY))[0]["chapter_id"] == "C2"
     fragments = {"E3": "", "E4": ""}
@@ -398,7 +398,7 @@ def test_each_segment_passes_its_own_summary_to_writing_without_extra_calls(tmp_
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
                 return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["要点"],
-                    "start_anchor_ids": [payload["anchors"][0]["id"]]}],
+                    "writing_mode": "知识讲解", "start_anchor_ids": [payload["anchors"][0]["id"]]}],
                     "video_summary": "片段主题" + payload["evidence"][0]["id"]})
             return await super().generate(operation, payload, validate)
     coordinator, model, _, _ = flow(tmp_path, model_type=Model)
@@ -524,7 +524,7 @@ def test_failed_segment_keeps_prefix_and_reuses_completed_chapter_checkpoints(tm
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
                 return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["新增内容"],
-                    "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "片段概要"})
+                    "writing_mode": "知识讲解", "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "片段概要"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] == "C3" and self.fail:
                 await asyncio.sleep(0)
                 raise AppError("invalid_model_output", "模拟章节失败")
@@ -557,7 +557,7 @@ def test_four_inflight_requests_cancel_within_two_seconds_and_resume_saved_prefi
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
                 return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["内容"],
-                    "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "主题"})
+                    "writing_mode": "知识讲解", "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "主题"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] != "C1" and self.slow:
                 count += 1
                 if count == 4:

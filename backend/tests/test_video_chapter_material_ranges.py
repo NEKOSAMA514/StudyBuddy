@@ -66,8 +66,8 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
                  record("crossing", "frame", 95, 102, "后次开头仍可见"), record("second", "speech", 100, 103, original_second)]
     flow = DetailedVideoGeneration("multi-range", model, model.settings, tmp_path, originals, 110, asyncio.Event(),
                                    lambda: None, lambda _: None, {})
-    plans = [{"title": "合并两次讲解", "core_question": "问题", "topics": ["主题"], "start_anchor_ids": ["E1", "E4"]},
-             {"title": "另一章节", "core_question": "问题", "topics": ["另一主题"], "start_anchor_ids": ["E2"]}]
+    plans = [{"title": "合并两次讲解", "core_question": "问题", "topics": ["主题"], "writing_mode": "知识讲解", "start_anchor_ids": ["E1", "E4"]},
+             {"title": "另一章节", "core_question": "问题", "topics": ["另一主题"], "writing_mode": "知识讲解", "start_anchor_ids": ["E2"]}]
     chapter = flow.assign({"chapters": plans})[0]
 
     drafts = asyncio.run(flow.writing([chapter], "导览", WRITING_STRATEGY))
@@ -77,6 +77,8 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
     assert batch["context"] == [{"chapter_id": "C1", "range_index": 1, "text": "另一章的内容"}]
     chapter_body, = batch["chapters"]
     first, second = chapter_body["material_ranges"]
+    assert chapter_body["writing_mode"] == "知识讲解"
+    assert "writing_mode" not in first and "writing_mode" not in second
     assert all("context" not in material for material in (chapter_body, first, second))
     assert "primary" not in first and second["primary"] == "> [F1] 后次开头仍可见"
     assert first["facts"] and all(fact == {"text": "甲" * 10} for fact in first["facts"])

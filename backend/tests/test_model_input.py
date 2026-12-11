@@ -9,6 +9,7 @@ import pytest
 
 from app.videos.detailed import DetailedVideoGeneration
 from app.videos.model import ModelClient
+from app.videos.prompts import CHAPTER_MODE_INSTRUCTIONS
 from app.videos.model_input import clean_detailed_evidence, find_source_quote, pack_chapter_material
 from app.videos.concise import payload_for
 from app.config import Settings
@@ -656,8 +657,8 @@ def test_chapter_aliases_resolve_before_partial_checkpoints_and_stay_stable_on_r
     ]
     coordinator = DetailedVideoGeneration("aliases", model, model.settings, tmp_path, evidence, 120,
                                           asyncio.Event(), lambda: None, lambda stage: None, {})
-    chapters = [{"chapter_id": "C1", "primary": coordinator.evidence[:3], "context": []},
-                {"chapter_id": "C2", "primary": coordinator.evidence[3:], "context": []}]
+    chapters = [{"chapter_id": "C1", "writing_mode": "案例归纳", "primary": coordinator.evidence[:3], "context": []},
+                {"chapter_id": "C2", "writing_mode": "事件分析", "primary": coordinator.evidence[3:], "context": []}]
     payload = {"chapters": chapters}
     sent, snapshots = [], []
 
@@ -675,6 +676,8 @@ def test_chapter_aliases_resolve_before_partial_checkpoints_and_stay_stable_on_r
         else:
             sent.append(request["chapters"])
             first = len(sent) == 1
+            assert (CHAPTER_MODE_INSTRUCTIONS["案例归纳"] in messages[0]["content"]) == first
+            assert CHAPTER_MODE_INSTRUCTIONS["事件分析"] in messages[0]["content"]
             if not first:
                 snapshots.append(json.loads(coordinator.body_path(chapters[0]).read_text(encoding="utf-8")))
             issues = [issue("New_S1", "甲再解释第二问"), issue("New_S1", "甲先解释第一问 甲再解释第二问"),
@@ -764,7 +767,7 @@ def test_outline_counts_every_record_and_ocr_line_separator_during_repair(monkey
                    {"title": "前段主题", "core_question": "前段问题", "topics": ["前段要点"]}]}}
     before = deepcopy(payload)
     good = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
-                           "start_anchor_ids": ["S1"]}], "video_summary": "介绍滴定。"}
+                           "writing_mode": "知识讲解", "start_anchor_ids": ["S1"]}], "video_summary": "介绍滴定。"}
     outputs, requests = iter([{}, good]), []
     async def post(self, url, **kwargs):
         requests.append(deepcopy(kwargs["json"]["messages"]))
@@ -807,7 +810,7 @@ def test_ocr_deduplication_preserves_citation_time_exports_and_successful_checkp
         if "evidence" in sent:
             assert sent["evidence"][-1] == {"id": "F4", "text": label}
             value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
-                                   "start_anchor_ids": ["E1"]}], "video_summary": "介绍滴定。"}
+                                   "writing_mode": "知识讲解", "start_anchor_ids": ["E1"]}], "video_summary": "介绍滴定。"}
         elif "chapters" in sent:
             assert sent["chapters"][0]["primary"].endswith(f"\n> [F4] {label}")
             quote = "512" if repair_quote else sent_quote

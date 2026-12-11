@@ -59,7 +59,7 @@ def generation(model):
 
 
 def outline():
-    return {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["知识"], "start_anchor_ids": ["E1"]}],
+    return {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["知识"], "writing_mode": "知识讲解", "start_anchor_ids": ["E1"]}],
             "video_summary": "视频讨论知识。"}
 
 

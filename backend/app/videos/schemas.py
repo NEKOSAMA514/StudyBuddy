@@ -1,7 +1,7 @@
 """视频大纲、结果版本与时间戳依据校验。"""
 import math
 from bisect import bisect_left, bisect_right
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import Field
 from ..errors import AppError
 from ..analysis.schemas import Record, Extracted, ChapterBatch, Overview, QuoteRepairs
@@ -16,6 +16,7 @@ FORMAT_VERSION = 6
 class VideoChapterPlan(Record):
     title: str = Field(min_length=1)
     core_question: str = Field(min_length=1)
+    writing_mode: Literal["知识讲解", "案例归纳", "多对象比较", "事件分析", "操作过程", "综合复盘"]
     topics: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
     start_anchor_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
 

@@ -69,7 +69,7 @@ def test_partial_batch_is_saved_before_repair_and_resume_only_requests_missing(t
     evidence = [{"id": f"s{i}", "kind": "speech", "start_seconds": i, "end_seconds": i + .5,
                  "text": "原文"} for i in range(3)]
     flow = DetailedVideoGeneration("partial", model, model.settings, tmp_path, evidence, 10, asyncio.Event(), lambda: None, lambda s: None, {})
-    outline = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_ids": [e["id"]]}
+    outline = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"], "writing_mode": "知识讲解", "start_anchor_ids": [e["id"]]}
                              for i, e in enumerate(flow.anchors)], "video_summary": "概览"}
     chapters, requests = flow.assign(outline), []
     async def request(messages, **kwargs):

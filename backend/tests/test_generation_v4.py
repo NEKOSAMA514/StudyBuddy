@@ -18,7 +18,7 @@ def sources(count=12, text_size=250, kind="speech"):
 
 
 def plan(anchors):
-    return [{"title": i["id"], "core_question": "核心问题", "topics": ["子主题"], "start_anchor_ids": [i["id"]]}
+    return [{"title": i["id"], "core_question": "核心问题", "topics": ["子主题"], "writing_mode": "知识讲解", "start_anchor_ids": [i["id"]]}
             for i in anchors]
 
 

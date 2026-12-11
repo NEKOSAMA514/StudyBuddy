@@ -288,7 +288,7 @@ def parallel_generation(client, app, video_file, monkeypatch):
                 self.calls += 1
                 starts = [item for item in payload["evidence"] if item["kind"] == "speech"]
                 value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(index), "core_question": "问题", "topics": ["主题"],
-                         "start_anchor_ids": [item["id"]]} for index, item in enumerate(starts)],
+                         "writing_mode": "知识讲解", "start_anchor_ids": [item["id"]]} for index, item in enumerate(starts)],
                          "video_summary": "视频有六个主题。"}
                 validate(value)
                 return value
@@ -459,7 +459,7 @@ def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path):
             if operation == "outline":
                 self.calls += 1
                 value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": f"主题{i}", "core_question": "问题", "topics": ["子话题"],
-                         "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
+                         "writing_mode": "知识讲解", "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
                          "video_summary": "各主题导览初稿。"}
                 validate(value)
                 return value
@@ -488,7 +488,7 @@ def test_primary_ownership_and_boundary_context_are_separate(tmp_path):
                 {"id": "f1", "kind": "frame", "start_seconds": 3, "end_seconds": 3, "text": "边界画面"}]
     coordinator, _, _ = make_generation(tmp_path, evidence)
     starts = [coordinator.anchors[0], next(anchor for anchor in coordinator.anchors if anchor["start_seconds"] == 3)]
-    plans = [{"title": str(i), "core_question": "问题", "topics": ["主题"], "start_anchor_ids": [anchor["id"]]}
+    plans = [{"title": str(i), "core_question": "问题", "topics": ["主题"], "writing_mode": "知识讲解", "start_anchor_ids": [anchor["id"]]}
              for i, anchor in enumerate(starts)]
     chapters = coordinator.assign({"writing_strategy": WRITING_STRATEGY, "chapters": plans, "video_summary": "导览"})
     owners = [[coordinator.original[item["id"]]["id"] for item in chapter["primary"]] for chapter in chapters]
@@ -558,7 +558,7 @@ def test_extracted_chapter_starts_before_unrelated_chapters_finish(tmp_path, con
             if operation == "outline":
                 self.calls += 1
                 value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
-                         "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
+                         "writing_mode": "知识讲解", "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
                          "video_summary": "所有章节的导览。"}
                 validate(value)
                 return value
@@ -623,7 +623,7 @@ def test_followup_stop_or_failure_saves_successes_and_resumes_missing_work(tmp_p
             if operation == "outline":
                 self.calls += 1
                 value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
-                         "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])], "video_summary": "导览"}
+                         "writing_mode": "知识讲解", "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])], "video_summary": "导览"}
                 validate(value)
                 return value
             if operation == "overview":
@@ -742,7 +742,7 @@ def test_model_contract_rejects_invalid_boundaries_quotes_and_citations(tmp_path
         {"id": "b", "kind": "speech", "start_seconds": 2, "end_seconds": 3, "text": "第二主题"}])
     if invalid.endswith("anchor"):
         ids = {"unknown_anchor": ["E1", "unknown"], "duplicate_anchor": ["E1", "E1"], "missing_first_anchor": ["E2"]}[invalid]
-        value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "start_anchor_ids": [i]} for i in ids],
+        value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "writing_mode": "知识讲解", "start_anchor_ids": [i]} for i in ids],
                  "video_summary": "导览"}
         with pytest.raises(ValueError):
             coordinator.validate("outline", {"anchors": coordinator.anchor_payload()}, value)

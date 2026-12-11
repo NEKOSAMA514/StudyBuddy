@@ -32,7 +32,7 @@ def interleaved():
 
 
 def test_outline_requires_nonempty_anchor_id_list():
-    chapter = {"title": "主题", "core_question": "问题", "topics": ["细节"]}
+    chapter = {"title": "主题", "core_question": "问题", "writing_mode": "知识讲解", "topics": ["细节"]}
     for invalid in ({}, {"start_anchor_id": "S1"}, {"start_anchor_ids": []}, {"start_anchor_ids": [" "]}):
         with pytest.raises(ValidationError):
             VideoChapterPlan.model_validate({**chapter, **invalid})

@@ -12,11 +12,13 @@ from app.config import Settings
 from app.videos.detailed import DetailedVideoGeneration
 from app.errors import TaskPaused
 from app.videos.model import ModelClient
-from app.videos.schemas import Outline
+from app.videos.prompts import CHAPTER_MODE_INSTRUCTIONS
+from app.videos.schemas import Outline, VideoChapterPlan
 from .fakes import model_content, outline_result
 
 
 STRATEGIES = ("先解释条件和推导，再用示例说明适用边界。", "按操作顺序整理步骤、结果和遇到的例外。")
+MODES = ("知识讲解", "操作过程")
 SUMMARIES = ("第一段讨论条件与推导。", "第二段讨论操作与例外。")
 SOURCE_TEXT = "原文条件与过程。"
 SEGMENT_TEXT = SOURCE_TEXT * 900
@@ -42,6 +44,7 @@ async def video_flow(folder, texts=(SOURCE_TEXT,), strategies=STRATEGIES, repair
             value = {**outline_result(payload["evidence"][0]["id"]),
                      "video_summary": SUMMARIES[segment],
                      "writing_strategy": f"  {strategies[segment]}\n"}
+            value["chapters"][0]["writing_mode"] = MODES[segment]
         elif operation == "extract":
             chapter = payload["chapter"]
             value = {"facts": [{"text": item["text"][:40]} for item in chapter.get("primary", chapter.get("facts", []))], "issues": []}
@@ -83,6 +86,10 @@ def test_video_writing_strategy_follows_its_segment(tmp_path, segments):
             if segments == 2:
                 assert outlines[1]["context"]["writing_strategy"] == STRATEGIES[0]
             assert [p["writing_strategy"] for op, p, _ in calls if op == "chapters"] == list(STRATEGIES[:segments])
+            for op, payload, messages in calls:
+                mode = payload["chapters"][0]["writing_mode"] if op == "chapters" else None
+                for name, rule in CHAPTER_MODE_INSTRUCTIONS.items():
+                    assert messages[0]["content"].count(rule) == int(name == mode)
             assert all(set(p) == {"repairs", "sources"} for op, p, _ in calls if op == "issue_quotes")
             overview = calls[-1][1]
             assert overview["video_summaries"] == list(SUMMARIES[:segments])
@@ -126,6 +133,8 @@ def test_partial_video_resume_restores_strategies_without_replanning_finished_se
             if concurrency == 1:
                 assert calls[0][1]["context"]["writing_strategy"] == STRATEGIES[0]
             assert calls[-3][1]["writing_strategy"] == STRATEGIES[1]
+            assert calls[-3][1]["chapters"][0]["writing_mode"] == MODES[1]
+            assert CHAPTER_MODE_INSTRUCTIONS[MODES[1]] in calls[-3][2][0]["content"]
             assert result["writing_strategy"] == STRATEGIES[0]
             assert [guide["writing_strategy"] for guide in result["segment_guides"]] == list(STRATEGIES)
             assert result["chapters"][:len(completed)] == completed
@@ -149,8 +158,12 @@ def test_video_extraction_uses_only_its_own_planned_strategy(tmp_path, segment, 
                 assert (i < outline_index) == before_outline
                 if before_outline:
                     assert "writing_strategy" not in payload
+                    assert "writing_mode" not in payload["chapter"]
                 else:
                     assert payload["writing_strategy"] == strategies[segment]
+                    assert payload["chapter"]["writing_mode"] == MODES[segment]
+            bodies = [p["chapters"][0] for op, p, _ in calls if op == "chapters"]
+            assert {c["chapter_id"]: c["writing_mode"] for c in bodies} == {"C1": MODES[0], "C2": MODES[1]}
             for op, payload, messages in calls:
                 assert message_characters(messages) <= model.settings.llm_input_text_limit
                 without_strategy = deepcopy(payload)
@@ -167,3 +180,32 @@ def test_video_outline_requires_nonblank_writing_strategy(fields):
     outline.pop("writing_strategy")
     with pytest.raises(ValueError, match="writing_strategy"):
         Outline.model_validate({**outline, **fields})
+
+
+def test_chapter_mode_is_required_and_matches_supported_instructions():
+    schema = VideoChapterPlan.model_json_schema()
+    assert "writing_mode" in schema["required"]
+    assert set(schema["properties"]["writing_mode"]["enum"]) == set(CHAPTER_MODE_INSTRUCTIONS)
+    plan = outline_result("S1")
+    chapter = plan["chapters"][0]
+    del chapter["writing_mode"]
+    with pytest.raises(ValueError, match="writing_mode"):
+        Outline.model_validate(plan)
+    for invalid in ("", "未知", "案例归纳、多对象比较", ["知识讲解", "操作过程"]):
+        chapter["writing_mode"] = invalid
+        with pytest.raises(ValueError, match="writing_mode"):
+            Outline.model_validate(plan)
+
+
+def test_mixed_modes_are_scoped_to_chapters_and_charged_once_per_batch():
+    model = ModelClient(Settings())
+    modes = ["案例归纳", "多对象比较", "案例归纳", "综合复盘", "事件分析"]
+    chapters = [{"chapter_id": f"C{i}", "writing_mode": mode, "facts": [{"text": "内容"}]}
+                for i, mode in enumerate(modes, 1)]
+    payload = {"writing_strategy": STRATEGIES[0], "chapters": chapters}
+    messages = model.messages("chapters", payload)
+    sent = json.loads(messages[-1]["content"])
+    assert [c["writing_mode"] for c in sent["chapters"]] == modes
+    for name, rule in CHAPTER_MODE_INSTRUCTIONS.items():
+        assert messages[0]["content"].count(rule) == int(name in modes)
+    assert model.input_characters("chapters", payload) == message_characters(messages)
