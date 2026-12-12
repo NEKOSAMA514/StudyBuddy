@@ -4,7 +4,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
-from itertools import accumulate, count
+from itertools import accumulate
 from ..recognition.ocr_text import FORMULA_SYMBOLS, OCR_SYMBOLS, requires_literal_match
 from .fixed_material import deduplicate_fixed_lines
 from .ocr_recovery import (NEGATIONS, OCR_REPEAT_SECONDS, SLIDE_REPEAT_SECONDS, _normalized,
@@ -13,7 +13,12 @@ from .ocr_recovery import (NEGATIONS, OCR_REPEAT_SECONDS, SLIDE_REPEAT_SECONDS, 
 
 CONTEXT_SECONDS = 60
 SPEECH_LINK_SECONDS = 1
-SPEECH_BLOCK_SECONDS = 60
+MATERIAL_PAUSE_SECONDS = 0.24
+MATERIAL_FRAME_TAIL_SECONDS = 5
+MATERIAL_GROUP_CHARS = 180
+MATERIAL_TAIL_CHARS = 45
+TOPIC_STARTS = ("另一", "那么", "想要", "当然", "比如", "接下来", "下面", "我们再", "再看", "来看",
+                "换句话说", "除此之外", "回到", "说到", "现在我们")
 EXPRESSION_DELIMITERS = ".,:。!?;；、…“”‘’\"'"
 SPEECH_PUNCTUATION = frozenset(".,·。,:，：、;；!?！？…“”‘’\"'")
 SPEECH_BOUNDARIES = frozenset(".,。,:，：、;；!?！？…\n")
@@ -210,21 +215,6 @@ def nearby_speech_ids(primary, context):
                                                abs(item["start_seconds"] - t)))
         links[frame["id"]] = closest["id"]
     return links
-
-
-def _speech_blocks(speech):
-    blocks = []
-    for item in speech:
-        start, end = item.get("start_seconds"), item.get("end_seconds")
-        block = blocks[-1] if blocks else None
-        if (block and start is not None and end is not None and
-                block["start_seconds"] is not None and block["end_seconds"] is not None and
-                max(end, block["end_seconds"]) - block["start_seconds"] <= SPEECH_BLOCK_SECONDS):
-            block["fragments"].append(item)
-            block["end_seconds"] = max(end, block["end_seconds"])
-        else:
-            blocks.append({"start_seconds": start, "end_seconds": end, "fragments": [item]})
-    return blocks
 
 
 def _speech_offsets(text):
@@ -506,46 +496,108 @@ def _chapter_frame_texts(items, seen_frames, clipped_lines):
             yield item, ocr_request_text(text)
 
 
-def _pack_chapter_primary(records, sources, seen_frames, clipped_lines, speech_numbers, frame_aliases):
-    items = sorted(records, key=_start_order)
+def _chapter_units(items, frames):
+    """画面跟随它出现时的原始语音。停顿中独立出现的画面单列，避免归给下一位讲者。"""
     speech = [item for item in items if item["kind"] == "speech" and item["text"].strip()]
-    blocks = _speech_blocks(speech)
-    headings = {}
-    for block in blocks:
-        identifier = f"New_S{next(speech_numbers)}"
-        fragments = block["fragments"]
-        headings[fragments[0]["id"]] = f"[{identifier}]"
-        sources[identifier] = fragments
+    starts = [cue["start_seconds"] for cue in speech if cue.get("start_seconds") is not None]
+    attached, standalone = defaultdict(list), defaultdict(list)
+    for frame, text in frames:
+        start = frame.get("start_seconds")
+        # 开始时间相同取后一条。没有时间戳时不推断语音与画面的对应关系。
+        if start is None or not starts:
+            standalone[len(speech)].append((frame, text))
+            continue
+        index = bisect_right(starts, start)
+        previous_end = speech[index - 1].get("end_seconds") if index else None
+        if index == len(starts) and (previous_end is None or start - previous_end > MATERIAL_FRAME_TAIL_SECONDS):
+            # 末句后短暂显示的演算结果仍随讲解，长时间无口播的片尾画面另组。
+            standalone[index].append((frame, text))
+        elif index == len(starts) or (previous_end is not None and start <= previous_end):
+            attached[index - 1].append((frame, text))
+        elif attached[index] or starts[index] - (frame.get("end_seconds") or start) <= SPEECH_LINK_SECONDS:
+            # 下一句开始时仍可见的画面，以及其后的画面，保持原先的次序。
+            attached[index].append((frame, text))
+        elif previous_end is not None and start - previous_end <= SPEECH_LINK_SECONDS:
+            attached[index - 1].append((frame, text))
+        else:
+            standalone[index].append((frame, text))
 
-    timed_speech = [cue for cue in speech if cue.get("start_seconds") is not None and cue.get("end_seconds") is not None]
-    speech_starts = [cue["start_seconds"] for cue in timed_speech]
-    frames_at = defaultdict(list)
-    for item, text in _chapter_frame_texts(items, seen_frames, clipped_lines):
-        identifier = frame_aliases.setdefault(item["id"], f"F{len(frame_aliases) + 1}")
-        sources[identifier] = [item]
-        # 画面出现在最近一句中时放到句前，停顿中的画面保留自己的时间顺序。
-        start = item.get("start_seconds")
-        index = bisect_right(speech_starts, start) - 1 if start is not None else -1
-        anchor = item["id"]
-        if index >= 0 and start <= timed_speech[index]["end_seconds"]:
-            anchor = timed_speech[index]["id"]
-        frames_at[anchor].append(f"> [{identifier}] {text}")
+    for index in range(len(speech) + 1):
+        # 无语音区间也需要可引用的组号，按完整画面累计，不切开公式或表格。
+        independent = standalone.get(index, [])
+        first = size = 0
+        for end, (_, text) in enumerate(independent, 1):
+            size += len(text)
+            if size >= MATERIAL_GROUP_CHARS or end == len(independent):
+                yield None, independent[first:end]
+                first, size = end, 0
+        if index < len(speech):
+            yield speech[index], attached[index]
 
-    lines, spoken = [], []
-    for item in items:
-        heading = headings.get(item["id"])
-        frames = frames_at.pop(item["id"], ())
-        if heading or frames:
-            if spoken:
-                lines.append(" ".join(spoken))
-                spoken.clear()
-            if heading:
-                lines.append(heading)
-            lines.extend(frames)
-        if item["kind"] == "speech" and (text := item["text"].strip()):
-            spoken.append(text)
-    if spoken:
-        lines.append(" ".join(spoken))
+
+def _speech_gap(left, right):
+    if left is None or right is None or left.get("end_seconds") is None or right.get("start_seconds") is None:
+        return float("inf")
+    return round(right["start_seconds"] - left["end_seconds"], 3)
+
+
+def _starts_material_group(units, index, length, remaining, comparison, labels):
+    cue, frames = units[index]
+    previous = units[index - 1][0]
+    gap = _speech_gap(previous, cue)
+    if abs(gap) > SPEECH_LINK_SECONDS:
+        return True
+    if any(text in labels for _, text in frames):
+        return True
+
+    last, first = previous["text"].rstrip(), cue["text"].lstrip()
+    incomplete = last.endswith(("这个", "这些", "那个", "那些", "在于", "因为", "所以", "为了", "情况下"))
+    # 字幕短停顿只作提示。连续停顿时，避免把中间一句单独切成小组。
+    if gap >= MATERIAL_PAUSE_SECONDS and length >= 24 and remaining >= 12 and not incomplete:
+        following = units[index + 1][0] if index + 1 < len(units) else None
+        if length >= 80 or _speech_gap(cue, following) < MATERIAL_PAUSE_SECONDS:
+            return True
+    # 连续口播优先找话题和句末，其次考虑新画面。仅按长度分组时保留短尾句。
+    if not comparison and length >= 50:
+        if last.endswith(("。", "！", "？", "!", "?", "吗")) or first.startswith(TOPIC_STARTS):
+            return True
+        if (length >= 100 and remaining >= MATERIAL_TAIL_CHARS and frames and not incomplete
+                and not first.startswith(("也", "以及", "因为", "所以", "然后", "其次", "最后", "但是", "而且", "并且"))):
+            return True
+    return length >= MATERIAL_GROUP_CHARS and remaining >= MATERIAL_TAIL_CHARS
+
+
+def _pack_chapter_primary(records, sources, seen_frames, clipped_lines, writing_mode):
+    items = sorted(records, key=_start_order)
+    units = list(_chapter_units(items, _chapter_frame_texts(items, seen_frames, clipped_lines)))
+    comparison = writing_mode == "多对象比较"
+    labels = set()
+    if comparison:
+        # 同一短标签反复出现可能提示角色切换，不据此推断台词归属。
+        counts = Counter(text for _, frames in units for _, text in frames if re.fullmatch("[A-Za-z]{3,15}", text))
+        labels = {text for text, n in counts.items() if n > 1 or (text.isupper() and len(text) <= 10)}
+
+    lines = []
+
+    def write_group(group):
+        speech = [cue for cue, _ in group if cue is not None]
+        frames = [pair for _, images in group for pair in images]
+        identifier = f"M{len(sources) + 1}"
+        sources[identifier] = speech + [item for item, _ in frames]
+        lines.append(" ".join([f"[{identifier}]"] + [cue["text"].strip() for cue in speech]))
+        lines.extend(f"> {text}" for _, text in frames)
+
+    sizes = [len(cue["text"].strip()) if cue else 0 for cue, _ in units]
+    remaining = sum(sizes)
+    start = length = 0
+    for index, size in enumerate(sizes):
+        if index and _starts_material_group(units, index, length, remaining, comparison, labels):
+            write_group(units[start:index])
+            start, length = index, 0
+        length += size
+        remaining -= size
+    if units:
+        write_group(units[start:])
     return "\n".join(lines)
 
 
@@ -615,7 +667,7 @@ def pack_chapter_material(chapter):
     """返回章节主体、按区间排列的前文和本章的依据编号映射。"""
     sent = {key: value for key, value in chapter.items() if key not in {
         "start_seconds", "end_seconds", "time_ranges", "clipped_lines", "primary", "context", "facts"}}
-    sources, speech_numbers, frame_aliases = {}, count(1), {}
+    sources = {}
     groups, context_texts = [], []
     for group in chapter_material_groups(chapter):
         material, seen_frames = {}, set()
@@ -623,7 +675,7 @@ def pack_chapter_material(chapter):
         clipped_lines = group.get("clipped_lines", {})
         if "primary" in group or crossing:
             material["primary"] = _pack_chapter_primary([*crossing, *group.get("primary", [])], sources,
-                                                       seen_frames, clipped_lines, speech_numbers, frame_aliases)
+                                                       seen_frames, clipped_lines, chapter.get("writing_mode"))
         context_texts.append(_chapter_context_text(preceding, seen_frames, clipped_lines))
         if "facts" in group:
             material["facts"] = group["facts"]

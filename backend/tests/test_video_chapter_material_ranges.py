@@ -28,10 +28,9 @@ def test_material_ranges_pack_independently_and_share_chapter_source_numbers():
     sent, context_texts, sources = pack_chapter_material(chapter)
     assert context_texts == ["第一次的前文", "第二次的前文"]
     assert sent == {"chapter_id": "C1", "material_ranges": [
-        {"primary": "> [F1] 两次开头都可见\n> [F2] 前次完整读数\n> [F3] 裁切读数\n[New_S1]\n第一次讲解"},
-        {"primary": "> [F1] 两次开头都可见\n[New_S2]\n第二次讲解\n> [F4] 后次完整读数"}]}
-    assert sources == {"F1": [crossing], "F2": [before], "F3": [fragment], "F4": [after],
-                       "New_S1": [first], "New_S2": [second]}
+        {"primary": "[M1] 第一次讲解\n> 两次开头都可见\n> 前次完整读数\n> 裁切读数"},
+        {"primary": "[M2] 第二次讲解\n> 两次开头都可见\n[M3]\n> 后次完整读数"}]}
+    assert sources == {"M1": [first, crossing, before, fragment], "M2": [second, crossing], "M3": [after]}
 
 
 def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract(tmp_path):
@@ -55,7 +54,7 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
                 return validate({"repairs": [{"chapter_id": "C1", "block_index": 0, "quote": "后次开头仍可见"}]})
             self.bodies.append(sent)
             value = await super().generate(operation, payload, validate)
-            value["chapters"][0]["issues"] = [{"kind": "source_issue", "quote": "待修正引文", "evidence_ids": ["F1"],
+            value["chapters"][0]["issues"] = [{"kind": "source_issue", "quote": "待修正引文", "evidence_ids": ["M1"],
                                                "reason": "需要核对", "critical": True}]
             return validate(value)
 
@@ -80,7 +79,7 @@ def test_over_budget_material_ranges_preserve_grouping_through_recursive_extract
     assert chapter_body["writing_mode"] == "知识讲解"
     assert "writing_mode" not in first and "writing_mode" not in second
     assert all("context" not in material for material in (chapter_body, first, second))
-    assert "primary" not in first and second["primary"] == "> [F1] 后次开头仍可见"
+    assert "primary" not in first and second["primary"] == "[M1]\n> 后次开头仍可见"
     assert first["facts"] and all(fact == {"text": "甲" * 10} for fact in first["facts"])
     assert second["facts"] and all(fact == {"text": "乙" * 10} for fact in second["facts"])
     for index, identifier, text in ((0, "E1", original_first), (1, "E4", original_second)):

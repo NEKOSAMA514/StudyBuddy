@@ -781,11 +781,10 @@ class DetailedVideoGeneration:
             quote = issue.get("quote")
             if quote and self.source_quote(quote, issue["evidence_ids"]) is not None:
                 citable = scopes[issue["chapter_id"]][1]
-                grounded = {}
-                for i in issue["evidence_ids"]:
-                    sources = self.merged_sources.get(i)
-                    grounded[i] = ([source for source in sources if find_source_quote(quote, (self.original[source],))]
-                                   if sources else [i])
+                # 修正前组号可能展开为整组语音和画面，修正后仅保留确实包含引文的原始记录。
+                grounded = {i: [source for source in self.merged_sources.get(i, (i,))
+                                if find_source_quote(quote, (self.original[source],))]
+                            for i in issue["evidence_ids"]}
                 if any(grounded[i] for i in citable.intersection(grounded)):
                     issue["evidence_ids"] = list(dict.fromkeys(source for ids in grounded.values() for source in ids))
                 else:

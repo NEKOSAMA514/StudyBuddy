@@ -78,7 +78,7 @@ chapters = """为输入中的每个chapter_id写一份Markdown正文，按输入
 
 【材料】
 事实只取自本章primary或facts。大纲、writing_strategy和video_summary仅指导取舍。previous_chapter_outline帮助衔接，顶层context的text只用于理解对应chapter_id和range_index的前文，单区间的range_index为0。
-primary中[New_S1]开启一组语音，普通行沿用最近的New_S编号。> [F1]等行是画面文字，结合相邻语音读，保留画面独有的有效细节。
+primary中[M1]等编号开启一组材料，编号后是语音，随后的> 行是同组画面文字，也可能只有画面。结合语音读，保留画面独有的有效细节。
 已有issues仅在本章材料消除疑问时移除，不为无关细节或普通口误新增存疑。
 
 【格式】
@@ -87,8 +87,8 @@ primary中[New_S1]开启一组语音，普通行沿用最近的New_S编号。> [
 <!-- summary:本章的核心结论及必要前提 -->
 
 每个存疑项独占一行。quote摘自本章同一条语音或画面的连续逐字原文，按JSON转义引号和换行。
-<!-- issue:{"quote":"连续逐字原文","reason":"疑点","evidence_ids":["New_S1"],"critical":true} -->
-evidence_ids只填本章方括号内的编号（如New_S1、F1）或已有issues的证据编号，正文不显示证据编号。标记置于代码块、引用块和公式外。除此之外不生成HTML，不生成图片或外部链接。
+<!-- issue:{"quote":"连续逐字原文","reason":"疑点","evidence_ids":["M1"],"critical":true} -->
+evidence_ids只填本章方括号内的组编号（如M1）或已有issues的证据编号，正文不显示证据编号。标记置于代码块、引用块和公式外。除此之外不生成HTML，不生成图片或外部链接。
 
 仅写材料支持的必要公式，使用KaTeX支持的LaTeX。行内用$...$，独立公式用上下各独占一行的$$包围。化学式用$\\ce{Ag+}$，独立反应式在$$内使用\\ce{...}，不能裸写。
 """

@@ -240,13 +240,13 @@ def test_chapter_context_and_previous_outline_are_separate_from_primary_and_anch
         expected_primary = {item["id"] for item in chapter["primary"]}
         if index == 1:
             expected_primary.add("E4")
-            assert sent["primary"].startswith("> [F1] 原文3\n[New_S1]\n")
+            assert sent["primary"].startswith("[M1] 原文4\n> 原文3\n")
         assert {original["id"] for records in sources.values() for original in records} == expected_primary
     assert [item for c in chapters for item in c["primary"]] == coordinator.evidence
 
     request = {"chapters": [chapters[1]]}
     response = {"chapters": [{"chapter_id": "C2", "summary": "摘要", "markdown": "正文", "issues": [
-        {"kind": "source_issue", "quote": "原文3", "evidence_ids": ["F1"], "reason": "等待核对", "critical": False}]}]}
+        {"kind": "source_issue", "quote": "原文3", "evidence_ids": ["M1"], "reason": "等待核对", "critical": False}]}]}
     drafts = coordinator.validate("chapters", request, response)["chapters"]
     assert drafts[0]["issues"][0]["evidence_ids"] == ["E4"]
     issues = asyncio.run(coordinator.source_issues(request["chapters"], drafts))

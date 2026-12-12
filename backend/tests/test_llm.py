@@ -181,7 +181,7 @@ def test_writing_evidence_is_compact_without_changing_local_material(operation, 
             assert sent_chapter["facts"] == data["facts"] and sent_chapter["issues"] == data["issues"]
         else:
             if operation == "chapters":
-                assert sent_chapter["primary"] == "[New_S1]\n> [F1] 画面原文\n原始知识"
+                assert sent_chapter["primary"] == "[M1] 原始知识\n> 画面原文"
             else:
                 assert sent_chapter["primary"] == [
                     {"id": "E1", "kind": "speech", "text": "原始知识"},
@@ -348,9 +348,9 @@ def test_compact_generation_restores_times_exports_and_reuses_checkpoints(tmp_pa
             value = outline()
         elif "chapters" in payload:
             expected = {
-                ("speech",): "[New_S1]\nspeech原始文字",
-                ("frame",): "> [F1] frame原始文字",
-                ("speech", "frame"): "[New_S1]\n> [F1] frame原始文字\nspeech原始文字",
+                ("speech",): "[M1] speech原始文字",
+                ("frame",): "[M1]\n> frame原始文字",
+                ("speech", "frame"): "[M1] speech原始文字\n> frame原始文字",
             }
             assert payload["chapters"][0]["primary"] == expected[kinds]
             value = {"chapters": [{'chapter_id': 'C1', 'summary': '章节摘要', "markdown": "\n\n".join(item["text"] for item in evidence), "issues": []}]}
