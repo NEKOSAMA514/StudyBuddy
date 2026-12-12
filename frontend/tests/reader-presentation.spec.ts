@@ -100,7 +100,7 @@ test(`${kind}-${style}阅读断点与实际正文宽度、控件和代码对比�
   test.skip(test.info().project.name !== "desktop-1280", "用例内部已遍历尺寸、主题和侧栏矩阵，只执行一次。");
   const { writes } = await reader(page, kind, undefined, style);
   await page.locator(".summary-panel").scrollIntoViewIfNeeded();
-  await expect(page.locator(".chapter-navigator")).toHaveCount(style === "detailed" ? 1 : 0);
+  await expect(page.locator(".chapter-navigator")).toHaveCount(1);
   for (const width of [1280, 701, 700, 375]) {
     await page.setViewportSize({ width, height: 871 });
     for (const collapsed of [false, true]) {
@@ -152,7 +152,7 @@ test("文档正文与版本列表独立重读，来源密度不继承正文代�
   await page.getByRole("button", { name: "重新读取版本列表" }).click();
   await expect(page.getByRole("button", { name: "重新读取版本列表" })).toHaveCount(0);
   expect(state.reads()).toBe(reads);
-  await page.getByText("提取内容", { exact: true }).click();
+  await page.getByRole("button", { name: "原文", exact: true }).click();
   const source = page.locator('.document-preview .note-markdown[data-density="source"]');
   await expect(source).toHaveCSS("font-size", "14px");
   await expect(source.locator("h2")).toHaveCSS("font-size", "20px");

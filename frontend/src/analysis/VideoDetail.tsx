@@ -1,3 +1,5 @@
+import { ReaderAside } from "../notes/ReaderTools";
+import { PlayerPanel } from "./PlayerPanel";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
 import type { Health, Task, TaskReceipt, Video } from "../types";
@@ -69,6 +71,10 @@ export function VideoDetail({
     readingTask,
     onError,
   );
+  const [playerOpen, setPlayerOpen] = useState(false);
+  const [source, setSource] = useState<"transcript" | { chapter: string } | null>(null);
+  const hasTranscript = !!evidence.length || evidenceReading.loading || !!evidenceReading.error;
+  const inReader = notes.readingCompleted && !analysis.receipt && result?.complete !== false;
   const [setupOpen, setSetupOpen] = useState(false);
   const targetNotice = useNoteTarget(target, readingTask?.id, result, reading.loading || notes.loading,
     notes.requestedUnavailable, "note-block", "video-notes");
@@ -80,7 +86,15 @@ export function VideoDetail({
   const processing = !!readingTask && readingTask.id === task?.id && !terminal.has(task.status);
   useEffect(() => {
     setNoteReturnTarget(null);
+    setSource(null);
   }, [readingTask?.id]);
+  useEffect(() => {
+    if (inReader && player.current && !player.current.paused) setPlayerOpen(true);
+  }, [inReader]);
+  function closePlayer() {
+    player.current?.pause();
+    setPlayerOpen(false);
+  }
   useEffect(() => {
     if (settingsOpen) setSetupOpen(false);
   }, [settingsOpen]);
@@ -88,13 +102,18 @@ export function VideoDetail({
   function jump(seconds: number, noteId = "video-notes") {
     if (!player.current) return;
     if (player.current.readyState >= 1) player.current.currentTime = seconds;
+    if (inReader) setPlayerOpen(true);
     setJumpTime(seconds);
     setNoteReturnTarget(noteId);
   }
   function returnToNotes() {
-    const target = document.getElementById(noteReturnTarget || "video-notes");
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
-    target?.focus({ preventScroll: true });
+    if (inReader) closePlayer();
+    if (readingTask) notes.select(readingTask.id);
+    requestAnimationFrame(() => {
+      const target = document.getElementById(noteReturnTarget || "video-notes");
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      target?.focus({ preventScroll: true });
+    });
   }
   function readCurrentNotes() {
     if (task) notes.select(task.id);
@@ -106,7 +125,8 @@ export function VideoDetail({
     });
   }
   function returnToGeneration() {
-    if (task) notes.select(task.id);
+    setSource(null);
+    notes.showGeneration();
     requestAnimationFrame(() => {
       const target = document.getElementById("generation-progress");
       target?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -116,18 +136,27 @@ export function VideoDetail({
   async function start(selection: AnalysisSelection) {
     if (await analysis.start(selection)) setSetupOpen(false);
   }
+  const transcript = <Transcript
+    key={readingTask?.id}
+    reading={evidenceReading}
+    video={video}
+    task={readingTask}
+    evidence={evidence}
+    availableEvidence={availableEvidence}
+    jump={jump}
+  />;
   return (
     <>
-      <div className="heading">
+      {!inReader && <div className="heading">
         <div>
           <button className="text-button detail-back" onClick={() => onBack()}>
             ← 返回
           </button>
           <h1>总结分析</h1>
         </div>
-      </div>
+      </div>}
       {targetNotice}
-      {health && !health.model_configured && (
+      {!inReader && health && !health.model_configured && (
         <div className="notice">
           <strong>本地识别已就绪，总结需要配置模型 API。</strong>
           <span>
@@ -136,13 +165,10 @@ export function VideoDetail({
           </span>
         </div>
       )}
-      <div className="workspace">
+      <div className={inReader ? "workspace is-reading" : "workspace"}>
         <div className="video-column">
-          <section className="panel player-panel">
-            <div className="panel-header">
-              <h2>{video.filename}</h2>
-              <span>{clock(video.duration)}</span>
-            </div>
+          <PlayerPanel floating={inReader} open={playerOpen} onClose={closePlayer}
+            filename={video.filename} duration={clock(video.duration)}>
             <VideoPlayer
               key={video.id}
               id={video.id}
@@ -192,8 +218,8 @@ export function VideoDetail({
                 </button>
               )}
             </div>
-          </section>
-          <TaskPanel
+          </PlayerPanel>
+          {!inReader && <TaskPanel
             task={analysis.receipt ? null : task}
             health={health}
             busy={busy || !!analysis.receipt || analysis.missing}
@@ -205,9 +231,16 @@ export function VideoDetail({
             retry={() => void analysis.control("retry")}
             controlTask={(action) => void analysis.control(action)}
             onStart={() => setSetupOpen(true)}
-          />
+          />}
         </div>
         <Notes
+          reader={inReader ? { onBack, tools: <>
+            <button type="button" aria-pressed={playerOpen} onClick={() => playerOpen ? closePlayer() : setPlayerOpen(true)}>播放器</button>
+            {hasTranscript && <button type="button" aria-pressed={source === "transcript"}
+              onClick={() => setSource(source === "transcript" ? null : "transcript")}>字幕</button>}
+          </> } : undefined}
+          citationId={source && source !== "transcript" ? source.chapter : null}
+          onCitation={id => setSource(id ? { chapter: id } : null)}
           key={`video/${video.id}/${readingTask?.id || "no-task"}`}
           reading={reading}
           versionReading={notes}
@@ -223,16 +256,10 @@ export function VideoDetail({
           availableEvidence={availableEvidence}
           jump={jump}
         />
-        {(!!evidence.length || evidenceReading.loading || evidenceReading.error) && (
-          <Transcript
-            key={`transcript-${readingTask?.id || "no-task"}`}
-            reading={evidenceReading}
-            video={video}
-            task={readingTask}
-            evidence={evidence}
-            availableEvidence={availableEvidence}
-            jump={jump}
-          />
+        {hasTranscript && (
+          inReader ? source === "transcript" && <ReaderAside title="字幕与画面" onClose={() => setSource(null)}>
+            {transcript}
+          </ReaderAside> : transcript
         )}
       </div>
       {setupOpen && (

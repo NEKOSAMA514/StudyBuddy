@@ -59,7 +59,8 @@ for (const kind of ["video", "document"] as const) {
       await page.setViewportSize({ width, height: 871 });
       for (const theme of ["light", "dark"]) {
         await page.locator("html").evaluate((el, value) => el.setAttribute("data-theme", value), theme);
-        await root.getByRole("button", { name: "最新笔记", exact: true }).click();
+        await page.getByRole("button", { name: "版本与导出" }).click();
+        await page.getByRole("button", { name: "最新笔记", exact: true }).click();
         await expect(root).toHaveAttribute("data-note-style", "detailed");
         await expect(root.locator(".note-markdown h2").first()).toBeVisible();
         const chapter = await root.locator(".summary-section > .note-heading > h3").first().evaluate(typography);
@@ -67,10 +68,12 @@ for (const kind of ["video", "document"] as const) {
         const lowerHeading = await root.locator(".note-markdown h3").first().evaluate(typography);
         const title = await root.locator(".overview h3").first().evaluate(typography);
         const paragraph = await root.locator(".note-markdown p").first().evaluate(typography);
-        for (const [actual, expected] of [[chapter.size, 26], [subtopic.size, 22], [lowerHeading.size, 20], [title.size, 26], [paragraph.size, 16]] as const) {
-          expect(Number.parseFloat(actual)).toBe(expected);
-        }
-        await root.getByRole("button", { name: "上一份笔记", exact: true }).click();
+        expect(paragraph.size).toBe("17px");
+        expect(parseFloat(paragraph.lineHeight)).toBeCloseTo(17 * 1.9);
+        const levels = [title, chapter, subtopic, lowerHeading, paragraph].map(item => parseFloat(item.size));
+        for (let i = 1; i < levels.length; i++) expect(levels[i - 1]).toBeGreaterThan(levels[i]);
+        await page.getByRole("button", { name: "版本与导出" }).click();
+        await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
         await expect(root).toHaveAttribute("data-note-style", "concise");
         await expect(root.locator(".note-markdown h2")).toHaveCount(3);
         expect(await root.locator(".summary-section > .note-heading > h3").first().evaluate(typography)).toEqual(chapter);
@@ -79,14 +82,16 @@ for (const kind of ["video", "document"] as const) {
         expect(await root.locator(".note-title").evaluate(typography)).toEqual(title);
         expect(await root.locator(".note-markdown p").first().evaluate(typography)).toEqual(paragraph);
         await expect(root.locator(".note-markdown .note-heading").nth(1)).toHaveCSS("border-top-width", "3px");
-        await expect(root.locator(".cite-button, .overview, .chapter-navigator")).toHaveCount(0);
+        await expect(root.locator(".overview")).toHaveCount(0);
+        await expect(page.locator(".chapter-mark")).toHaveCount(2);
+        if (video) await expect(root.locator(".cite-button")).toHaveCount(0);
         await expect(root.locator(".note-markdown code")).toContainText("while ready:");
         await expect(root.locator(".note-code-block pre")).toHaveCSS("font-size", "16px");
         await expect(root.locator(".note-code-toolbar")).toHaveCSS("font-size", "14px");
-        await expect(root.locator(".note-version-actions button").first()).toHaveCSS("font-size", "14px");
+        await expect(page.locator(".note-version-actions button").first()).toHaveCSS("font-size", "14px");
         const alignment = await root.evaluate(el => {
           const title = el.querySelector(".note-title")!.getBoundingClientRect();
-          const body = el.querySelector(".timeline")!.getBoundingClientRect();
+          const body = el.querySelector(".markdown-content > p")!.getBoundingClientRect();
           return Math.abs(title.left - body.left);
         });
         expect(alignment).toBeLessThan(1);
@@ -210,8 +215,8 @@ test("文档本次简洁覆盖、短文下载与详尽版本切换", async ({ pa
   const { task_id } = await (await created).json();
   await expect(page.locator("#document-notes .note-markdown")).toContainText("主要结论");
   await expect(page.locator("#document-notes").getByRole("heading", { name: "简洁文档重点", exact: true })).toHaveCount(1);
-  await expect(page.locator("#document-notes .chapter-navigator")).toHaveCount(0);
-  await expect(page.locator("#document-notes .cite-button")).toHaveCount(0);
+  await expect(page.locator(".chapter-navigator")).toHaveCount(1);
+  await expect(page.locator("#document-notes .document-source-jump").first()).toHaveText("查看原文");
   await expect(page.locator("#document-notes .document-sources")).toHaveCount(0);
   const md = await request.get(`/api/v1/document-analyses/${task_id}/notes?format=md`);
   expect((await md.text()).split("简洁文档重点").length - 1).toBe(1);
@@ -222,14 +227,15 @@ test("文档本次简洁覆盖、短文下载与详尽版本切换", async ({ pa
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${detailed.task_id}`)).json()).status).toBe("succeeded");
   await page.reload();
   await expect(page.locator("#document-notes .overview h3")).toHaveText("文档主题总结");
-  await expect(page.locator("#document-notes .cite-button, #document-notes .document-sources")).toHaveCount(0);
+  await expect(page.locator("#document-notes .document-sources")).toHaveCount(0);
   await expect(page.locator("#document-notes .document-source-label").first()).toContainText("来源：");
-  await page.locator(".document-preview summary").click();
+  await page.getByRole("button", { name: "原文", exact: true }).click();
   await expect(page.locator(".document-unit").first()).toContainText("适用条件");
+  await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
   await expect(page.locator("#document-notes .note-markdown")).toContainText("主要结论");
   await expect(page.locator("#document-notes .overview")).toHaveCount(0);
-  await expect(page.locator("#document-notes .cite-button")).toHaveCount(0);
+  await expect(page.locator("#document-notes .document-source-jump").first()).toHaveText("查看原文");
   await expect(page.locator("#document-notes .document-sources")).toHaveCount(0);
 });
 
@@ -296,6 +302,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await expect(page.locator("#video-notes .cite-button")).toHaveText("查看本章依据");
   await page.locator("#video-notes .cite-button").click();
   await expect(page.locator("#video-notes")).toContainText("收起本章依据");
+  await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
   await expect(page.locator("#video-notes .cite-button")).toHaveCount(0);
   await expect(page.locator('#video-notes .note-markdown a[href="#video-time-0"]')).toHaveCount(1);

@@ -1,10 +1,11 @@
-import { Fragment, lazy, Suspense, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useRef } from "react";
 import type { Result, Task, Evidence, NoteChapter, NoteTimeRange } from "../types";
-import { EmptyNotes, NotesPanel } from "../notes/NotesPanel";
+import { EmptyNotes, NotesPanel, type ReadingTools } from "../notes/NotesPanel";
 import type { ReadState } from "../notes/useNoteResult";
 import { notesUrl } from "../api";
 import { clock, noteTimeRanges } from "../util/time";
 import { EvidenceTable } from "./EvidenceTable";
+import { ReaderAside } from "../notes/ReaderTools";
 import { ChapterNavigator } from "../notes/ChapterNavigator";
 import { NoteMarkButton, useNoteMarks } from "../notes/NoteMarks";
 import { NoteMindMap, useNoteMindMap } from "../notes/NoteMindMap";
@@ -25,6 +26,7 @@ function TimeRangeButtons({ ranges, onJump }: { ranges: NoteTimeRange[]; onJump:
 
 // 展示视频导览、分段正文与章级依据，复用版本控件和按需 Markdown 渲染。
 export function Notes({
+  reader, citationId, onCitation,
   result,
   reading,
   versionReading,
@@ -39,6 +41,9 @@ export function Notes({
   availableEvidence,
   jump,
 }: {
+  reader?: ReadingTools;
+  citationId: string | null;
+  onCitation: (id: string | null) => void;
   result: Result | null;
   reading: ReadState; versionReading: ReadState; evidenceReading: ReadState;
   task: Task | null;
@@ -51,7 +56,6 @@ export function Notes({
   availableEvidence: Evidence[];
   jump: (seconds: number, noteId?: string) => void;
 }) {
-  const [openCitations, setOpenCitations] = useState<string[]>([]);
   const notesRef = useRef<HTMLElement>(null);
   const issues = result?.source_issues || [];
   const headings = result?.chapters || [];
@@ -65,7 +69,7 @@ export function Notes({
   const mindMapView = <NoteMindMap map={mindMap} title={result?.title || ""} inlineRegenerate />;
   function citation(block: NoteChapter) {
     const evidenceIds = new Set(block.evidence_ids);
-    const open = openCitations.includes(block.chapter_id);
+    const open = citationId === block.chapter_id;
     const anchor = `note-block-${block.chapter_id}`;
     const panel = `block-evidence-${block.chapter_id}`;
     return (
@@ -75,36 +79,32 @@ export function Notes({
           title={`${evidenceIds.size} 条原始记录`}
           aria-expanded={open}
           aria-controls={panel}
-          onClick={() =>
-            setOpenCitations((previous) =>
-              open
-                ? previous.filter((id) => id !== block.chapter_id)
-                : [...previous, block.chapter_id],
-            )
-          }
+          onClick={() => onCitation(open ? null : block.chapter_id)}
         >
           {open ? "收起本章依据" : "查看本章依据"}
         </button>
         {open && (
-          <div id={panel}>
-            {evidenceReading.loading && <p role="status">正在读取依据…</p>}
-            {evidenceReading.error && <div className="reader-state" role="status"><span>{evidenceReading.error}</span>
-              <button className="secondary" onClick={evidenceReading.retry}>重新读取依据</button></div>}
-            <EvidenceTable
-              transcriptSource={result?.recognition?.transcript_source || task?.config?.transcript_source}
-              items={availableEvidence.filter((item) =>
-                evidenceIds.has(item.id),
-              )}
-              onJump={(seconds) => jump(seconds, anchor)}
-            />
-          </div>
+          <ReaderAside title={"本章依据 · " + block.title} onClose={() => onCitation(null)}>
+            <div id={panel}>
+              {evidenceReading.loading && <p role="status">正在读取依据…</p>}
+              {evidenceReading.error && <div className="reader-state" role="status"><span>{evidenceReading.error}</span>
+                <button className="secondary" onClick={evidenceReading.retry}>重新读取依据</button></div>}
+              <EvidenceTable
+                transcriptSource={result?.recognition?.transcript_source || task?.config?.transcript_source}
+                items={availableEvidence.filter((item) =>
+                  evidenceIds.has(item.id),
+                )}
+                onJump={(seconds) => jump(seconds, anchor)}
+              />
+            </div>
+          </ReaderAside>
         )}
       </>
     );
   }
   return (
-    <NotesPanel id="video-notes" title="视频笔记" notesRef={notesRef} style={result?.note_style}
-      navigation={!concise && headings.length >= 2 ? <ChapterNavigator chapters={headings} notesRef={notesRef} /> : undefined}
+    <NotesPanel reader={reader} id="video-notes" title="视频笔记" notesRef={notesRef} style={result?.note_style}
+      navigation={headings.length > 0 ? <ChapterNavigator chapters={headings} notesRef={notesRef} /> : undefined}
       downloads={result && task ? { txt: notesUrl(task.id), md: notesUrl(task.id, "md") } : undefined}
       versions={{ ...versionReading, visible: hasVersions, selectedId: task?.id, latestId: latestVersionId,
         previousId: previousVersionId, select: onVersionChange, returnToGeneration: onReturnToGeneration }} reading={reading}>
@@ -140,7 +140,7 @@ export function Notes({
             按章节梳理 <span>{headings.length} 章</span>
           </div>}
           <div className="timeline">
-            {headings.map((heading) => {
+            {headings.map((heading, index) => {
               const guide = guides.get(heading.chapter_id);
               const anchor = `note-block-${heading.chapter_id}`;
               const ranges = noteTimeRanges(heading);
@@ -157,11 +157,14 @@ export function Notes({
                   id={anchor}
                   tabIndex={-1}
                 >
+                  <div className="chapter-meta">
+                    {!concise && <span className="chapter-number">第 {index + 1} 章</span>}
                   {ranges.length
                     ? <TimeRangeButtons ranges={ranges} onJump={seconds => jump(seconds, anchor)} />
                     : <span className="timestamp-basis">暂无语音定位</span>}
-                  {(!concise || (result.total_segments || 1) > 1) && <div className="note-heading"><h3>{heading.title}</h3>
-                    {!concise && <NoteMarkButton state={marks} chapter={heading.chapter_id} />}</div>}
+                    {!concise && <><NoteMarkButton state={marks} chapter={heading.chapter_id} />{citation(heading)}</>}
+                  </div>
+                  {(!concise || (result.total_segments || 1) > 1) && <div className="note-heading"><h3>{heading.title}</h3></div>}
                   <div className="note-subsection">
                     <Suspense fallback={<p className="note-markdown-loading" role="status">正在显示正文…</p>}>
                         <NoteMarkdown onTimeJump={concise ? seconds => jump(seconds, anchor) : undefined}
@@ -169,7 +172,6 @@ export function Notes({
                           {heading.markdown}
                         </NoteMarkdown>
                     </Suspense>
-                    {!concise && citation(heading)}
                   </div>
                 </article>
                 </Fragment>

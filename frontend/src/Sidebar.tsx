@@ -7,6 +7,7 @@ import { Icon } from "./Icon";
 
 // 共用文件列表展示侧栏导航，并把文件操作和页面切换交回应用层。
 export function Sidebar({
+  readerSlot,
   mode,
   library,
   activeFileId,
@@ -15,6 +16,7 @@ export function Sidebar({
   onAction,
   onCollapse,
 }: {
+  readerSlot: (node: HTMLDivElement | null) => void;
   mode: Mode;
   library: LibraryFile[];
   activeFileId?: string;
@@ -65,6 +67,7 @@ export function Sidebar({
       >
         <Icon name="notebook-pen" /> 笔记中心
       </button>
+      <div className="reader-slot" ref={readerSlot} />
       <nav aria-label="已上传的文件">
         {groups.map(({ label, ariaLabel, files }) => (
           <section aria-label={ariaLabel} key={label}>
@@ -78,11 +81,14 @@ export function Sidebar({
                   className={`library-row ${activeFileId === file.id ? "selected" : ""}`}
                   key={file.id}
                 >
-                  <button
-                    disabled={busy}
+                  <a
+                    href={busy ? undefined : "#summary/" + encodeURIComponent(file.id)}
+                    aria-disabled={busy}
                     className={`library-item ${activeFileId === file.id ? "selected" : ""}`}
-                    onClick={() => {
-                      navigate("summary", file.id);
+                    onClick={event => {
+                      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                      event.preventDefault();
+                      if (!busy) navigate("summary", file.id);
                     }}
                   >
                     <Icon
@@ -95,7 +101,7 @@ export function Sidebar({
                         {file.kind === "document" ? file.format.toUpperCase() : clock(file.duration)} · {fileStatusLabel(file)}
                       </small>
                     </span>
-                  </button>
+                  </a>
                   <FileMenu
                     file={file}
                     disabled={busy}

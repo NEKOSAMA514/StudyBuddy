@@ -41,14 +41,15 @@ for (const kind of ["video", "document"] as const) {
       const root = `/api/v1/note-mind-maps/${kind}`;
       await page.goto(`/#summary/${id}`);
       const panel = page.locator(`#${kind}-notes`);
-      const menu = panel.getByRole("button", { name: "笔记操作" });
-      const menuActions = panel.getByRole("group", { name: "笔记操作", exact: true });
+      const menu = page.getByRole("button", { name: "版本与导出" });
+      const menuActions = page.locator(".reader-menu");
+      const mapActions = menuActions.locator(".panel-header > button");
       const generate = { name: "生成思维导图", exact: true };
       const overviewMap = panel.locator(".overview > .summary-tags + .note-mind-map");
       const conciseMap = panel.locator(".note-title + .note-mind-map");
       const inlineGenerate = overviewMap.getByRole("button", generate);
       await expect(inlineGenerate).toBeVisible();
-      await expect(menu).toHaveCount(video ? 0 : 1);
+      await expect(mapActions).toHaveCount(video ? 0 : 1);
       await inlineGenerate.click();
       const setup = page.getByRole("dialog", generate);
       const picker = setup.getByRole("combobox", { name: "API 配置" });
@@ -63,10 +64,12 @@ for (const kind of ["video", "document"] as const) {
       await expect(inlineGenerate).toBeHidden();
       await page.reload();
       await expect(overviewMap.getByRole("status")).toHaveText("正在生成思维导图…");
-      await panel.getByRole("button", { name: "上一份笔记" }).click();
+      await menu.click();
+      await menuActions.getByRole("button", { name: "上一份笔记" }).click();
       await expect(conciseMap.getByRole("button", generate)).toBeEnabled();
       await expect(conciseMap.getByRole("img")).toHaveCount(0);
-      await panel.getByRole("button", { name: "最新笔记" }).click();
+      await menu.click();
+      await menuActions.getByRole("button", { name: "最新笔记" }).click();
       await expect(overviewMap.getByRole("status")).toHaveText("正在生成思维导图…");
 
       expect((await request.post(`/__test__/mind-maps/release?model=${model}`)).ok()).toBe(true);
@@ -115,7 +118,8 @@ for (const kind of ["video", "document"] as const) {
       await page.reload();
       await expect(small).toHaveAttribute("src", src!);
 
-      await panel.getByRole("button", { name: "上一份笔记" }).click();
+      await menu.click();
+      await menuActions.getByRole("button", { name: "上一份笔记" }).click();
       if (!video) await menu.click();
       await (video ? conciseMap : menuActions).getByRole("button", generate).click();
       await setup.getByRole("button", { name: "开始生成" }).click();
@@ -125,7 +129,7 @@ for (const kind of ["video", "document"] as const) {
       const mapTitle = panel.getByRole("heading", { name: "思维导图", exact: true });
       const subheading = panel.locator(".note-markdown[data-density=body] h2").first();
       const mapSection = panel.locator(":scope > .note-mind-map");
-      const body = panel.locator(":scope > .timeline");
+      const body = panel.locator(".timeline .chapter-meta").first();
       const typography = (element: Element) => {
         const style = getComputedStyle(element);
         return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color];
@@ -137,14 +141,15 @@ for (const kind of ["video", "document"] as const) {
         const mapBox = (await mapSection.boundingBox())!;
         const bodyBox = (await body.boundingBox())!;
         expect([mapBox.x, mapBox.width]).toEqual([bodyBox.x, bodyBox.width]);
-        if (width === 1920) expect(bodyBox.width).toBe(1280);
+        if (width === 1920) expect(bodyBox.width).toBe(42 * 17);
         if (video && test.info().project.name === "desktop-1280") {
           await mapTitle.evaluate(element => element.scrollIntoView({ block: "center" }));
           await page.screenshot({ path: test.info().outputPath(`mind-map-heading-${width}.png`), animations: "disabled" });
         }
       }
       await page.setViewportSize(viewport);
-      await panel.getByRole("button", { name: "最新笔记" }).click();
+      await menu.click();
+      await menuActions.getByRole("button", { name: "最新笔记" }).click();
       await expect(small).toHaveAttribute("src", src!);
 
       await page.setViewportSize({ width: 375, height: 800 });
@@ -201,12 +206,13 @@ for (const kind of ["video", "document"] as const) {
       await expect(preview).toBeHidden();
       await expect(overviewMap.getByRole("status")).toHaveText("当前笔记版本已不可用，请切换版本或刷新页面");
       await expect(overviewMap.getByRole("button")).toHaveCount(0);
-      await expect(menu).toHaveCount(0);
+      await expect(mapActions).toHaveCount(0);
       await expect(body).toBeVisible();
       const stoppedAt = polls;
       await page.clock.runFor(8200);
       expect(polls).toBe(stoppedAt);
-      await panel.getByRole("button", { name: "上一份笔记" }).click();
+      await menu.click();
+      await menuActions.getByRole("button", { name: "上一份笔记" }).click();
       await expect(older).toHaveAttribute("src", new RegExp(`${previous}/image`));
     } finally {
       await request.post(`/__test__/mind-maps/release?model=${model}`);

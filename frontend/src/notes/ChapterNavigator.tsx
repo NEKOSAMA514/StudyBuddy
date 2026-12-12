@@ -1,112 +1,136 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { NoteTimeLocation } from "../types";
 import { clock, noteTimeRanges } from "../util/time";
+import { PanelResize, ReaderContext } from "./ReaderTools";
 
 type NavigableChapter = NoteTimeLocation & { chapter_id: string; title: string; source_label?: string };
+type Entry = { section: HTMLElement; marked: boolean; headings: { node: HTMLElement; label: string; marked: boolean }[] };
+const tabs = ["文件列表", "章节目录", "重点章节"] as const;
 
-// 按阅读位置高亮章节导航，悬停或键盘聚焦预览，点击后定位正文。
+// KaTeX 同时渲染视觉层和无障碍层，侧栏公式只保留一份原文。
+function headingLabel(node: HTMLElement) {
+  if (!node.querySelector(".katex")) return node.textContent || "";
+  const copy = node.cloneNode(true) as HTMLElement;
+  for (const formula of copy.querySelectorAll(".katex")) {
+    formula.replaceWith(formula.querySelector("annotation")?.textContent || formula.textContent || "");
+  }
+  return copy.textContent || "";
+}
+
+// 使用已经渲染的 Markdown 标题，避免对公式、代码块和链接再做一次文本解析。
 export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-block" }: {
   chapters: NavigableChapter[];
   notesRef: RefObject<HTMLElement | null>;
   anchorPrefix?: string;
 }) {
-  const [visible, setVisible] = useState(false);
-  const [active, setActive] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ id: string; top: number } | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const pointerInside = useRef(false);
-  const previewId = useId();
+  const { rail, toolbar, closeSidebar } = useContext(ReaderContext);
+  const [tab, setTab] = useState<typeof tabs[number]>("章节目录");
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [active, setActive] = useState(0);
+  const [sub, setSub] = useState<HTMLElement | null>(null);
+  const progress = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    if (!visible) {
-      pointerInside.current = false;
-      setPreview(null);
-    }
-  }, [visible]);
-
-  useEffect(() => {
-    const notes = notesRef.current;
-    if (!notes || chapters.length < 2) return;
-    const sections = chapters.map(chapter => document.getElementById(`${anchorPrefix}-${chapter.chapter_id}`));
+    const root = notesRef.current;
+    if (!root) return;
+    let items: Entry[] = [];
     let frame = 0;
-    function measure() {
+    const measure = () => {
       frame = 0;
-      const bounds = notes!.getBoundingClientRect();
-      setVisible(bounds.bottom > 80 && bounds.top < innerHeight);
-      let current: string | null = null;
-      sections.forEach((section, index) => {
-        if (section && section.getBoundingClientRect().top <= 81) current = chapters[index].chapter_id;
-      });
-      setActive(current);
-    }
-    function schedule() {
-      if (!frame) frame = requestAnimationFrame(measure);
-    }
-    const observer = new ResizeObserver(schedule);
-    observer.observe(notes);
-    sections.forEach(section => { if (section) observer.observe(section); });
+      const bounds = root.getBoundingClientRect();
+      const top = (toolbar?.closest("header")?.getBoundingClientRect().bottom || 0) + 32;
+      const distance = bounds.height - window.innerHeight + top;
+      if (progress.current) {
+        const ratio = distance > 0 ? Math.min(1, Math.max(0, (top - bounds.top) / distance)) : 1;
+        progress.current.style.transform = "scaleX(" + ratio + ")";
+      }
+      // 下一章进入视口上方四分之一时切换，避免短章刚露头就抢走高亮。
+      const readingLine = Math.max(top, window.innerHeight * .25);
+      let index = 0;
+      if (bounds.bottom <= window.innerHeight + 2 && bounds.top < 0) index = items.length - 1;
+      else while (items[index + 1]?.section.getBoundingClientRect().top <= readingLine) index++;
+      setActive(index);
+      const headings = items[index]?.headings || [];
+      let current = null;
+      for (const { node } of headings) {
+        if (node.getBoundingClientRect().top > readingLine) break;
+        current = node;
+      }
+      setSub(current);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    const marked = '.note-mark-button[aria-pressed="true"]';
+    const collect = () => {
+      items = Array.from(root.querySelectorAll<HTMLElement>(".summary-section"), section => ({
+        section, marked: !!section.querySelector(marked),
+        headings: Array.from(section.querySelectorAll<HTMLElement>(".note-markdown :is(h2,h3,h4,h5,h6):not(.sr-only)"),
+          node => ({ node, label: headingLabel(node), marked: !!node.closest(".note-heading")?.querySelector(marked) })),
+      }));
+      setEntries(items);
+      schedule();
+    };
+    collect();
+    const observer = new MutationObserver(collect);
+    observer.observe(root, { childList: true, subtree: true, attributeFilter: ["aria-pressed"] });
+    const resize = new ResizeObserver(schedule);
+    resize.observe(root);
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
-    schedule();
     return () => {
-      cancelAnimationFrame(frame);
       observer.disconnect();
+      resize.disconnect();
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
+      cancelAnimationFrame(frame);
     };
-  }, [chapters, notesRef, anchorPrefix]);
+  }, [notesRef, toolbar]);
 
   useEffect(() => {
-    const rail = scroller.current;
-    if (!rail || pointerInside.current || rail.contains(document.activeElement)) return;
-    const mark = Array.from(rail.querySelectorAll<HTMLButtonElement>("button"))
-      .find(button => button.dataset.chapter === active);
-    if (!mark) return;
-    const top = mark.offsetTop;
-    if (top < rail.scrollTop || top + mark.offsetHeight > rail.scrollTop + rail.clientHeight) {
-      rail.scrollTop = top - (rail.clientHeight - mark.offsetHeight) / 2;
-    }
-  }, [active, visible, chapters]);
+    const nav = scroller.current;
+    const current = nav?.querySelector<HTMLElement>(".current-subheading") || nav?.querySelector<HTMLElement>("[aria-current]");
+    if (!nav || !current || nav.matches(":hover, :focus-within")) return;
+    const rect = current.getBoundingClientRect();
+    const box = nav.getBoundingClientRect();
+    if (rect.top < box.top || rect.bottom > box.bottom) nav.scrollTop += rect.top - box.top - box.height / 3;
+  }, [active, sub, tab]);
 
-  function showPreview(button: HTMLButtonElement, id: string) {
-    setPreview({ id, top: button.getBoundingClientRect().top + button.offsetHeight / 2 });
+  function go(node?: HTMLElement) {
+    if (!node) return;
+    closeSidebar();
+    node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
-  function navigate(id: string) {
-    const target = document.getElementById(`${anchorPrefix}-${id}`);
-    target?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
-    target?.focus({ preventScroll: true });
-    setPreview(null);
-  }
-  if (chapters.length < 2 || !visible) return null;
-  const index = chapters.findIndex(chapter => chapter.chapter_id === preview?.id);
-  const chapter = chapters[index];
-  const location = chapter && (noteTimeRanges(chapter).map(range =>
-    `${clock(range.start_seconds)}–${clock(range.end_seconds)}`).join("、") || chapter.source_label);
-  return <nav className="chapter-navigator" aria-label="笔记章节导航"
-    onPointerEnter={() => { pointerInside.current = true; }}
-    onPointerLeave={() => {
-      pointerInside.current = false;
-      if (!scroller.current?.contains(document.activeElement)) setPreview(null);
-    }}>
-    <div className="chapter-navigator-scroll" ref={scroller} onScroll={() => {
-      const focused = document.activeElement;
-      if (focused instanceof HTMLButtonElement && scroller.current?.contains(focused)) {
-        showPreview(focused, focused.dataset.chapter!);
-      } else setPreview(null);
-    }}>
-      {chapters.map((item, number) => <button key={item.chapter_id} type="button"
-        className="chapter-mark" data-chapter={item.chapter_id}
-        aria-label={`跳转到第 ${number + 1} 章：${item.title}`}
-        aria-current={active === item.chapter_id ? "location" : undefined}
-        aria-describedby={preview?.id === item.chapter_id ? previewId : undefined}
-        onPointerMove={event => showPreview(event.currentTarget, item.chapter_id)}
-        onFocus={event => showPreview(event.currentTarget, item.chapter_id)}
-        onBlur={() => setPreview(null)} onClick={() => navigate(item.chapter_id)} />)}
-    </div>
-    {chapter && preview && <div id={previewId} role="tooltip" className="chapter-preview"
-      style={{ top: `clamp(8px, ${preview.top - 40}px, calc(100dvh - 100px))` }}>
-      <strong>第 {index + 1} 章 · {chapter.title}</strong>
-      {location && <span>{location}</span>}
-    </div>}
-  </nav>;
+  if (!rail) return null;
+  const focus = tab === "重点章节";
+  return <>
+    {toolbar && createPortal(<div className="reader-progress" ref={progress} />, toolbar)}
+    {createPortal(<>
+      <PanelResize side="left" />
+      <div className="reader-tabs" role="group" aria-label="侧栏内容">
+        {tabs.map(label => <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}
+      </div>
+      {tab !== "文件列表" && <nav ref={scroller} className="chapter-navigator" aria-label="笔记章节导航">
+        {focus && !entries.some(entry => entry.marked) && <p>还没有重点，点击正文中的 ☆ 即可标记。</p>}
+        {chapters.map((chapter, index) => {
+          const entry = entries[index];
+          if (focus && !entry?.marked) return null;
+          const location = chapter.source_label || noteTimeRanges(chapter).map(r => clock(r.start_seconds) + "–" + clock(r.end_seconds)).join("、");
+          return <div key={chapter.chapter_id}>
+            <button className="chapter-mark" data-chapter={chapter.chapter_id} aria-current={index === active ? "location" : undefined}
+              aria-label={"跳转到第 " + (index + 1) + " 章：" + chapter.title}
+              aria-controls={anchorPrefix + "-" + chapter.chapter_id} onClick={() => go(entry?.section)}>
+              <span>{String(index + 1).padStart(2, "0")}</span>
+              <span>{chapter.title}{entry?.marked && " ★"}{location && <small title={location}>{location}</small>}</span>
+            </button>
+            {entry?.headings.map(({ node, marked, label }, i) => (focus ? marked : index === active) &&
+              <button key={i} className={"chapter-subheading" + (node === sub ? " current-subheading" : "")}
+                onClick={() => go(node)}>{label}</button>)}
+          </div>;
+        })}
+      </nav>}
+    </>, rail)}
+  </>;
 }

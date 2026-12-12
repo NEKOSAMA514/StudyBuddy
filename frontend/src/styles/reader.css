@@ -1,0 +1,328 @@
+/* 详情页复用应用侧栏和顶部工具栏，未进入阅读时保留原来的文件列表。 */
+.shell:has(.reader-tabs), .reader-paper {
+  --reading-link: #06738c;
+  --reading-accent: #09abc4;
+  --reading-wash: #e6f7fb;
+  --reading-line: #dce8ee;
+  --reading-table: #f2f9fb;
+  --reading-title: #192f3a;
+  --reading-text: #354d5a;
+  --reading-muted: #556e7d;
+}
+:root[data-theme="dark"] :is(.shell:has(.reader-tabs), .reader-paper) {
+  --reading-link: #77dbef;
+  --reading-accent: #42c4db;
+  --reading-wash: #173b45;
+  --reading-line: #35454d;
+  --reading-table: #18313a;
+  --reading-title: #ecf5f8;
+  --reading-text: #cbdde4;
+  --reading-muted: #a7bdc7;
+}
+
+.reader-slot:empty, .reader-tools-slot:empty, .reader-slot:has(.chapter-navigator) + nav { display: none; }
+@media (min-width: 701px) {
+  .shell:has(.reader-tabs):not(.sidebar-collapsed) {
+    grid-template-columns: min(var(--panel-width, 300px), 40vw) minmax(0, 1fr);
+  }
+}
+.sidebar:has(.reader-tabs) { background: var(--page); border-color: var(--reading-line); padding-top: 18px; }
+.sidebar:has(.reader-tabs) .mode-link { padding-block: 5px; }
+.sidebar:has(.reader-tabs) .sidebar-bottom { padding-block: 12px 0; }
+.sidebar:has(.reader-tabs) .sidebar-bottom p { display: none; }
+.sidebar:has(.reader-tabs) .settings-link { display: inline-block; margin-right: 12px; padding: 0; font-size: 14px; }
+.sidebar:has(.reader-tabs) > nav { margin: 0 0 10px; }
+.library-item[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.reader-slot { min-height: 0; display: flex; flex-direction: column; }
+.reader-slot:has(.chapter-navigator) { flex: 1; }
+.reader-tabs {
+  display: flex;
+  margin: 18px 0 12px;
+  padding: 3px;
+  background: var(--surface-muted);
+  border-radius: 10px;
+}
+.reader-tabs button, .reader-toolbar > button, .reader-aside header button, .player-grip button, .reader-settings button {
+  color: var(--reading-muted, var(--text-secondary));
+  border: 0;
+  background: transparent;
+  padding: 7px 10px;
+  font-size: 14px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.reader-tabs button { padding-inline: 0; flex: 1; font-size: 13px; }
+.reader-tabs button[aria-pressed="true"] {
+  background: var(--page);
+  box-shadow: 0 1px 3px var(--shadow);
+  font-weight: 600;
+  color: var(--reading-link);
+}
+.sidebar .chapter-navigator { margin: 0 -6px 12px 0; padding-right: 6px; overscroll-behavior: contain; scrollbar-width: thin; }
+.chapter-navigator > p { padding: 8px; color: var(--reading-muted); font-size: 14px; line-height: 1.75; }
+.chapter-mark, .chapter-subheading {
+  width: 100%;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--reading-muted);
+  border: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+.chapter-mark {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  padding: 11px 10px;
+  gap: 11px;
+  margin-block: 4px;
+  border-radius: 9px;
+}
+.chapter-mark span:first-child, .chapter-mark small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.chapter-mark span:first-child { line-height: 23px; }
+.chapter-mark small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 3px; font-weight: 400; }
+.chapter-mark:hover, .reader-toolbar > button:hover, .reader-settings button:hover, .reader-aside header button:hover { background: var(--surface-muted); }
+.chapter-mark[aria-current], .reader-toolbar button[aria-pressed="true"] { background: var(--reading-wash); color: var(--reading-link); font-weight: 600; }
+.chapter-subheading {
+  margin-left: 17px;
+  width: calc(100% - 17px);
+  padding: 6px 5px 6px 18px;
+  font-size: 13px;
+  border-left: 1px solid var(--reading-line);
+}
+.chapter-subheading:hover, .chapter-subheading.current-subheading { color: var(--reading-link); }
+.chapter-subheading.current-subheading { box-shadow: inset 2px 0 var(--reading-accent); }
+.reader-resize {
+  position: absolute;
+  z-index: 1;
+  inset: 0 -4px 0 auto;
+  width: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.reader-resize:is(:hover, :focus-visible, :active) { background: linear-gradient(90deg, transparent 3px, var(--primary) 3px 5px, transparent 5px); }
+
+/* 阅读工具 */
+.topbar:has(.reader-toolbar) { border-bottom: 1px solid var(--reading-line); }
+.topbar:has(.reader-toolbar) :is(.theme-label, .topbar-left:not(:has(.desktop-sidebar-toggle))) { display: none; }
+.reader-tools-slot:has(.reader-toolbar), .reader-filename { min-width: 0; flex: 1; }
+.reader-toolbar { display: flex; align-items: center; gap: 6px; }
+.reader-toolbar > button { margin: 0; min-height: 34px; }
+.reader-filename { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--reading-title); }
+.reader-toolbar > .detail-back, .reader-toolbar > button[aria-label="版本与导出"] { font-size: 19px; }
+.reader-progress { position: absolute; bottom: -1px; left: 0; right: 0; height: 2px; background: var(--reading-accent); transform-origin: left; transform: scaleX(0); }
+.reader-popover {
+  position: fixed;
+  inset: 64px 42px auto auto;
+  background: var(--surface);
+  color: var(--text);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 8px 40px var(--shadow);
+  margin: 0;
+  width: min(300px, 100vw - 24px);
+  max-height: calc(100dvh - 80px);
+  font-size: 14px;
+}
+.reader-settings label { display: flex; align-items: center; gap: 14px; margin-block: 18px; }
+.reader-settings input { flex: 1; min-width: 0; accent-color: var(--primary); }
+.reader-settings output { min-width: 45px; font-variant-numeric: tabular-nums; }
+.reader-menu { width: min(236px, 100vw - 24px); padding: 10px; }
+.reader-menu :is(.panel-header, .note-version-controls, .notes-downloads, .note-version-actions) { display: grid; grid-template-columns: 1fr; gap: 3px; padding: 0; margin: 0; }
+.reader-menu .panel-header { padding-bottom: 8px; }
+.reader-menu :is(h2, .note-version) { font-size: 12px; margin: 8px 10px; color: var(--text-secondary); font-weight: 500; }
+.reader-menu :is(a, button) { border: 0; text-align: left; margin: 0; padding: 8px 10px; color: var(--text); font-size: 14px; border-radius: 6px; background: transparent; }
+.reader-menu :is(a, button):hover { background: var(--surface-muted); }
+
+/* 笔记正文。行宽只约束文字，表格和代码需要时可向两边延伸。 */
+.is-reading > .video-column { display: contents; }
+.reader-paper {
+  --measure: min(100%, var(--reader-size, 17px) * var(--reader-width, 42));
+  padding: 32px 0 15vh;
+  border: 0;
+  border-radius: 0;
+  background: var(--page);
+  font-size: var(--reader-size, 17px);
+  color: var(--reading-text);
+}
+.reader-paper.summary-panel > :not(.timeline), .reader-paper .summary-section > :is(.chapter-meta, .note-heading),
+.reader-paper .markdown-content > *, .reader-paper .segment-overview {
+  max-width: var(--measure);
+  margin-inline: auto;
+}
+.reader-paper .timeline { max-width: calc(var(--reader-size) * (var(--reader-width) + 14)); }
+.reader-paper .overview { padding: 0; margin-block: 0 32px; background: none; }
+.reader-paper .overview p, .reader-paper .note-markdown[data-density="body"], .reader-paper .note-markdown :is(ol, ul) {
+  font-size: var(--reader-size);
+  line-height: var(--reader-spacing);
+}
+.reader-paper .overview h3, .reader-paper > .note-title { color: var(--reading-title); font-size: 1.95em; margin-block: 10px 20px; line-height: 1.45; overflow-wrap: anywhere; }
+.reader-paper .eyebrow, .reader-paper .chapter-number { font-size: 13px; color: var(--reading-link); font-weight: 650; letter-spacing: .04em; }
+.reader-paper .section-label, .reader-paper .section-label span { color: var(--reading-muted); font-size: 14px; }
+.reader-paper .section-label { padding-bottom: 14px; border-bottom: 1px solid var(--reading-line); }
+.reader-paper .summary-section { margin-bottom: 36px; padding-bottom: 0; border: 0; }
+.reader-paper .summary-section + .summary-section::before { content: ""; display: block; max-width: var(--measure); border-top: 1px solid var(--reading-line); margin: 0 auto 36px; }
+.chapter-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; }
+.chapter-meta .document-source-summary { flex: 1 1 120px; margin: 0; }
+.chapter-meta > .note-mark-control { margin-left: auto; }
+.chapter-meta .note-time-ranges { flex-wrap: wrap; max-width: 100%; }
+.chapter-meta :is(.time-button, .cite-button, .document-source-jump, .note-mark-button) {
+  border: 0;
+  color: var(--reading-muted, var(--text-secondary));
+  line-height: 1.7;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  padding: 4px;
+  background: transparent;
+  text-decoration: none;
+  margin: 0;
+}
+.chapter-meta .note-mark-button[aria-pressed="true"] { color: var(--warning); background: var(--warning-bg); }
+.chapter-meta .time-button::before { content: "◷"; margin-right: 6px; }
+.chapter-meta button:hover { color: var(--reading-link); background: var(--reading-wash); }
+.reader-paper .summary-section > .note-heading h3 {
+  font-size: 1.72em;
+  margin: 14px 0 26px;
+  line-height: 1.5;
+  color: var(--reading-title);
+  overflow-wrap: anywhere;
+}
+.reader-paper .note-mind-map > h4,
+.reader-paper .markdown-content :is(h1,h2,h3,h4,h5,h6) {
+  position: relative;
+  padding-left: 15px;
+  font-size: 1.15em;
+  font-weight: 650;
+  line-height: 1.55;
+  color: var(--reading-title);
+  scroll-margin-top: 80px;
+}
+.reader-paper .note-mind-map > h4, .reader-paper .markdown-content h2 { font-size: 1.28em; }
+.reader-paper .markdown-content h3 { font-size: 1.2em; }
+.reader-paper .markdown-content > :is(h1,h2,h3,h4,h5,h6):not(:first-child) { margin-top: 1.65em; }
+.reader-paper .note-mind-map > h4::before,
+.reader-paper .markdown-content :is(h1,h2,h3,h4,h5,h6)::before {
+  content: "";
+  position: absolute;
+  top: .31em;
+  left: 0;
+  width: 4px;
+  height: .92em;
+  background: var(--reading-accent);
+  border-radius: 4px;
+}
+.reader-paper .markdown-content > p { margin-block: .8em; }
+.reader-paper .markdown-content :is(p, li) > strong { color: var(--reading-title); background: linear-gradient(transparent 68%, var(--reading-wash) 68%); }
+.reader-paper .markdown-content li::marker { color: var(--reading-link); font-weight: 600; }
+.reader-paper .markdown-content > ol:not([start]) { list-style: none; padding-left: 0; counter-reset: point; }
+.reader-paper .markdown-content > ol:not([start]) > li { position: relative; padding-left: 2.1em; counter-increment: point; }
+.reader-paper .markdown-content > ol:not([start]) > li::before {
+  content: counter(point);
+  position: absolute;
+  left: 0;
+  top: calc(4px + .28em);
+  display: grid;
+  place-items: center;
+  width: 1.75em;
+  height: 1.75em;
+  border-radius: 50%;
+  font-weight: 600;
+  font-size: .8em;
+  color: var(--reading-link);
+  background: var(--reading-wash);
+}
+.reader-paper .markdown-content > :is(.note-code-block, pre, .markdown-table, .katex-display) { max-width: 100%; }
+.reader-paper .markdown-content > .markdown-table {
+  width: fit-content;
+  min-width: var(--measure);
+  border-radius: 12px;
+  border: 1px solid var(--reading-line);
+  font-size: .92em;
+  line-height: 1.8;
+}
+.reader-paper .markdown-table :is(th, td) { border: 0; border-bottom: 1px solid var(--reading-line); padding: 12px 16px; }
+.reader-paper .markdown-table tr:last-child td { border: 0; }
+.reader-paper .markdown-table th { color: var(--reading-link); background: var(--reading-table); }
+.reader-paper .markdown-table td:first-child { color: var(--reading-title); font-weight: 600; }
+
+/* 资料和视频均脱离正文布局。 */
+.reader-aside, .floating-player {
+  position: fixed;
+  z-index: 90;
+  box-shadow: 0 12px 50px var(--shadow);
+  border: 1px solid var(--reading-line, var(--border));
+  background: var(--surface);
+  color: var(--text);
+}
+.reader-aside {
+  right: 10px;
+  top: clamp(80px, var(--source-top, 80px), 70dvh);
+  bottom: 12px;
+  width: min(var(--panel-width, 440px), 90vw);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.reader-aside .reader-resize { left: -4px; right: auto; }
+.reader-aside header, .player-grip { display: flex; align-items: center; padding: 6px 10px; gap: 4px; }
+.reader-aside header { border-bottom: 1px solid var(--border); padding-left: 18px; }
+.reader-aside header strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reader-aside header button { font-size: 20px; }
+.reader-aside-body { overflow: auto; overscroll-behavior: contain; padding: 14px; }
+.reader-aside .panel, .reader-aside .citation-table { border: 0; padding: 0; margin: 0; overflow: visible; max-height: none; }
+.reader-aside .document-preview summary { display: none; }
+.reader-aside .panel-header { padding: 0 0 12px; }
+.reader-aside .evidence-list { max-height: none; overflow: visible; }
+.reader-aside .transcript-actions { padding: 10px 0; flex-wrap: wrap; }
+.reader-aside .transcript-tabs { padding-inline: 0; }
+.reader-aside .citation-content { font-size: 14px; }
+.floating-player { z-index: 95; max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain; border-radius: 12px; }
+.floating-player video { max-height: calc(100dvh - 174px); }
+.player-grip { padding: 4px 6px; background: #202934; }
+.player-grip button { color: #f3f7fa; font-size: 17px; padding: 4px 8px; }
+.player-grip button:hover { background: #ffffff20; }
+.player-grip .player-drag { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; text-align: left; cursor: move; touch-action: none; user-select: none; }
+.floating-player .player-caption { display: none; }
+.floating-player .player-actions { padding: 4px 10px 4px 26px; gap: 4px; }
+.floating-player .player-actions button { border: 0; padding: 5px 3px; font-size: 12px; }
+.floating-player .player-actions button:hover { color: var(--primary); }
+.player-resize { position: absolute; left: 0; bottom: 0; width: 25px; height: 25px; cursor: nesw-resize; touch-action: none; }
+.player-resize::after { content: ""; position: absolute; left: 7px; bottom: 7px; width: 9px; height: 9px; border-left: 3px double var(--control-border); border-bottom: 3px double var(--control-border); }
+
+@media (max-width: 980px) {
+  .topbar:has(.reader-toolbar), .reader-toolbar { gap: 3px; }
+  .reader-toolbar > button { padding-inline: 7px; }
+  .reader-popover { right: 18px; }
+}
+@media (max-width: 700px) {
+  .reader-resize { display: none; }
+  .sidebar:has(.reader-tabs) { width: min(330px, 88vw); }
+  .shell:not(.sidebar-open) .sidebar:has(.reader-tabs) { visibility: hidden; transition: transform .2s, visibility 0s .2s; }
+  .topbar:has(.reader-toolbar) .topbar-left:not(:has(.desktop-sidebar-toggle)) { display: block; }
+  .topbar:has(.reader-toolbar) { padding-inline: 12px; }
+  .reader-popover { inset: 54px 12px auto auto; }
+  .reader-aside { top: clamp(64px, var(--source-top, 64px), 70dvh); width: calc(100vw - 16px); right: 8px; bottom: 8px; }
+  .reader-paper { padding-top: 20px; }
+  .reader-paper .overview h3, .reader-paper > .note-title { font-size: 1.5em; }
+  .reader-paper .summary-section > .note-heading h3 { font-size: 1.35em; margin-block: 10px 20px; }
+  .chapter-meta { gap: 2px 6px; }
+  .reader-paper .markdown-table :is(th, td) { padding: 8px; min-width: 90px; }
+}
+@media (max-width: 540px) {
+  .reader-filename { display: none; }
+  .reader-toolbar { justify-content: flex-end; }
+  .reader-toolbar .detail-back { margin-right: auto; }
+  .reader-toolbar > button { font-size: 13px; padding-inline: 5px; }
+  .reader-paper .chapter-meta .note-mark-control { margin-left: 0; }
+  .shell:has(.reader-paper) .back-to-top { right: 6px; bottom: 8px; height: 32px; width: 32px; }
+}
+@media (max-height: 630px) {
+  .sidebar:has(.reader-tabs) { padding-block: 6px; }
+  .sidebar:has(.reader-tabs) .sidebar-header { padding-bottom: 0; }
+  .sidebar:has(.reader-tabs) .mode-link { padding-block: 0; }
+  .reader-tabs { margin-block: 5px; }
+}

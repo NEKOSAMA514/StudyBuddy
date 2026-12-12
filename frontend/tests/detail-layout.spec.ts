@@ -21,6 +21,7 @@ test("详情保留重新选择文件，取消不影响笔记，选新文件仅�
   const analyses: string[] = [];
   page.on("request", request => { if (request.method() === "POST" && /\/analyses$/.test(request.url())) analyses.push(request.url()); });
   await page.goto(`/#summary/${video.id}`);
+  await page.getByRole("button", { name: "播放器", exact: true }).click();
   const reselect = page.getByRole("button", { name: "重新选择文件", exact: true });
   await expect(reselect).toBeVisible();
   await expect(page.getByRole("button", { name: "回到笔记 ↓", exact: true })).toBeVisible();
