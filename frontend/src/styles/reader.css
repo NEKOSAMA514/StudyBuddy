@@ -1,20 +1,18 @@
 /* 详情页复用应用侧栏和顶部工具栏，未进入阅读时保留原来的文件列表。 */
 .shell:has(.reader-tabs), .reader-paper {
-  --reading-link: #06738c;
-  --reading-accent: #09abc4;
-  --reading-wash: #e6f7fb;
+  --reading-link: var(--primary-active-text);
+  --reading-accent: #4ba3cc;
+  --reading-wash: var(--primary-soft);
   --reading-line: #dce8ee;
-  --reading-table: #f2f9fb;
+  --reading-table: #f1f7fb;
   --reading-title: #192f3a;
   --reading-text: #354d5a;
   --reading-muted: #556e7d;
 }
 :root[data-theme="dark"] :is(.shell:has(.reader-tabs), .reader-paper) {
-  --reading-link: #77dbef;
-  --reading-accent: #42c4db;
-  --reading-wash: #173b45;
-  --reading-line: #35454d;
-  --reading-table: #18313a;
+  --reading-accent: var(--primary);
+  --reading-line: #343e49;
+  --reading-table: #202c38;
   --reading-title: #ecf5f8;
   --reading-text: #cbdde4;
   --reading-muted: #a7bdc7;
