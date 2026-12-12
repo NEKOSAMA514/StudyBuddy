@@ -42,7 +42,7 @@
   background: var(--surface-muted);
   border-radius: 10px;
 }
-.reader-tabs button, .reader-toolbar > button, .reader-aside header button, .player-grip button, .reader-settings button {
+.reader-tabs button, .reader-toolbar > button, .reader-aside header button, .reader-settings button {
   color: var(--reading-muted, var(--text-secondary));
   border: 0;
   background: transparent;
@@ -268,7 +268,7 @@
   font-size: 14px;
 }
 .reader-aside .reader-resize { left: -4px; right: auto; }
-.reader-aside header, .player-grip { display: flex; align-items: center; padding: 6px 10px; gap: 4px; }
+.reader-aside header { display: flex; align-items: center; padding: 6px 10px; gap: 4px; }
 .reader-aside header { border-bottom: 1px solid var(--border); padding-left: 18px; }
 .reader-aside header strong { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .reader-aside header button { font-size: 20px; }
@@ -280,18 +280,51 @@
 .reader-aside .transcript-actions { padding: 10px 0; flex-wrap: wrap; }
 .reader-aside .transcript-tabs { padding-inline: 0; }
 .reader-aside .citation-content { font-size: 14px; }
-.floating-player { z-index: 95; max-height: calc(100dvh - 90px); overflow-y: auto; overscroll-behavior: contain; border-radius: 12px; }
-.floating-player video { max-height: calc(100dvh - 174px); }
-.player-grip { padding: 4px 6px; background: #202934; }
-.player-grip button { color: #f3f7fa; font-size: 17px; padding: 4px 8px; }
-.player-grip button:hover { background: #ffffff20; }
-.player-grip .player-drag { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; text-align: left; cursor: move; touch-action: none; user-select: none; }
-.floating-player .player-caption { display: none; }
-.floating-player .player-actions { padding: 4px 10px 4px 26px; gap: 4px; }
-.floating-player .player-actions button { border: 0; padding: 5px 3px; font-size: 12px; }
-.floating-player .player-actions button:hover { color: var(--primary); }
-.player-resize { position: absolute; left: 0; bottom: 0; width: 25px; height: 25px; cursor: nesw-resize; touch-action: none; }
-.player-resize::after { content: ""; position: absolute; left: 7px; bottom: 7px; width: 9px; height: 9px; border-left: 3px double var(--control-border); border-bottom: 3px double var(--control-border); }
+/* 回退播放器只显示视频。操作时浮现拖动、缩放和关闭手柄，不占画面外的空间。 */
+.floating-player {
+  z-index: 101;
+  border: 0;
+  border-radius: 10px;
+  background: #111;
+  overflow: hidden;
+}
+.floating-player video { aspect-ratio: auto; max-width: none; }
+.floating-player .playback-status {
+  position: absolute;
+  inset: 0;
+  justify-content: center;
+  align-content: center;
+  color: white;
+  margin: 0;
+  font-size: 13px;
+}
+.floating-player :is(.player-drag, .player-close, .player-resize) {
+  position: absolute;
+  border: 0;
+  padding: 0;
+  background: none;
+  opacity: 0;
+  touch-action: none;
+}
+.floating-player:is(:hover, :focus-within) :is(.player-drag, .player-close, .player-resize) { opacity: 1; }
+.player-drag { inset: 0 44px auto 0; height: 36px; cursor: move; }
+.player-drag::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 44px;
+  height: 4px;
+  border-radius: 4px;
+  background: #fffd;
+  box-shadow: 0 1px 4px #0008;
+}
+.floating-player .player-close { right: 6px; top: 6px; width: 28px; height: 28px; background: #0009; color: white; font-size: 18px; border-radius: 50%; }
+.player-resize { left: 0; bottom: 0; width: 22px; height: 22px; cursor: nesw-resize; }
+.player-resize::after { content: ""; position: absolute; inset: auto auto 5px 5px; width: 9px; height: 9px; border-left: 3px double white; border-bottom: 3px double white; }
+@media (hover: none) {
+  .floating-player :is(.player-drag, .player-close, .player-resize) { opacity: 1; }
+}
 
 @media (max-width: 980px) {
   .topbar:has(.reader-toolbar), .reader-toolbar { gap: 3px; }

@@ -118,7 +118,7 @@ for (const version of [5, 6] as const) {
     await expect(buttons).toHaveText(["00:05–00:12 画面采样", `00:37–00:46${version === 6 ? " 画面采样" : ""}`]);
     await buttons.nth(0).click();
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(5);
-    await page.getByRole("button", { name: "关闭播放器" }).click();
+    await page.getByRole("button", { name: "播放器", exact: true }).click();
     await buttons.nth(1).click();
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(37);
     if (version === 5) {
@@ -233,7 +233,61 @@ for (const theme of ["light", "dark"]) test(`${theme}主题窄屏目录收起后
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("右侧播放器可拖动缩放，时间定位和收起不改变阅读位置", async ({ page }) => {
+test("原生画中画由播放器和时间戳共用，浏览器关闭后同步收起", async ({ page }) => {
+  await workspace(page);
+  const video = page.locator("video");
+  const toggle = page.getByRole("button", { name: "播放器", exact: true });
+  const inPip = () => video.evaluate(el => document.pictureInPictureElement === el);
+  await expect.poll(() => video.evaluate(el => el.videoWidth)).toBeGreaterThan(0);
+  await scrollTo(page, "#note-block-C2");
+  const before = await page.evaluate(() => window.scrollY);
+  await toggle.click();
+  await expect.poll(inPip).toBe(true);
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".player-panel")).toBeHidden();
+  await page.locator("#note-block-C2 .time-button").click();
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBe(10);
+  expect(await inPip()).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  await video.evaluate(el => el.play());
+  await page.evaluate(() => document.exitPictureInPicture());
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(await video.evaluate(el => el.paused)).toBe(true);
+  await expect(page.locator(".player-panel")).toBeHidden();
+  await page.locator("#note-block-C2 .time-button").click();
+  await expect.poll(inPip).toBe(true);
+  await toggle.click();
+  await expect.poll(inPip).toBe(false);
+});
+
+test("浏览器拒绝画中画时按竖屏原比例显示，浏览器接管后移除占位", async ({ page }) => {
+  await workspace(page);
+  const video = page.locator("video");
+  await video.evaluate(async el => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 270;
+    canvas.height = 480;
+    const context = canvas.getContext("2d")!;
+    el.srcObject = canvas.captureStream(5);
+    context.fillRect(0, 0, 270, 480);
+    el.muted = true;
+    await el.play();
+    el.requestPictureInPicture = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
+  });
+  await page.getByRole("button", { name: "播放器", exact: true }).click();
+  const panel = page.locator(".player-panel");
+  await expect(panel).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  expect(box.width / box.height).toBeCloseTo(9 / 16, 2);
+  await expect(panel.locator(".panel-header, .player-actions, .player-caption, .player-grip")).toHaveCount(0);
+  await video.evaluate(el => HTMLVideoElement.prototype.requestPictureInPicture.call(el).then(() => {}));
+  await expect(panel).toBeHidden();
+  await page.evaluate(() => document.exitPictureInPicture());
+  await expect(panel).toBeHidden();
+});
+
+test("不支持画中画时可拖到标题栏上方，缩放定位和收起不改变阅读位置", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(document, "pictureInPictureEnabled", { value: false }));
   await workspace(page);
   await scrollTo(page, "#note-block-C2");
   const paragraph = page.locator("#note-block-C2 .note-markdown p").first();
@@ -264,6 +318,12 @@ test("右侧播放器可拖动缩放，时间定位和收起不改变阅读位�
   await drag(".player-resize", -90, 45);
   expect((await panel.boundingBox())!.width).toBeGreaterThan(initial.width + 80);
   expect(await measure()).toEqual(before);
+  await drag(".player-drag", 0, -moved.y);
+  expect((await panel.boundingBox())!.y).toBeCloseTo(0, 0);
+  expect(await panel.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + 24, 12));
+  })).toBe(true);
   await page.getByRole("button", { name: "关闭播放器" }).click();
   await expect(panel).not.toBeVisible();
   expect(await measure()).toEqual(before);
@@ -292,6 +352,7 @@ test("目录按正文标题导航，侧栏切换文件、重点和阅读设置",
 });
 
 test("依据和字幕在右侧定位，不挤压正文，生成视图可以返回阅读", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(document, "pictureInPictureEnabled", { value: false }));
   await workspace(page);
   await scrollTo(page, "#note-block-C2");
   const heading = page.locator("#note-block-C2 .note-heading");

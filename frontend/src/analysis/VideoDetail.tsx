@@ -1,5 +1,5 @@
 import { ReaderAside } from "../notes/ReaderTools";
-import { PlayerPanel } from "./PlayerPanel";
+import { PlayerPanel, useReaderPlayer } from "./PlayerPanel";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
 import type { Health, Task, TaskReceipt, Video } from "../types";
@@ -71,7 +71,6 @@ export function VideoDetail({
     readingTask,
     onError,
   );
-  const [playerOpen, setPlayerOpen] = useState(false);
   const [source, setSource] = useState<"transcript" | { chapter: string } | null>(null);
   const hasTranscript = !!evidence.length || evidenceReading.loading || !!evidenceReading.error;
   const inReader = notes.readingCompleted && !analysis.receipt && result?.complete !== false;
@@ -80,7 +79,7 @@ export function VideoDetail({
     notes.requestedUnavailable, "note-block", "video-notes");
   const [noteReturnTarget, setNoteReturnTarget] = useState<string | null>(null);
   const [jumpTime, setJumpTime] = useState<number | null>(null);
-  const player = useRef<HTMLVideoElement>(null);
+  const { player, mode, openPlayer, closePlayer } = useReaderPlayer(inReader);
   const fileInput = useRef<HTMLInputElement>(null);
   const busy = blocked || analysis.busy;
   const processing = !!readingTask && readingTask.id === task?.id && !terminal.has(task.status);
@@ -89,25 +88,17 @@ export function VideoDetail({
     setSource(null);
   }, [readingTask?.id]);
   useEffect(() => {
-    if (inReader && player.current && !player.current.paused) setPlayerOpen(true);
-  }, [inReader]);
-  function closePlayer() {
-    player.current?.pause();
-    setPlayerOpen(false);
-  }
-  useEffect(() => {
     if (settingsOpen) setSetupOpen(false);
   }, [settingsOpen]);
   // 只定位视频并记录返回笔记位置，不因点击时间戳滚动整页。
   function jump(seconds: number, noteId = "video-notes") {
     if (!player.current) return;
     if (player.current.readyState >= 1) player.current.currentTime = seconds;
-    if (inReader) setPlayerOpen(true);
+    if (inReader) openPlayer();
     setJumpTime(seconds);
     setNoteReturnTarget(noteId);
   }
   function returnToNotes() {
-    if (inReader) closePlayer();
     if (readingTask) notes.select(readingTask.id);
     requestAnimationFrame(() => {
       const target = document.getElementById(noteReturnTarget || "video-notes");
@@ -167,7 +158,7 @@ export function VideoDetail({
       )}
       <div className={inReader ? "workspace is-reading" : "workspace"}>
         <div className="video-column">
-          <PlayerPanel floating={inReader} open={playerOpen} onClose={closePlayer}
+          <PlayerPanel floating={inReader} open={mode === "page"} onClose={closePlayer}
             filename={video.filename} duration={clock(video.duration)}>
             <VideoPlayer
               key={video.id}
@@ -176,48 +167,50 @@ export function VideoDetail({
               seek={jumpTime}
               onError={onError}
             />
-            <div className="player-caption">
-              <span>
-                ◷{" "}
-                {jumpTime !== null
-                  ? `已定位至 ${clock(jumpTime)}`
-                  : "点击时间戳，定位视频"}
-              </span>
-              <span>本地文件</span>
-            </div>
-            <div className="player-actions">
-              <input
-                ref={fileInput}
-                type="file"
-                accept={(health?.supported_video_extensions || [])
-                  .map((ext) => `.${ext}`)
-                  .join(",")}
-                aria-label="重新选择本地文件"
-                hidden
-                disabled={busy || !health}
-                onChange={(event) => {
-                  void onUpload(event.target.files);
-                  event.target.value = "";
-                }}
-              />
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => fileInput.current?.click()}
-              >
-                {uploadPercent !== null
-                  ? `正在上传 ${uploadPercent}%`
-                  : "重新选择文件"}
-              </button>
-              {(result || readingTask?.config?.outline_preview) && (
+            {!inReader && <>
+              <div className="player-caption">
+                <span>
+                  ◷{" "}
+                  {jumpTime !== null
+                    ? `已定位至 ${clock(jumpTime)}`
+                    : "点击时间戳，定位视频"}
+                </span>
+                <span>本地文件</span>
+              </div>
+              <div className="player-actions">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept={(health?.supported_video_extensions || [])
+                    .map((ext) => `.${ext}`)
+                    .join(",")}
+                  aria-label="重新选择本地文件"
+                  hidden
+                  disabled={busy || !health}
+                  onChange={(event) => {
+                    void onUpload(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
                 <button
-                  className="secondary return-to-notes"
-                  onClick={returnToNotes}
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => fileInput.current?.click()}
                 >
-                  回到笔记 ↓
+                  {uploadPercent !== null
+                    ? `正在上传 ${uploadPercent}%`
+                    : "重新选择文件"}
                 </button>
-              )}
-            </div>
+                {(result || readingTask?.config?.outline_preview) && (
+                  <button
+                    className="secondary return-to-notes"
+                    onClick={returnToNotes}
+                  >
+                    回到笔记 ↓
+                  </button>
+                )}
+              </div>
+            </>}
           </PlayerPanel>
           {!inReader && <TaskPanel
             task={analysis.receipt ? null : task}
@@ -235,7 +228,7 @@ export function VideoDetail({
         </div>
         <Notes
           reader={inReader ? { onBack, tools: <>
-            <button type="button" aria-pressed={playerOpen} onClick={() => playerOpen ? closePlayer() : setPlayerOpen(true)}>播放器</button>
+            <button type="button" aria-pressed={mode !== "closed"} onClick={mode === "closed" ? openPlayer : closePlayer}>播放器</button>
             {hasTranscript && <button type="button" aria-pressed={source === "transcript"}
               onClick={() => setSource(source === "transcript" ? null : "transcript")}>字幕</button>}
           </> } : undefined}
