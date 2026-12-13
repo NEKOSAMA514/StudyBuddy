@@ -1,4 +1,5 @@
 import { ReaderAside } from "../notes/ReaderTools";
+import { ReaderGeneration } from "../notes/ReaderGeneration";
 import { PlayerPanel, useReaderPlayer } from "./PlayerPanel";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
@@ -73,7 +74,7 @@ export function VideoDetail({
   );
   const [source, setSource] = useState<"transcript" | { chapter: string } | null>(null);
   const hasTranscript = !!evidence.length || evidenceReading.loading || !!evidenceReading.error;
-  const inReader = notes.readingCompleted && !analysis.receipt && result?.complete !== false;
+  const inReader = notes.readingCompleted && (!analysis.receipt || notes.pinned) && result?.complete !== false;
   const [setupOpen, setSetupOpen] = useState(false);
   const targetNotice = useNoteTarget(target, readingTask?.id, result, reading.loading || notes.loading,
     notes.requestedUnavailable, "note-block", "video-notes");
@@ -125,7 +126,10 @@ export function VideoDetail({
     });
   }
   async function start(selection: AnalysisSelection) {
-    if (await analysis.start(selection)) setSetupOpen(false);
+    if (await analysis.start(selection)) {
+      if (inReader) notes.keepReading();
+      setSetupOpen(false);
+    }
   }
   const transcript = <Transcript
     key={readingTask?.id}
@@ -227,7 +231,12 @@ export function VideoDetail({
           />}
         </div>
         <Notes
-          reader={inReader ? { onBack, tools: <>
+          reader={inReader ? { onBack,
+            percent: !analysis.receipt && task?.status === "running" ? task.progress.percent : undefined,
+            generation: <ReaderGeneration analysis={analysis} versions={notes} progress={task?.progress}
+              disabled={blocked} onStart={() => setSetupOpen(true)} onDetails={returnToGeneration}
+              onControl={action => { notes.keepReading(); void analysis.control(action); }} />,
+            tools: <>
             <button type="button" aria-pressed={mode !== "closed"} onClick={mode === "closed" ? openPlayer : closePlayer}>播放器</button>
             {hasTranscript && <button type="button" aria-pressed={source === "transcript"}
               onClick={() => setSource(source === "transcript" ? null : "transcript")}>字幕</button>}

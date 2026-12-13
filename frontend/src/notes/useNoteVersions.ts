@@ -36,6 +36,10 @@ export function useNoteVersions<T extends VersionTask>({ scope, path, current, t
     if (confirmed && selection && !chosen) setSelected(null);
   }, [confirmed, selection, chosen]);
   return {
+    pinned: !!selection && !choice?.generation,
+    keepReading: () => {
+      if (task) setSelected({ scope: selectionScope, task });
+    },
     // 新任务进行中可能暂时沿用上一版正文，只有主动选择旧版才切入阅读页。
     readingCompleted: task?.status === "succeeded" && task.notes_state === "ready" && !choice?.generation &&
       (!current || current.status === "succeeded" || !!selection || !!requested),

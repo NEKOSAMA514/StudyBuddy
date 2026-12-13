@@ -10,11 +10,13 @@ export function TaskProgress({
   status = "queued",
   label = "视频分析",
   detail,
+  compact,
 }: {
   progress?: Progress;
   status?: string;
   label?: string;
   detail?: string;
+  compact?: boolean;
 }) {
   if (!progress) return <p className="muted">等待开始处理</p>;
   const p = progress;
@@ -55,16 +57,16 @@ export function TaskProgress({
               <span className="step-number">{done ? "✓" : i + 1}</span>
               <div>
                 <strong>
-                  {i + 1}. {title}
+                  {!compact && `${i + 1}. `}{title}
                 </strong>
-                <small>{description}</small>
+                {!compact && <small>{description}</small>}
                 {current && detail && <small>{detail}</small>}
                 {current && p.segment && <small>
                   第 {p.segment.current}/{p.segment.total} 段 · {clock(p.segment.start_seconds)}–{clock(p.segment.end_seconds)}
                   {" · "}{phaseNames[p.segment.phase]}
                 </small>}
               </div>
-              <span className="step-state">
+              {(!compact || current) && <span className="step-state">
                 {done
                   ? "已完成"
                   : current
@@ -77,7 +79,7 @@ export function TaskProgress({
                           : "进行中"
                     : "待处理"}
                 {current && p.total ? ` · ${p.processed}/${p.total}` : ""}
-              </span>
+              </span>}
             </li>
           );
         })}

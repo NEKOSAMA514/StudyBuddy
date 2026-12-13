@@ -3,10 +3,11 @@ import { createPortal } from "react-dom";
 import type { NoteTimeLocation } from "../types";
 import { clock, noteTimeRanges } from "../util/time";
 import { PanelResize, ReaderContext } from "./ReaderTools";
+import type { ReadingTools } from "./NotesPanel";
 
 type NavigableChapter = NoteTimeLocation & { chapter_id: string; title: string; source_label?: string };
 type Entry = { section: HTMLElement; marked: boolean; headings: { node: HTMLElement; label: string; marked: boolean }[] };
-const tabs = ["文件列表", "章节目录", "重点章节"] as const;
+const tabs = ["文件列表", "章节目录", "生成管理"] as const;
 
 // KaTeX 同时渲染视觉层和无障碍层，侧栏公式只保留一份原文。
 function headingLabel(node: HTMLElement) {
@@ -19,7 +20,8 @@ function headingLabel(node: HTMLElement) {
 }
 
 // 使用已经渲染的 Markdown 标题，避免对公式、代码块和链接再做一次文本解析。
-export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-block" }: {
+export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-block", reader }: {
+  reader?: ReadingTools;
   chapters: NavigableChapter[];
   notesRef: RefObject<HTMLElement | null>;
   anchorPrefix?: string;
@@ -104,19 +106,18 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
     node.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
   if (!rail) return null;
-  const focus = tab === "重点章节";
   return <>
     {toolbar && createPortal(<div className="reader-progress" ref={progress} />, toolbar)}
     {createPortal(<>
       <PanelResize side="left" />
       <div className="reader-tabs" role="group" aria-label="侧栏内容">
-        {tabs.map(label => <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}
+        {tabs.map(label => (reader || label !== "生成管理") && <button key={label} aria-pressed={tab === label}
+          onClick={() => setTab(label)}>{label === "生成管理" && reader?.percent != null ? `生成中 ${reader.percent}%` : label}</button>)}
       </div>
-      {tab !== "文件列表" && <nav ref={scroller} className="chapter-navigator" aria-label="笔记章节导航">
-        {focus && !entries.some(entry => entry.marked) && <p>还没有重点，点击正文中的 ☆ 即可标记。</p>}
+      {tab === "生成管理" && reader ? reader.generation : tab !== "文件列表" && <nav ref={scroller} className="chapter-navigator" aria-label="笔记章节导航">
+        {!chapters.length && <p>这份笔记暂无章节目录。</p>}
         {chapters.map((chapter, index) => {
           const entry = entries[index];
-          if (focus && !entry?.marked) return null;
           const location = chapter.source_label || noteTimeRanges(chapter).map(r => clock(r.start_seconds) + "–" + clock(r.end_seconds)).join("、");
           return <div key={chapter.chapter_id}>
             <button className="chapter-mark" data-chapter={chapter.chapter_id} aria-current={index === active ? "location" : undefined}
@@ -125,9 +126,9 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
               <span>{String(index + 1).padStart(2, "0")}</span>
               <span>{chapter.title}{entry?.marked && " ★"}{location && <small title={location}>{location}</small>}</span>
             </button>
-            {entry?.headings.map(({ node, marked, label }, i) => (focus ? marked : index === active) &&
+            {entry?.headings.map(({ node, marked, label }, i) => index === active &&
               <button key={i} className={"chapter-subheading" + (node === sub ? " current-subheading" : "")}
-                onClick={() => go(node)}>{label}</button>)}
+                onClick={() => go(node)}>{label}{marked && " ★"}</button>)}
           </div>;
         })}
       </nav>}

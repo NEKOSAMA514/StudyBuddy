@@ -115,8 +115,7 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
       await controls.first().click();
       await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
       expect(state.writes[0]).toEqual({ id: "latest", chapter_id: "C1", heading_index: 0, marked: true });
-      await page.getByRole("button", { name: "重点章节" }).click();
-      await expect(page.locator(".chapter-mark")).toHaveCount(1);
+      await expect(page.locator(".chapter-mark").first()).toContainText("★");
     }
     await controls.first().scrollIntoViewIfNeeded();
     const ids = await root.locator("h2[id]").evaluateAll(nodes => nodes.map(node => node.id));

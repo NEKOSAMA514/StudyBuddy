@@ -334,14 +334,14 @@ test("不支持画中画时可拖到标题栏上方，缩放定位和收起不�
   await expect(page.getByRole("button", { name: "关闭播放器" })).toBeInViewport();
 });
 
-test("目录按正文标题导航，侧栏切换文件、重点和阅读设置", async ({ page }) => {
+test("目录按正文标题导航，侧栏切换文件、生成管理和阅读设置", async ({ page }) => {
   const items = chapters(4);
   items[0].markdown += "\n\n#### 为什么？\n\n展开细节。";
   await workspace(page, 4, false, { chapters: items });
   await page.getByRole("button", { name: "为什么？" }).click();
   await expect(page.locator("#note-block-C1 h4")).toBeFocused();
-  await page.getByRole("button", { name: "重点章节" }).click();
-  await expect(page.locator(".chapter-navigator")).toContainText("还没有重点");
+  await page.getByRole("button", { name: "生成管理" }).click();
+  await expect(page.locator(".reader-generation")).toContainText("重新生成笔记");
   await page.getByRole("button", { name: "文件列表", exact: true }).click();
   await expect(page.locator("a.library-item").last()).toHaveAttribute("href", "#summary/second");
   await page.getByRole("button", { name: "阅读设置" }).click();

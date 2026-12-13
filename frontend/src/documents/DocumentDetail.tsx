@@ -1,4 +1,5 @@
 import { ReaderAside } from "../notes/ReaderTools";
+import { ReaderGeneration } from "../notes/ReaderGeneration";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { DocumentFile, DocumentTask, DocumentNotesResult, TaskReceipt } from "../types";
 import { taskStatusLabels, terminal } from "../shared/taskStatus";
@@ -81,7 +82,7 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
   const [setup, setSetup] = useState(false);
   useEffect(() => { if (settingsOpen) setSetup(false); }, [settingsOpen]);
   const current = analysis.receipt ? null : analysis.task;
-  const inReader = versions.readingCompleted && !pending && !analysis.receipt && result?.complete !== false;
+  const inReader = versions.readingCompleted && !pending && (!analysis.receipt || versions.pinned) && result?.complete !== false;
   const progress = documentProgress(current);
   const extracting = !!extraction && ["queued", "running", "interrupted"].includes(extraction.status);
   function returnToGeneration() {
@@ -173,7 +174,12 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
       </div>
     </section>
     </>}
-    <DocumentNotes reader={inReader ? { onBack, tools: <button type="button" aria-pressed={expanded}
+    <DocumentNotes reader={inReader ? { onBack,
+      percent: current?.status === "running" ? progress?.percent : undefined,
+      generation: <ReaderGeneration analysis={analysis} versions={versions} progress={progress} detail={progress?.detail}
+        disabled={extracting || processing || !document.character_count} onStart={() => setSetup(true)} onDetails={returnToGeneration}
+        onControl={action => { versions.keepReading(); void analysis.operate(action); }} />,
+      tools: <button type="button" aria-pressed={expanded}
       onClick={() => setExpanded(!expanded)}>原文</button> } : undefined} key={`document/${document.id}/${versions.task?.id || "empty"}`} result={result} reading={reading} versionReading={versions} task={versions.task} versions={versions.versions}
       select={versions.select} returnToGeneration={returnToGeneration} jump={reader.jumpSource} />
     {!pending && (inReader ? expanded && <ReaderAside title="提取内容" onClose={() => setExpanded(false)}>
@@ -182,6 +188,10 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
     {setup && (pending ? <DocumentImportDialog filename={document.filename} format={document.format} busy={processing} stage={processingStage} error={processingError}
       onClose={() => setSetup(false)} onError={onError} onStart={selection => processDocument(document, selection)} />
       : <DocumentSetupDialog id={document.id} busy={analysis.busy} onClose={() => setSetup(false)} onError={onError}
-        onStart={(profile, style) => analysis.operate("start", profile, style)} />)}
+        onStart={async (profile, style) => {
+          const started = await analysis.operate("start", profile, style);
+          if (started && inReader) versions.keepReading();
+          return started;
+        }} />)}
   </div>;
 }
