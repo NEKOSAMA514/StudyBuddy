@@ -92,6 +92,7 @@
   font-weight: 600;
   color: var(--reading-link);
 }
+.reader-tabs button[data-failed] { color: var(--danger); background: var(--danger-bg); font-weight: 600; }
 .sidebar .chapter-navigator { margin: 0 -6px 12px 0; padding-right: 6px; overscroll-behavior: contain; scrollbar-width: thin; }
 .chapter-navigator > p { padding: 8px; color: var(--reading-muted); font-size: 14px; line-height: 1.75; }
 .chapter-mark, .chapter-subheading {

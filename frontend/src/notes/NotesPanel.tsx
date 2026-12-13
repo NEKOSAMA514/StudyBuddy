@@ -45,7 +45,7 @@ function NoteActions({ actions }: { actions: NoteAction[] }) {
   </>;
 }
 
-export type ReadingTools = { tools: ReactNode; onBack: () => void; generation: ReactNode; percent?: number };
+export type ReadingTools = { tools: ReactNode; onBack: () => void; generation: ReactNode; percent?: number; failed: boolean };
 
 // 共用笔记标题、下载和版本控件，正文内容仍由视频与文档各自组织。
 export function NotesPanel({ id, title, notesRef, style, reader, navigation, downloads, actions, versions, reading, children }: {

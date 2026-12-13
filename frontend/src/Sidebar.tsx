@@ -47,7 +47,7 @@ export function Sidebar({
             onCollapse();
           }}
         >
-          ☰
+          <Icon name="panel-left" />
         </button>
       </div>
       <a href="#" className={`mode-link ${mode === "home" ? "active" : ""}`}>

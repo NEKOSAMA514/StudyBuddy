@@ -174,6 +174,33 @@ test("大量章节只滚动导航内部，操作导航时不自动挪动目录",
   await expect.poll(() => rail.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
 });
 
+for (const collapsed of [true, false]) test(`侧栏${collapsed ? "收起" : "展开"}时笔记生成完成的提示`, async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const state = await workspace(page, 3, true);
+  if (collapsed) await page.getByRole("button", { name: "折叠侧边栏" }).click();
+  const notice = page.locator(".completion-notice");
+  await expect(notice).toHaveCount(0);
+  Object.assign(state.current, { status: "succeeded", stage: "completed", notes_state: "ready" });
+  if (collapsed) {
+    await expect(notice).toContainText("笔记已生成");
+    await expect(notice).toContainText("first.mp4");
+    await expect(notice).toHaveCount(0, { timeout: 6000 });
+    await page.reload();
+  }
+  await expect(page.locator(".reader-paper")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("阅读旧版本时生成失败标签可打开报错和重试入口", async ({ page }) => {
+  const state = await workspace(page);
+  Object.assign(state.current, { status: "failed", notes_state: "none", error: { message: "模型输出被截断" } });
+  await page.goto("/#summary/first?task=previous");
+  await page.reload();
+  await page.getByRole("button", { name: "生成失败", exact: true }).click();
+  await expect(page.locator(".reader-generation [role=alert]")).toHaveText("模型输出被截断");
+  await expect(page.getByRole("button", { name: "重试任务" })).toBeVisible();
+});
+
 test("分段追加和展开依据保留阅读位置与已有节点", async ({ page }) => {
   const state = await workspace(page, 3, true);
   await scrollTo(page, "#note-block-C2", 90);

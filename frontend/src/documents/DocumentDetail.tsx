@@ -175,6 +175,7 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
     </section>
     </>}
     <DocumentNotes reader={inReader ? { onBack,
+      failed: current?.status === "failed",
       percent: current?.status === "running" ? progress?.percent : undefined,
       generation: <ReaderGeneration analysis={analysis} versions={versions} progress={progress} detail={progress?.detail}
         disabled={extracting || processing || !document.character_count} onStart={() => setSetup(true)} onDetails={returnToGeneration}

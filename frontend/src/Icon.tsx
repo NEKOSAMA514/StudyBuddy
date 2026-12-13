@@ -4,6 +4,13 @@
  * License: public/licenses/lucide.txt
  */
 const icons = {
+  "panel-left": (
+    <>
+      <rect x="2" y="3" width="20" height="18" rx="3" />
+      <path d="M9 3v18" />
+      <path className="panel-arrow" d="m14 9 3 3-3 3" />
+    </>
+  ),
   "notebook-pen": (
     <>
       <path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4" />

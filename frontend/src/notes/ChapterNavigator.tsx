@@ -106,13 +106,15 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
     node.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
   if (!rail) return null;
+  const generationLabel = reader?.failed ? "生成失败" : reader?.percent != null ? `生成中 ${reader.percent}%` : "生成管理";
   return <>
     {toolbar && createPortal(<div className="reader-progress" ref={progress} />, toolbar)}
     {createPortal(<>
       <PanelResize side="left" />
       <div className="reader-tabs" role="group" aria-label="侧栏内容">
         {tabs.map(label => (reader || label !== "生成管理") && <button key={label} aria-pressed={tab === label}
-          onClick={() => setTab(label)}>{label === "生成管理" && reader?.percent != null ? `生成中 ${reader.percent}%` : label}</button>)}
+          data-failed={label === "生成管理" && reader?.failed || undefined}
+          onClick={() => setTab(label)}>{label === "生成管理" ? generationLabel : label}</button>)}
       </div>
       {tab === "生成管理" && reader ? reader.generation : tab !== "文件列表" && <nav ref={scroller} className="chapter-navigator" aria-label="笔记章节导航">
         {!chapters.length && <p>这份笔记暂无章节目录。</p>}

@@ -232,6 +232,7 @@ export function VideoDetail({
         </div>
         <Notes
           reader={inReader ? { onBack,
+            failed: !analysis.receipt && task?.status === "failed",
             percent: !analysis.receipt && task?.status === "running" ? task.progress.percent : undefined,
             generation: <ReaderGeneration analysis={analysis} versions={notes} progress={task?.progress}
               disabled={blocked} onStart={() => setSetupOpen(true)} onDetails={returnToGeneration}

@@ -1,7 +1,9 @@
 import { ReaderContext } from "./notes/ReaderTools";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Icon } from "./Icon";
+import { terminal } from "./shared/taskStatus";
 import { api } from "./api";
-import type { Health, TaskReceipt } from "./types";
+import type { Health, LibraryFile, TaskReceipt } from "./types";
 import { usePageRoute, noteCenterLink } from "./navigation";
 import { useNotifications } from "./useNotifications";
 import { useFiles } from "./files/useFiles";
@@ -13,6 +15,30 @@ import { Home } from "./Home";
 import { NoteSearch } from "./notes/NoteSearch";
 import { ModelSettingsDialog } from "./settings/ModelSettings";
 import { DocumentDetail } from "./documents/DocumentDetail";
+
+function CompletionNotice({ library, collapsed, mobileOpen }: {
+  library: LibraryFile[]; collapsed: boolean; mobileOpen: boolean;
+}) {
+  const pending = useRef(new Set<string>());
+  const [completed, setCompleted] = useState<LibraryFile | null>(null);
+  useEffect(() => {
+    const finished = library.find(({ latest_task: task }) =>
+      task?.status === "succeeded" && pending.current.has(task.id));
+    pending.current = new Set(library.flatMap(({ latest_task: task }) =>
+      task && !terminal.has(task.status) ? [task.id] : []));
+    if (finished && (window.matchMedia("(max-width: 700px)").matches ? !mobileOpen : collapsed)) {
+      setCompleted(finished);
+    }
+  }, [library, collapsed, mobileOpen]);
+  useEffect(() => {
+    if (!completed) return;
+    const timer = window.setTimeout(() => setCompleted(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [completed]);
+  return completed && <div className="completion-notice" role="status">
+    <span aria-hidden="true">✓</span>笔记已生成<strong>{completed.filename}</strong>
+  </div>;
+}
 
 // 装配导航、共享文件列表和各详情页，设置覆盖层保留底下页面状态。
 export function App() {
@@ -127,6 +153,7 @@ export function App() {
     <div
       className={`shell ${sidebarOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
     >
+      <CompletionNotice library={files.library} collapsed={sidebarCollapsed} mobileOpen={sidebarOpen} />
       {sidebarOpen && (
         <button
           className="sidebar-backdrop"
@@ -158,7 +185,7 @@ export function App() {
               aria-controls="main-sidebar"
               onClick={() => setSidebarOpen((open) => !open)}
             >
-              ☰
+              <Icon name="panel-left" />
             </button>
             {sidebarCollapsed && (
               <button
@@ -169,7 +196,7 @@ export function App() {
                 aria-controls="main-sidebar"
                 onClick={() => setSidebarCollapsed(false)}
               >
-                ☰
+                <Icon name="panel-left" />
               </button>
             )}
           </div>
