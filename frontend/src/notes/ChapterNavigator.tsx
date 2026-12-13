@@ -124,11 +124,12 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
               aria-label={"跳转到第 " + (index + 1) + " 章：" + chapter.title}
               aria-controls={anchorPrefix + "-" + chapter.chapter_id} onClick={() => go(entry?.section)}>
               <span>{String(index + 1).padStart(2, "0")}</span>
-              <span>{chapter.title}{entry?.marked && " ★"}{location && <small title={location}>{location}</small>}</span>
+              <span>{chapter.title}{location && <small title={location}>{location}</small>}</span>
+              {entry?.marked && <span className="chapter-star" aria-hidden="true">★</span>}
             </button>
             {entry?.headings.map(({ node, marked, label }, i) => index === active &&
               <button key={i} className={"chapter-subheading" + (node === sub ? " current-subheading" : "")}
-                onClick={() => go(node)}>{label}{marked && " ★"}</button>)}
+                onClick={() => go(node)}>{label}{marked && <span className="chapter-star">★</span>}</button>)}
           </div>;
         })}
       </nav>}

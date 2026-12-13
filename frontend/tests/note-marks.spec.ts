@@ -115,7 +115,7 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
       await controls.first().click();
       await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
       expect(state.writes[0]).toEqual({ id: "latest", chapter_id: "C1", heading_index: 0, marked: true });
-      await expect(page.locator(".chapter-mark").first()).toContainText("★");
+      await expect(page.locator(".chapter-mark").first().locator(".chapter-star")).toHaveText("★");
     }
     await controls.first().scrollIntoViewIfNeeded();
     const ids = await root.locator("h2[id]").evaluateAll(nodes => nodes.map(node => node.id));
@@ -123,6 +123,7 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
     const top = await page.evaluate(() => scrollY);
     await controls.first().focus(); await page.keyboard.press("Space");
     await expect(controls.first()).toHaveAttribute("aria-pressed", "false");
+    if (style === "detailed") await expect(page.locator(".chapter-mark").first().locator(".chapter-star")).toHaveCount(0);
     await expect(controls.first()).toBeFocused();
     await expect(root.locator(".summary-section").first()).toHaveAttribute("data-retained", "yes");
     expect(await root.locator("h2[id]").evaluateAll(nodes => nodes.map(node => node.id))).toEqual(ids);

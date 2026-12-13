@@ -99,7 +99,7 @@
   text-align: left;
   font-size: 14px;
   line-height: 1.65;
-  color: var(--reading-muted);
+  color: var(--reading-text);
   border: 0;
   background: transparent;
   overflow-wrap: anywhere;
@@ -108,16 +108,35 @@
 .chapter-mark {
   display: grid;
   grid-template-columns: auto 1fr;
+  color: var(--reading-title);
+  font-weight: 500;
   padding: 11px 10px;
   gap: 11px;
   margin-block: 4px;
   border-radius: 9px;
 }
-.chapter-mark span:first-child, .chapter-mark small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.chapter-mark span:first-child, .chapter-mark small { color: var(--reading-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chapter-mark span:first-child { line-height: 23px; }
 .chapter-mark small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 3px; font-weight: 400; }
 .chapter-mark:hover, .reader-toolbar > button:hover, .reader-settings button:hover, .reader-aside header button:hover { background: var(--surface-muted); }
-.chapter-mark[aria-current], .reader-toolbar button[aria-pressed="true"] { background: var(--reading-wash); color: var(--reading-link); font-weight: 600; }
+.reader-toolbar button[aria-pressed="true"] { background: var(--reading-wash); color: var(--reading-link); font-weight: 600; }
+.chapter-mark[aria-current] { background: var(--reading-wash); box-shadow: inset 3px 0 var(--reading-link); font-weight: 600; }
+.chapter-mark:has(.chapter-star), .chapter-subheading:has(.chapter-star) {
+  position: relative;
+  padding-right: 34px;
+  background: var(--warning-bg);
+  color: var(--reading-title);
+  font-weight: 700;
+}
+.chapter-star {
+  position: absolute;
+  right: 10px;
+  color: var(--warning);
+  font-size: 16px;
+  line-height: 23px;
+}
+.chapter-mark .chapter-star { top: 11px; }
+.chapter-subheading .chapter-star { top: 5px; }
 .chapter-subheading {
   margin-left: 17px;
   width: calc(100% - 17px);
