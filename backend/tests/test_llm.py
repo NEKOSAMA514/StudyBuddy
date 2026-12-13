@@ -236,10 +236,10 @@ def test_planning_requests_and_repair_send_only_ids_and_cleaned_text(monkeypatch
     sent = json.loads(captured[0][-1]["content"])
     assert "anchors" not in sent
     identifiers = ["S1", "F1", "S2", "S3", "S4", "S5", "S6"]
-    assert sent["evidence"] == [{"id": identifier, "text": item["text"].replace("\n", " ")
-                                if item["kind"] == "frame" else item["text"]}
+    assert evidence[1]["text"] == frame["text"]
+    sent_frame = '画面原文:Ag+,保留符号、"引号"和 换行。'
+    assert sent["evidence"] == [{"id": identifier, "text": sent_frame if item["kind"] == "frame" else item["text"]}
                                for identifier, item in zip(identifiers, evidence, strict=True)]
-    assert sent["evidence"][1] == {"id": "F1", "text": '画面原文:Ag+,保留符号、"引号"和 换行。'}
     assert "start_seconds" not in captured[0][-1]["content"]
     assert "end_seconds" not in captured[0][-1]["content"]
     assert "ocr_texts" not in sent

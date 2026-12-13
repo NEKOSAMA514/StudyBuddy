@@ -74,7 +74,6 @@ def test_repeated_ocr_is_cleaned_before_segmentation_and_preserves_chemical_chan
     assert sum(len(item["text"]) for item in evidence) > DEFAULT_INPUT_TEXT_LIMIT
     coordinator, model, _, progress = flow(tmp_path, evidence, duration=650)
     expected = [repeated + changes[0], changes[1], repeated + changes[2], changes[3]]
-    expected = [text.replace("，", ",").replace("；", ";") for text in expected]
     assert [item["text"] for item in coordinator.evidence] == expected
     segmented, parts = split_segments(coordinator.evidence, 650)
     assert not segmented and parts == [
@@ -82,7 +81,8 @@ def test_repeated_ocr_is_cleaned_before_segmentation_and_preserves_chemical_chan
     result = asyncio.run(coordinator.run())
     outlines = [json.loads(model.messages(op, payload)[-1]["content"]) for op, payload in model.inputs if op == "outline"]
     assert len(outlines) == 1
-    assert [item["text"] for item in outlines[0]["evidence"]] == [text.replace("\n", " ") for text in expected]
+    sent = [text.replace("，", ",").replace("；", ";").replace("\n", " ") for text in expected]
+    assert [item["text"] for item in outlines[0]["evidence"]] == sent
     assert [(chapter["time_ranges"], chapter["timestamp_basis"]) for chapter in result["chapters"]] == [
         ([{"start_seconds": 0, "end_seconds": 650}], "frame")]
     assert [item for chapter in result["chapters"] for item in chapter["evidence_ids"]] == [i["id"] for i in evidence]

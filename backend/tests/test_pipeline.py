@@ -43,7 +43,7 @@ def test_pipeline_grounded_result_and_checkpoint(client, app, video_file):
     assert client.get(f"/api/v1/tasks/{new_task}").json()["status"] == "succeeded"
 
 
-def test_clipped_ocr_compacts_only_the_body_and_cites_the_original_line(client, app, video_file, monkeypatch):
+def test_clipped_ocr_compacts_model_input_and_cites_both_complete_frames(client, app, video_file, monkeypatch):
     from app.recognition.video_ocr import Candidate, evidence_rows
 
     video, task_id, pipeline, recognizer = prepare(client, app, video_file)
@@ -77,16 +77,17 @@ def test_clipped_ocr_compacts_only_the_body_and_cites_the_original_line(client, 
     new_task = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
     pipeline.run(new_task)
     assert recognizer.ocr_calls == 1
-    assert [payload["evidence"][1]["text"] for operation, payload in requests if operation == "outline"] == [
-        f"{part} Grok", f"{part} Grok"]
+    outline = [{"id": "F1", "text": sent_whole}, {"id": "F2", "text": "Grok"}]
+    assert [payload["evidence"] for operation, payload in requests if operation == "outline"] == [outline, outline]
     assert [payload["chapters"][0]["primary"] for operation, payload in requests if operation == "chapters"] == [
         f"[M1]\n> {sent_whole}\n> Grok", f"[M1]\n> {sent_whole}\n> Grok"]
     exported = client.get(f'/api/v1/videos/{video["id"]}/transcript?task_id={new_task}&format=json').json()
     assert [frame["text"] for frame in exported["frames"]] == [whole, f"{part}\nGrok", whole]
     result = client.get(f"/api/v1/analyses/{new_task}").json()
     issue = result["source_issues"][0]
-    assert issue["quote"] == sent_whole and issue["evidence_ids"] == [exported["frames"][0]["id"]]
-    assert issue["start_seconds"] == issue["end_seconds"] == .25
+    assert issue["quote"] == sent_whole
+    assert issue["evidence_ids"] == [exported["frames"][i]["id"] for i in (0, 2)]
+    assert (issue["start_seconds"], issue["end_seconds"]) == (.25, 1.5)
 
 
 def test_model_failure_keeps_evidence_and_retry_reuses_it(client, app, video_file):
