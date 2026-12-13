@@ -375,10 +375,13 @@ for (const theme of ["light", "dark"]) {
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
     await page.locator(".file-name").click();
     await expect(page.locator(".overview h3")).toHaveText(result.title);
-    await page.locator(".note-subsection > .cite-button").click();
+    await page.getByRole("button", { name: "查看本章依据", exact: true }).click();
     await expect(page.locator(".citation-table img")).toBeVisible();
     await expect(page.locator(".citation-table img")).toHaveCSS("filter", "none");
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`notes-${theme}.png`), fullPage: true });
+    await page.getByRole("button", { name: "关闭资料面板" }).click();
+    await page.getByRole("button", { name: "版本与导出" }).click();
+    await page.getByRole("button", { name: "回到生成" }).click();
     await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "选择处理模型", exact: true })).toBeVisible();
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`setup-${theme}.png`) });

@@ -19,7 +19,7 @@ def test_execution_snapshot_is_independent_and_restores_saved_values():
         note_style="concise", llm_input_text_limit=13000, llm_output_tokens={**OUTPUT_TOKENS, "chapters": 12000})
     config = task_model_config(saved)
     assert "llm_key" not in config and "token" not in config
-    assert config["llm_output_tokens"] == saved.llm_output_tokens
+    assert config["llm_output_tokens"] == {k: v for k, v in saved.llm_output_tokens.items() if k != "mind_map"}
     assert config["llm_output_tokens"] is not saved.llm_output_tokens
     current = replace(saved, llm_key="fake-current", llm_model="new-model", summary_prompt="新要求",
                       note_style="detailed", llm_input_text_limit=20000, llm_output_tokens=OUTPUT_TOKENS)

@@ -6,9 +6,10 @@ import pytest
 from app.config import Settings
 from app.db import Task
 from app.errors import AppError
-from app.analysis.budgets import OUTPUT_TOKENS, restore_task_budgets, video_body_limit
+from app.analysis.budgets import NOTE_OUTPUT_TOKENS, OUTPUT_TOKENS, restore_task_budgets, video_body_limit
+from app.analysis.mind_map import MindMapModel
 from app.settings.model_store import load_settings
-from app.util.private_storage import read_private_json
+from app.util.private_storage import read_private_json, write_private_json
 from app.videos.model import ModelClient
 from app.documents.model import DocumentModelClient
 from app.settings.model_profiles import execution_settings
@@ -48,6 +49,16 @@ def test_generation_budgets_are_global_across_model_profiles(client, app):
     assert client.get(STYLE).json() == expected
     assert client.put(ROOT + "/default", json={"name": "默认连接", "model": "updated"}).status_code == 200
     assert client.get(STYLE).json() == expected
+
+
+def test_existing_settings_default_only_missing_mind_map_budget(client, app):
+    assert client.put(STYLE, json={"summary_prompt": "", "output_tokens": OUTPUT}).status_code == 200
+    defaults = Settings(data_dir=app.state.pipeline.get_settings().data_dir)
+    path = defaults.data_dir / "_private" / "model-settings.json"
+    previous = read_private_json(path)
+    del previous["output_tokens"]["mind_map"]
+    write_private_json(path, previous)
+    assert load_settings(defaults).llm_output_tokens == {**OUTPUT, "mind_map": 32768}
 
 
 def test_output_token_update_defaults_missing_stages_and_can_be_omitted(client):
@@ -161,8 +172,10 @@ def test_video_chapter_repair_respects_body_budget(monkeypatch):
     assert error.value.code == "model_input_budget" and len(requests) == 1
 
 
-@pytest.mark.parametrize("client_type", [ModelClient, DocumentModelClient], ids=["video", "document"])
-@pytest.mark.parametrize("operation", [key for key in OUTPUT_TOKENS if key != "connection_test"])
+@pytest.mark.parametrize("client_type,operation", [
+    (client_type, key) for client_type in (ModelClient, DocumentModelClient)
+    for key in NOTE_OUTPUT_TOKENS if key != "connection_test"
+] + [(MindMapModel, "mind_map")])
 @pytest.mark.parametrize("stream", [False, True], ids=["nonstream", "stream"])
 @pytest.mark.parametrize("json_mode,provider", [(False, "openai-compatible"), (True, "bailian")], ids=["plain", "json-bailian"])
 def test_each_stage_sends_its_configured_output_limit(monkeypatch, client_type, operation, stream, json_mode, provider):
@@ -223,6 +236,9 @@ def test_custom_budget_changes_segments_and_cache_keys(tmp_path):
         return DetailedVideoGeneration("budget-task", model, settings, tmp_path, evidence, 400,
                               asyncio.Event(), lambda: None, lambda _: None, {})
     old = generation(Settings())
+    map_only = Settings(llm_output_tokens={**OUTPUT_TOKENS, "mind_map": 8000})
+    assert old.path("outline", {}).name == generation(map_only).path("outline", {}).name
+    assert AnalysisService(Settings, None, None).task_config() == AnalysisService(lambda: map_only, None, None).task_config()
     custom = generation(Settings(llm_input_text_limit=3000, llm_output_tokens=OUTPUT))
     assert old.path("outline", {}).name != custom.path("outline", {}).name
     assert old.path("outline", {}).name != generation(Settings(llm_output_tokens=OUTPUT)).path("outline", {}).name
@@ -256,9 +272,10 @@ def test_queued_video_and_retry_use_snapshot_after_settings_change(client, app, 
     assert client.post(f"/api/v1/tasks/{task_id}/retry").status_code == 202
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
-    assert captured == [(9000, 8500, OUTPUT), (9000, 8500, OUTPUT)]
+    note_outputs = {key: OUTPUT[key] for key in NOTE_OUTPUT_TOKENS}
+    assert captured == [(9000, 8500, {**note_outputs, "mind_map": 32768})] * 2
     with app.state.sessions() as session:
-        assert session.get(Task, task_id).config["llm_output_tokens"] == OUTPUT
+        assert session.get(Task, task_id).config["llm_output_tokens"] == note_outputs
 
 
 def test_document_execution_restores_snapshotted_input_and_output_budgets():

@@ -1,5 +1,6 @@
 """直接生成简洁视频笔记，按来源字符而非相邻时间检查覆盖。"""
 import json
+from ..analysis.budgets import note_output_tokens
 from ..analysis.checkpoints import checkpoint_path
 from ..util.json_io import atomic_json
 from ..analysis.activity import emit
@@ -80,7 +81,7 @@ class ConciseVideoGeneration:
             "model": settings.llm_model, "base": settings.llm_base_url, "profile": settings.llm_profile_id,
             "provider": settings.llm_provider, "stream": settings.llm_stream, "json": settings.llm_json_mode,
             "summary_prompt": settings.summary_prompt, "input_limit": settings.llm_input_text_limit,
-            "outputs": settings.llm_output_tokens})
+            "outputs": note_output_tokens(settings.llm_output_tokens)})
         self.path = lambda operation, key: checkpoint_path(folder, task_id, LEGACY_FORMAT_VERSION, operation, digest([self.key, key]))
         self.limit = settings.llm_input_text_limit
 

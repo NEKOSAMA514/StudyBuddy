@@ -1,18 +1,18 @@
-"""按笔记版本管理后台导图生成与本地 PNG。"""
+"""按笔记版本管理后台导图生成与本地导图树。"""
 import asyncio
+import json
 from typing import Literal
-from urllib.parse import quote
 
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
 
 from .analysis.checkpoints import mind_map_path
-from .analysis.mind_map import note_payload, render_png
+from .analysis.mind_map import MindMap, check_coverage, note_payload
 from .errors import AppError
 from .note_versions import retained_note
 from .settings.model_profiles import find, for_profile
-from .util.json_io import replace_file
+from .util.json_io import atomic_json
 
 
 NoteKind = Literal["video", "document"]
@@ -54,13 +54,15 @@ class MindMaps:
             revision = None
         error = self.failures.get(key)
         status = "generating" if key in self.active else "failed" if error else "idle"
-        return {"status": status, "image_revision": revision, "error": error}
+        if status == "idle" and not revision and path.with_name(f"{key[1]}.json").is_file():
+            status = "outdated"
+        return {"status": status, "map_revision": revision, "error": error}
 
     async def start(self, kind, task_id, value):
         path, note = await run_in_threadpool(self.read_version, kind, task_id)
         key = (kind, task_id)
         state = self.state(key, path)
-        if state["status"] == "generating" or (state["image_revision"] and not value.replace_existing):
+        if state["status"] == "generating" or (state["map_revision"] and not value.replace_existing):
             return state
         current = self.get_settings()
         settings = for_profile(current, find(current, value.llm_profile_id))
@@ -70,7 +72,7 @@ class MindMaps:
         self.active[key] = asyncio.create_task(self.generate(key, settings, note))
         return {**state, "status": "generating", "error": None}
 
-    def save(self, kind, task_id, png):
+    def save(self, kind, task_id, tree):
         with self.sessions.begin() as session:
             # 与资料删除和版本淘汰串行，生成期间被移除的版本不能重新写出文件。
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
@@ -79,9 +81,7 @@ class MindMaps:
             temporary = path.with_suffix(".tmp")
             try:
                 temporary.unlink(missing_ok=True)
-                with temporary.open("xb") as output:
-                    output.write(png)
-                replace_file(temporary, path)
+                atomic_json(path, tree)
             finally:
                 temporary.unlink(missing_ok=True)
 
@@ -91,10 +91,9 @@ class MindMaps:
             model.diagnostics = self.diagnostics
             payload = await run_in_threadpool(note_payload, model, note)
             async with model:
-                tree = await model.generate("mind_map", payload, lambda _: None)
-            png = await run_in_threadpool(render_png, tree)
+                tree = await model.generate("mind_map", payload, lambda value: check_coverage(value, len(note["chapters"])))
             # 服务关闭时允许正在进行的原子替换收尾。
-            saving = asyncio.create_task(run_in_threadpool(self.save, *key, png))
+            saving = asyncio.create_task(run_in_threadpool(self.save, *key, tree))
             try:
                 await asyncio.shield(saving)
             except asyncio.CancelledError:
@@ -124,22 +123,18 @@ def mind_map_router(maps):
         return maps.state((kind, task_id), path)
 
     @router.post("/{kind}/{task_id}", status_code=202)
-    async def generate(kind: NoteKind, task_id: str, value: GenerateMindMap):
+    async def generate(kind: NoteKind, task_id: str, value: GenerateMindMap, response: Response):
+        response.headers["Cache-Control"] = "no-store"
         return await maps.start(kind, task_id, value)
 
-    @router.get("/{kind}/{task_id}/image")
-    def image(kind: NoteKind, task_id: str, download: bool = False):
-        path, note = maps.read_version(kind, task_id)
+    @router.get("/{kind}/{task_id}/tree", response_model=MindMap)
+    def tree(kind: NoteKind, task_id: str, response: Response):
+        path, _ = maps.read_version(kind, task_id)
         try:
-            png = path.read_bytes()
+            value = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             raise AppError("not_found", "这个笔记版本还没有思维导图。", 404) from None
-        title = " ".join(note["title"].split())[:80]
-        filename = quote(f"{title} 思维导图.png", safe="")
-        disposition = "attachment" if download else "inline"
-        return Response(png, media_type="image/png", headers={
-            "Cache-Control": "private, no-store",
-            "Content-Disposition": f"{disposition}; filename*=UTF-8''{filename}",
-        })
+        response.headers["Cache-Control"] = "no-store"
+        return value
 
     return router

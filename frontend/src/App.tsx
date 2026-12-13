@@ -1,3 +1,4 @@
+import { ReaderContext } from "./notes/ReaderTools";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { Health, TaskReceipt } from "./types";
@@ -28,6 +29,8 @@ export function App() {
       // 浏览器禁止保存时，本页仍可切换主题。
     }
   }
+  const [rail, setRail] = useState<HTMLDivElement | null>(null);
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
@@ -132,6 +135,7 @@ export function App() {
         />
       )}
       <Sidebar
+        readerSlot={setRail}
         mode={route.mode}
         library={files.library}
         activeFileId={activeFileId}
@@ -143,6 +147,7 @@ export function App() {
           setSidebarOpen(false);
         }}
       />
+      <ReaderContext.Provider value={{ rail, toolbar, filename: selectedFile?.filename || "", closeSidebar: () => setSidebarOpen(false) }}>
       <main>
         <header className="topbar">
           <div className="topbar-left">
@@ -168,6 +173,7 @@ export function App() {
               </button>
             )}
           </div>
+          <div className="reader-tools-slot" ref={setToolbar} />
           <div className="topbar-theme">
             <span className="theme-label">明暗主题切换</span>
 
@@ -259,6 +265,7 @@ export function App() {
           />
         )}
       </main>
+      </ReaderContext.Provider>
       <button type="button" className="back-to-top" aria-label="回到顶端" title="回到顶端"
         onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>

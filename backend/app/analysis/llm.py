@@ -390,6 +390,9 @@ class ModelClient:
                                       **({"json_mode": False} if operation == "chapters" else {}))
         except AppError as exc:
             if exc.code == "model_output_truncated":
+                if operation == "mind_map":
+                    raise AppError(exc.code, f"思维导图生成被接口截断（本次输出上限 {output} Token）。"
+                                   "请在「笔记风格」的「高级生成设置」中调整思维导图输出上限，或更换模型后重试。", exc.status) from exc
                 labels = {"outline": "片段大纲",
                           "extract": "章节信息提取", "chapters": "章节正文", "overview": "整体概览", "issue_quotes": "存疑引文", "concise": "简洁笔记"}
                 raise AppError(exc.code, f"{labels[operation]}生成被接口截断（本次输出预算 "

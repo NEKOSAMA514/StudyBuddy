@@ -6,7 +6,15 @@ DEFAULT_INPUT_TEXT_LIMIT = 25000
 
 OUTPUT_TOKENS = {"outline": 32768, "extract": 32768,
                  "chapters": 32768, "overview": 16384, "issue_quotes": 32768,
-                 "connection_test": 1024}
+                 "mind_map": 32768, "connection_test": 1024}
+
+
+# 导图单独生成，调整它的上限不改变笔记任务、提示词和检查点的身份。
+def note_output_tokens(tokens):
+    return {key: value for key, value in tokens.items() if key != "mind_map"}
+
+
+NOTE_OUTPUT_TOKENS = note_output_tokens(OUTPUT_TOKENS)
 
 # 文档小章节合批时预留的输出空间，不限制正文实际长度。
 OUTPUT_BUDGET_RATIO = 0.8
@@ -28,7 +36,7 @@ def video_request_limit(settings, operation, payload):
 
 def task_budgets(settings):
     return {"llm_input_text_limit": settings.llm_input_text_limit,
-            "llm_output_tokens": dict(settings.llm_output_tokens)}
+            "llm_output_tokens": note_output_tokens(settings.llm_output_tokens)}
 
 
 # 恢复任务保存的输入输出预算，旧快照缺少输出配置时使用固定兼容默认值。
@@ -37,7 +45,7 @@ def restore_task_budgets(settings, config):
     return replace(settings,
                    llm_input_text_limit=config["llm_input_text_limit"],
                    llm_video_body_input_text_limit=config.get("llm_video_body_input_text_limit"),
-                   llm_output_tokens=dict(config.get("llm_output_tokens", OUTPUT_TOKENS)))
+                   llm_output_tokens=OUTPUT_TOKENS | config.get("llm_output_tokens", {}))
 
 
 def _text_characters(value):

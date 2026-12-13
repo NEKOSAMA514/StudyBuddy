@@ -1,3 +1,4 @@
+import { ReaderToolbar, useReadingPreferences } from "./ReaderTools";
 import { useCallback, useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import type { NoteStyle } from "../types";
 import type { ReadState } from "./useNoteResult";
@@ -44,34 +45,41 @@ function NoteActions({ actions }: { actions: NoteAction[] }) {
   </>;
 }
 
+export type ReadingTools = { tools: ReactNode; onBack: () => void };
+
 // 共用笔记标题、下载和版本控件，正文内容仍由视频与文档各自组织。
-export function NotesPanel({ id, title, notesRef, style, navigation, downloads, actions, versions, reading, children }: {
+export function NotesPanel({ id, title, notesRef, style, reader, navigation, downloads, actions, versions, reading, children }: {
   id: string; title: string; notesRef: RefObject<HTMLElement | null>; style?: NoteStyle;
-  navigation?: ReactNode; downloads?: { txt: string; md: string };
+  reader?: ReadingTools; navigation?: ReactNode; downloads?: { txt: string; md: string };
   actions?: NoteAction[];
   versions: ReadState & { visible: boolean; selectedId?: string; latestId?: string; previousId?: string;
     select: (id: string) => void; returnToGeneration: () => void };
   reading: ReadState; children: ReactNode;
 }) {
-  return <section ref={notesRef} id={id} tabIndex={-1} data-note-style={style}
-    className={`panel summary-panel${navigation ? " has-chapter-navigation" : ""}`}>
-    {navigation}
+  const preferences = useReadingPreferences();
+  const controls = <>
     <div className="panel-header">
-      <div className="notes-heading"><h2>{title}</h2>{!!actions?.length && <NoteActions actions={actions} />}</div>
+      <div className="notes-heading"><h2>{title}</h2>{!reader && !!actions?.length && <NoteActions actions={actions} />}</div>
+      {reader && actions?.map(action => <button key={action.label} disabled={action.disabled} onClick={action.onSelect}>{action.label}</button>)}
       {downloads && <div className="notes-downloads">
         <a className="secondary notes-download" href={downloads.txt} download>下载 TXT</a>
         <a className="secondary notes-download" href={downloads.md} download>下载 Markdown</a>
       </div>}
     </div>
-    {versions.visible && <div className="note-version-controls"><span className="note-version">笔记版本</span>
+    {(reader || versions.visible) && <div className="note-version-controls"><span className="note-version">笔记版本</span>
       <div className="note-version-actions" role="group" aria-label="笔记快捷操作">
-        <button type="button" disabled={!versions.latestId} aria-pressed={!!versions.latestId && versions.selectedId === versions.latestId}
+        {versions.visible && <><button type="button" disabled={!versions.latestId} aria-pressed={!!versions.latestId && versions.selectedId === versions.latestId}
           onClick={() => versions.latestId && versions.select(versions.latestId)}>最新笔记</button>
         <button type="button" disabled={!versions.previousId} aria-pressed={!!versions.previousId && versions.selectedId === versions.previousId}
-          onClick={() => versions.previousId && versions.select(versions.previousId)}>上一份笔记</button>
+          onClick={() => versions.previousId && versions.select(versions.previousId)}>上一份笔记</button></>}
         <button type="button" onClick={versions.returnToGeneration}>回到生成</button>
       </div>
     </div>}
+  </>;
+  return <section ref={notesRef} style={reader ? preferences.style : undefined} id={id} tabIndex={-1} data-note-style={style}
+    className={reader ? "panel summary-panel reader-paper" : "panel summary-panel"}>
+    {navigation}
+    {reader ? <ReaderToolbar {...reader} settings={preferences.settings} menu={controls} /> : controls}
     {versions.loading && <p className="reader-state" role="status">正在读取版本列表…</p>}
     {versions.error && <div className="reader-state" role="status"><span>{versions.error}</span>
       <button type="button" className="secondary" onClick={versions.retry}>重新读取版本列表</button></div>}

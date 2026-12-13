@@ -1,3 +1,5 @@
+import { ReaderAside } from "../notes/ReaderTools";
+import { PlayerPanel, useReaderPlayer } from "./PlayerPanel";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
 import type { Health, Task, TaskReceipt, Video } from "../types";
@@ -69,17 +71,21 @@ export function VideoDetail({
     readingTask,
     onError,
   );
+  const [source, setSource] = useState<"transcript" | { chapter: string } | null>(null);
+  const hasTranscript = !!evidence.length || evidenceReading.loading || !!evidenceReading.error;
+  const inReader = notes.readingCompleted && !analysis.receipt && result?.complete !== false;
   const [setupOpen, setSetupOpen] = useState(false);
   const targetNotice = useNoteTarget(target, readingTask?.id, result, reading.loading || notes.loading,
     notes.requestedUnavailable, "note-block", "video-notes");
   const [noteReturnTarget, setNoteReturnTarget] = useState<string | null>(null);
   const [jumpTime, setJumpTime] = useState<number | null>(null);
-  const player = useRef<HTMLVideoElement>(null);
+  const { player, mode, openPlayer, closePlayer } = useReaderPlayer(inReader);
   const fileInput = useRef<HTMLInputElement>(null);
   const busy = blocked || analysis.busy;
   const processing = !!readingTask && readingTask.id === task?.id && !terminal.has(task.status);
   useEffect(() => {
     setNoteReturnTarget(null);
+    setSource(null);
   }, [readingTask?.id]);
   useEffect(() => {
     if (settingsOpen) setSetupOpen(false);
@@ -88,13 +94,17 @@ export function VideoDetail({
   function jump(seconds: number, noteId = "video-notes") {
     if (!player.current) return;
     if (player.current.readyState >= 1) player.current.currentTime = seconds;
+    if (inReader) openPlayer();
     setJumpTime(seconds);
     setNoteReturnTarget(noteId);
   }
   function returnToNotes() {
-    const target = document.getElementById(noteReturnTarget || "video-notes");
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
-    target?.focus({ preventScroll: true });
+    if (readingTask) notes.select(readingTask.id);
+    requestAnimationFrame(() => {
+      const target = document.getElementById(noteReturnTarget || "video-notes");
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      target?.focus({ preventScroll: true });
+    });
   }
   function readCurrentNotes() {
     if (task) notes.select(task.id);
@@ -106,7 +116,8 @@ export function VideoDetail({
     });
   }
   function returnToGeneration() {
-    if (task) notes.select(task.id);
+    setSource(null);
+    notes.showGeneration();
     requestAnimationFrame(() => {
       const target = document.getElementById("generation-progress");
       target?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -116,18 +127,27 @@ export function VideoDetail({
   async function start(selection: AnalysisSelection) {
     if (await analysis.start(selection)) setSetupOpen(false);
   }
+  const transcript = <Transcript
+    key={readingTask?.id}
+    reading={evidenceReading}
+    video={video}
+    task={readingTask}
+    evidence={evidence}
+    availableEvidence={availableEvidence}
+    jump={jump}
+  />;
   return (
     <>
-      <div className="heading">
+      {!inReader && <div className="heading">
         <div>
           <button className="text-button detail-back" onClick={() => onBack()}>
             ← 返回
           </button>
           <h1>总结分析</h1>
         </div>
-      </div>
+      </div>}
       {targetNotice}
-      {health && !health.model_configured && (
+      {!inReader && health && !health.model_configured && (
         <div className="notice">
           <strong>本地识别已就绪，总结需要配置模型 API。</strong>
           <span>
@@ -136,13 +156,10 @@ export function VideoDetail({
           </span>
         </div>
       )}
-      <div className="workspace">
+      <div className={inReader ? "workspace is-reading" : "workspace"}>
         <div className="video-column">
-          <section className="panel player-panel">
-            <div className="panel-header">
-              <h2>{video.filename}</h2>
-              <span>{clock(video.duration)}</span>
-            </div>
+          <PlayerPanel floating={inReader} open={mode === "page"} onClose={closePlayer}
+            filename={video.filename} duration={clock(video.duration)}>
             <VideoPlayer
               key={video.id}
               id={video.id}
@@ -150,50 +167,52 @@ export function VideoDetail({
               seek={jumpTime}
               onError={onError}
             />
-            <div className="player-caption">
-              <span>
-                ◷{" "}
-                {jumpTime !== null
-                  ? `已定位至 ${clock(jumpTime)}`
-                  : "点击时间戳，定位视频"}
-              </span>
-              <span>本地文件</span>
-            </div>
-            <div className="player-actions">
-              <input
-                ref={fileInput}
-                type="file"
-                accept={(health?.supported_video_extensions || [])
-                  .map((ext) => `.${ext}`)
-                  .join(",")}
-                aria-label="重新选择本地文件"
-                hidden
-                disabled={busy || !health}
-                onChange={(event) => {
-                  void onUpload(event.target.files);
-                  event.target.value = "";
-                }}
-              />
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => fileInput.current?.click()}
-              >
-                {uploadPercent !== null
-                  ? `正在上传 ${uploadPercent}%`
-                  : "重新选择文件"}
-              </button>
-              {(result || readingTask?.config?.outline_preview) && (
+            {!inReader && <>
+              <div className="player-caption">
+                <span>
+                  ◷{" "}
+                  {jumpTime !== null
+                    ? `已定位至 ${clock(jumpTime)}`
+                    : "点击时间戳，定位视频"}
+                </span>
+                <span>本地文件</span>
+              </div>
+              <div className="player-actions">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept={(health?.supported_video_extensions || [])
+                    .map((ext) => `.${ext}`)
+                    .join(",")}
+                  aria-label="重新选择本地文件"
+                  hidden
+                  disabled={busy || !health}
+                  onChange={(event) => {
+                    void onUpload(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
                 <button
-                  className="secondary return-to-notes"
-                  onClick={returnToNotes}
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => fileInput.current?.click()}
                 >
-                  回到笔记 ↓
+                  {uploadPercent !== null
+                    ? `正在上传 ${uploadPercent}%`
+                    : "重新选择文件"}
                 </button>
-              )}
-            </div>
-          </section>
-          <TaskPanel
+                {(result || readingTask?.config?.outline_preview) && (
+                  <button
+                    className="secondary return-to-notes"
+                    onClick={returnToNotes}
+                  >
+                    回到笔记 ↓
+                  </button>
+                )}
+              </div>
+            </>}
+          </PlayerPanel>
+          {!inReader && <TaskPanel
             task={analysis.receipt ? null : task}
             health={health}
             busy={busy || !!analysis.receipt || analysis.missing}
@@ -205,9 +224,16 @@ export function VideoDetail({
             retry={() => void analysis.control("retry")}
             controlTask={(action) => void analysis.control(action)}
             onStart={() => setSetupOpen(true)}
-          />
+          />}
         </div>
         <Notes
+          reader={inReader ? { onBack, tools: <>
+            <button type="button" aria-pressed={mode !== "closed"} onClick={mode === "closed" ? openPlayer : closePlayer}>播放器</button>
+            {hasTranscript && <button type="button" aria-pressed={source === "transcript"}
+              onClick={() => setSource(source === "transcript" ? null : "transcript")}>字幕</button>}
+          </> } : undefined}
+          citationId={source && source !== "transcript" ? source.chapter : null}
+          onCitation={id => setSource(id ? { chapter: id } : null)}
           key={`video/${video.id}/${readingTask?.id || "no-task"}`}
           reading={reading}
           versionReading={notes}
@@ -223,16 +249,10 @@ export function VideoDetail({
           availableEvidence={availableEvidence}
           jump={jump}
         />
-        {(!!evidence.length || evidenceReading.loading || evidenceReading.error) && (
-          <Transcript
-            key={`transcript-${readingTask?.id || "no-task"}`}
-            reading={evidenceReading}
-            video={video}
-            task={readingTask}
-            evidence={evidence}
-            availableEvidence={availableEvidence}
-            jump={jump}
-          />
+        {hasTranscript && (
+          inReader ? source === "transcript" && <ReaderAside title="字幕与画面" onClose={() => setSource(null)}>
+            {transcript}
+          </ReaderAside> : transcript
         )}
       </div>
       {setupOpen && (

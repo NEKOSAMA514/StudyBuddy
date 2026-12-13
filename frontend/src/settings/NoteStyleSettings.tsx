@@ -30,6 +30,6 @@ export function NoteStyleSettings({ onSaved }: { onSaved: () => void }) {
     <div className="settings-actions">
       <button className="primary" type="submit" disabled={busy} aria-describedby="note-style-save-help">{busy ? "正在保存…" : "保存笔记风格"}</button>
     </div>
-    <small className="settings-help" id="note-style-save-help">保存后用于新任务。已有资料需重新生成笔记才会应用。</small>
+    <small className="settings-help" id="note-style-save-help">笔记风格和补充要求在下次生成笔记时生效。调整思维导图上限后，可直接重试导图。</small>
   </form>;
 }

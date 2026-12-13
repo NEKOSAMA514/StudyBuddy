@@ -1,3 +1,4 @@
+import { ReaderAside } from "../notes/ReaderTools";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { DocumentFile, DocumentTask, DocumentNotesResult, TaskReceipt } from "../types";
 import { taskStatusLabels, terminal } from "../shared/taskStatus";
@@ -80,14 +81,50 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
   const [setup, setSetup] = useState(false);
   useEffect(() => { if (settingsOpen) setSetup(false); }, [settingsOpen]);
   const current = analysis.receipt ? null : analysis.task;
+  const inReader = versions.readingCompleted && !pending && !analysis.receipt && result?.complete !== false;
   const progress = documentProgress(current);
   const extracting = !!extraction && ["queued", "running", "interrupted"].includes(extraction.status);
   function returnToGeneration() {
-    if (current) versions.select(current.id);
-    globalThis.document.getElementById("document-generation")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setExpanded(false);
+    versions.showGeneration();
+    requestAnimationFrame(() => globalThis.document.getElementById("document-generation")?.scrollIntoView({ behavior: "smooth", block: "start" }));
   }
+  const sourcePanel = <section className="panel document-preview" aria-label="文档内容预览" ref={preview}>
+      <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary><h2>提取内容</h2></summary>
+      {expanded && <>
+      <div className="document-pagination">
+        <form onSubmit={event => {
+          event.preventDefault();
+          const value = Number(target);
+          if (Number.isInteger(value) && value >= 1 && value <= document.unit_count) jump(value - 1);
+        }}>
+          <label>内容块 <input type="number" min={1} max={Math.max(1, document.unit_count)} value={target}
+            disabled={loading || !document.unit_count} onChange={event => setTarget(event.target.value)} /></label>
+          <button className="secondary" disabled={loading || !document.unit_count}>定位</button>
+        </form>
+      </div>
+      {loading ? <p role="status">正在读取文档…</p> : !content ? <button className="secondary" onClick={reader.retry}>重新读取</button> : <>
+        {!content.total && <p>没有可预览的文字。</p>}
+        {content.units.map(unit => <article className="document-unit" id={`document-unit-${unit.id}`} tabIndex={-1} key={unit.id}>
+          <h3>{unit.label} <small>· {unit.id}</small></h3>
+          {unit.text.trim() ? unit.format === "markdown"
+            ? <Suspense fallback={<p>正在排版…</p>}><Markdown density="source">{unit.text}</Markdown></Suspense>
+            : <pre className="document-text">{unit.text}</pre>
+            : <p>此处没有可提取的文字，可能是空白页或图片内容。</p>}
+        </article>)}
+        <div className="document-pagination">
+          <button className="secondary" disabled={offset === 0} onClick={() => jump(Math.max(0, offset - 10))}>上一组</button>
+          <span>{content.total ? `${offset + 1}–${Math.min(offset + 10, content.total)} / ${content.total}` : "0 / 0"}</span>
+          <button className="secondary" disabled={offset + 10 >= content.total} onClick={() => jump(offset + 10)}>下一组</button>
+        </div>
+      </>}
+      </>}
+      </details>
+    </section>;
   return <div className="document-detail">
     {targetNotice}
+    {!inReader && <>
     <button className="text-button detail-back" onClick={onBack}>← 返回</button>
     <section className="panel document-heading">
       <h1>{document.filename}</h1>
@@ -135,41 +172,13 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
         }}>查看已生成笔记 ↓</button>}
       </div>
     </section>
-    <DocumentNotes key={`document/${document.id}/${versions.task?.id || "empty"}`} result={result} reading={reading} versionReading={versions} task={versions.task} versions={versions.versions}
+    </>}
+    <DocumentNotes reader={inReader ? { onBack, tools: <button type="button" aria-pressed={expanded}
+      onClick={() => setExpanded(!expanded)}>原文</button> } : undefined} key={`document/${document.id}/${versions.task?.id || "empty"}`} result={result} reading={reading} versionReading={versions} task={versions.task} versions={versions.versions}
       select={versions.select} returnToGeneration={returnToGeneration} jump={reader.jumpSource} />
-    {!pending && <section className="panel document-preview" aria-label="文档内容预览" ref={preview}>
-      <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary><h2>提取内容</h2></summary>
-      {expanded && <>
-      <div className="document-pagination">
-        <form onSubmit={event => {
-          event.preventDefault();
-          const value = Number(target);
-          if (Number.isInteger(value) && value >= 1 && value <= document.unit_count) jump(value - 1);
-        }}>
-          <label>内容块 <input type="number" min={1} max={Math.max(1, document.unit_count)} value={target}
-            disabled={loading || !document.unit_count} onChange={event => setTarget(event.target.value)} /></label>
-          <button className="secondary" disabled={loading || !document.unit_count}>定位</button>
-        </form>
-      </div>
-      {loading ? <p role="status">正在读取文档…</p> : !content ? <button className="secondary" onClick={reader.retry}>重新读取</button> : <>
-        {!content.total && <p>没有可预览的文字。</p>}
-        {content.units.map(unit => <article className="document-unit" id={`document-unit-${unit.id}`} tabIndex={-1} key={unit.id}>
-          <h3>{unit.label} <small>· {unit.id}</small></h3>
-          {unit.text.trim() ? unit.format === "markdown"
-            ? <Suspense fallback={<p>正在排版…</p>}><Markdown density="source">{unit.text}</Markdown></Suspense>
-            : <pre className="document-text">{unit.text}</pre>
-            : <p>此处没有可提取的文字，可能是空白页或图片内容。</p>}
-        </article>)}
-        <div className="document-pagination">
-          <button className="secondary" disabled={offset === 0} onClick={() => jump(Math.max(0, offset - 10))}>上一组</button>
-          <span>{content.total ? `${offset + 1}–${Math.min(offset + 10, content.total)} / ${content.total}` : "0 / 0"}</span>
-          <button className="secondary" disabled={offset + 10 >= content.total} onClick={() => jump(offset + 10)}>下一组</button>
-        </div>
-      </>}
-      </>}
-      </details>
-    </section>}
+    {!pending && (inReader ? expanded && <ReaderAside title="提取内容" onClose={() => setExpanded(false)}>
+      {sourcePanel}
+    </ReaderAside> : sourcePanel)}
     {setup && (pending ? <DocumentImportDialog filename={document.filename} format={document.format} busy={processing} stage={processingStage} error={processingError}
       onClose={() => setSetup(false)} onError={onError} onStart={selection => processDocument(document, selection)} />
       : <DocumentSetupDialog id={document.id} busy={analysis.busy} onClose={() => setSetup(false)} onError={onError}

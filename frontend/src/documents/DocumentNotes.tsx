@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef } from "react";
 import { DocumentSourceLabel } from "./DocumentSourceLabel";
-import { EmptyNotes, NotesPanel } from "../notes/NotesPanel";
+import { EmptyNotes, NotesPanel, type ReadingTools } from "../notes/NotesPanel";
 import type { ReadState } from "../notes/useNoteResult";
 import { apiUrl } from "../api";
 import type { DocumentNotesResult, DocumentTask } from "../types";
@@ -11,8 +11,8 @@ import { NoteMindMap, useNoteMindMap } from "../notes/NoteMindMap";
 const Markdown = lazy(() => import("../notes/NoteMarkdown"));
 
 // 展示文档章节及来源位置，阅读和版本失败入口复用共用笔记面板。
-export function DocumentNotes({ result, reading, versionReading, task, versions, select, returnToGeneration, jump }: {
-  reading: ReadState; versionReading: ReadState;
+export function DocumentNotes({ reader, result, reading, versionReading, task, versions, select, returnToGeneration, jump }: {
+  reader?: ReadingTools; reading: ReadState; versionReading: ReadState;
   result: DocumentNotesResult | null; task: DocumentTask | null; versions: DocumentTask[];
   select: (id: string) => void; returnToGeneration: () => void;
   jump: (id: string) => void;
@@ -24,8 +24,8 @@ export function DocumentNotes({ result, reading, versionReading, task, versions,
   const hasOverview = !concise && !!(result?.overview_paragraphs.length || task?.config.outline_preview);
   const mindMap = useNoteMindMap("document", result?.complete && task?.status === "succeeded" ? task.id : undefined);
   const mindMapView = <NoteMindMap map={mindMap} title={result?.title || ""} />;
-  return <NotesPanel id="document-notes" title="文档笔记" notesRef={root} style={result?.note_style}
-    navigation={!concise && chapters.length >= 2 ? <ChapterNavigator chapters={chapters.map(c => ({ ...c, source_label: c.source_labels.join("；") }))}
+  return <NotesPanel reader={reader} id="document-notes" title="文档笔记" notesRef={root} style={result?.note_style}
+    navigation={chapters.length > 0 ? <ChapterNavigator chapters={chapters.map(c => ({ ...c, source_label: c.source_labels.join("；") }))}
       notesRef={root} anchorPrefix="document-note" /> : undefined}
     downloads={result && task ? { txt: apiUrl(`/document-analyses/${task.id}/notes?format=txt`),
       md: apiUrl(`/document-analyses/${task.id}/notes?format=md`) } : undefined}
@@ -43,10 +43,14 @@ export function DocumentNotes({ result, reading, versionReading, task, versions,
     {concise && <h3 className="note-title">{result.title}</h3>}
     {!hasOverview && mindMapView}
     {marks.notice}
-    <div className="timeline">{chapters.map(chapter => <article className="summary-section" id={`document-note-${chapter.chapter_id}`} tabIndex={-1} key={chapter.chapter_id}>
-      <DocumentSourceLabel labels={chapter.source_labels} />
-      {(!concise || result.total_segments > 1) && <div className="note-heading"><h3>{chapter.title}</h3>
-        {!concise && <NoteMarkButton state={marks} chapter={chapter.chapter_id} />}</div>}
+    <div className="timeline">{chapters.map((chapter, index) => <article className="summary-section" id={`document-note-${chapter.chapter_id}`} tabIndex={-1} key={chapter.chapter_id}>
+      <div className="chapter-meta">
+        {!concise && <span className="chapter-number">第 {index + 1} 章</span>}
+        <DocumentSourceLabel labels={chapter.source_labels} />
+        {!concise && <NoteMarkButton state={marks} chapter={chapter.chapter_id} />}
+        {!!chapter.source_ids?.length && <button className="document-source-jump text-button" onClick={() => jump(chapter.source_ids[0])}>查看原文</button>}
+      </div>
+      {(!concise || result.total_segments > 1) && <div className="note-heading"><h3>{chapter.title}</h3></div>}
       <Suspense fallback={<p className="note-markdown-loading" role="status">正在显示正文…</p>}><Markdown
         onSourceJump={concise ? id => { if (chapter.source_ids.includes(id)) jump(id); } : undefined}
         headingAction={concise && marks.enabled ? index => <NoteMarkButton state={marks} chapter={chapter.chapter_id} heading={index} /> : undefined}

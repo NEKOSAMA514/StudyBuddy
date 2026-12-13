@@ -4,7 +4,7 @@ import type { Route } from "@playwright/test";
 export async function readEmptyMindMap(route: Route) {
   const path = new URL(route.request().url()).pathname;
   if (route.request().method() !== "GET" || !/^\/api\/v1\/note-mind-maps\/(video|document)\/[^/]+$/.test(path)) return false;
-  await route.fulfill({ json: { status: "idle", image_revision: null, error: null } });
+  await route.fulfill({ json: { status: "idle", map_revision: null, error: null } });
   return true;
 }
 

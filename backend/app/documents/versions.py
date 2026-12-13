@@ -1,5 +1,5 @@
 """生成流程版本与已保存笔记格式的版本独立维护。"""
-from ..analysis.budgets import OUTPUT_TOKENS
+from ..analysis.budgets import NOTE_OUTPUT_TOKENS
 from ..errors import AppError
 from .material import digest
 from .prompts import SYSTEM_DOCUMENT_PROMPT, DOCUMENT_INSTRUCTIONS, CONCISE_DOCUMENT_RULES
@@ -10,7 +10,7 @@ CHECKPOINT_VERSION = 1
 FLOW_VERSION = "document-flow-v4-content-budget"
 
 DOCUMENT_PROMPT_VERSION = "document-v1-" + digest([
-    SYSTEM_DOCUMENT_PROMPT, DOCUMENT_INSTRUCTIONS, CONCISE_DOCUMENT_RULES, OUTPUT_TOKENS,
+    SYSTEM_DOCUMENT_PROMPT, DOCUMENT_INSTRUCTIONS, CONCISE_DOCUMENT_RULES, NOTE_OUTPUT_TOKENS,
     {key: value.model_json_schema() for key, value in DOCUMENT_SCHEMAS.items()}])[:16]
 
 

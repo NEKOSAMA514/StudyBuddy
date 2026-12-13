@@ -103,15 +103,20 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
       expect(state.writes.every(item => item.chapter_id === "C1")).toBe(true);
     } else {
       if (kind === "document") {
-        await expect(root.locator(".cite-button, .document-sources")).toHaveCount(0);
-        await page.locator(".document-preview summary").click();
+        await expect(root.locator(".document-sources")).toHaveCount(0);
+        await root.getByRole("button", { name: "查看原文", exact: true }).first().click();
         await expect(page.locator(".document-unit")).toContainText("原文二级标题");
         await expect(page.locator(".document-unit .note-mark-button")).toHaveCount(0);
-      } else await root.locator(".cite-button").first().click();
+      } else {
+        await root.locator(".cite-button").first().click();
+        await expect(root.locator(".cite-button").first()).toHaveAttribute("aria-expanded", "true");
+      }
+      await page.getByRole("button", { name: "关闭资料面板" }).click();
       await controls.first().click();
       await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
       expect(state.writes[0]).toEqual({ id: "latest", chapter_id: "C1", heading_index: 0, marked: true });
-      if (kind === "video") await expect(root.locator(".cite-button").first()).toHaveAttribute("aria-expanded", "true");
+      await page.getByRole("button", { name: "重点章节" }).click();
+      await expect(page.locator(".chapter-mark")).toHaveCount(1);
     }
     await controls.first().scrollIntoViewIfNeeded();
     const ids = await root.locator("h2[id]").evaluateAll(nodes => nodes.map(node => node.id));
@@ -125,15 +130,17 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
     expect(await page.evaluate(() => scrollY)).toBeCloseTo(top, 0);
     await controls.first().click(); await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
     await page.reload(); await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
-    await root.getByRole("button", { name: "上一份笔记", exact: true }).click();
+    await page.getByRole("button", { name: "版本与导出" }).click();
+    await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
     await expect(controls.first()).toHaveAttribute("aria-pressed", "false");
     await expect(controls.first()).toBeEnabled();
     await controls.first().click(); await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
     expect(state.writes.at(-1)?.id).toBe("previous");
-    await root.getByRole("button", { name: "最新笔记", exact: true }).click();
+    await page.getByRole("button", { name: "版本与导出" }).click();
+    await page.getByRole("button", { name: "最新笔记", exact: true }).click();
     await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
     if (kind === "document") {
-      await page.getByText("提取内容", { exact: true }).click();
+      await page.getByRole("button", { name: "原文", exact: true }).click();
       await expect(page.locator(".document-preview .note-markdown h2")).toHaveText("原文二级标题");
       await expect(page.locator(".document-preview .note-mark-button")).toHaveCount(0);
     }
@@ -167,15 +174,18 @@ for (const kind of ["video", "document"] as const) test(`${kind} 读取与保存
   await expect(controls.nth(1)).toHaveAttribute("aria-pressed", "true");
   const lateSave = gate(); state.saveGate = lateSave;
   await controls.first().click(); await expect(controls.first()).toBeDisabled();
-  await root.getByRole("button", { name: "上一份笔记", exact: true }).click();
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
   await expect(controls.first()).toBeEnabled();
   lateSave.release();
   await expect.poll(() => state.marks.latest.some(item => item.heading_index === 1)).toBe(false);
   await expect(controls.first()).toHaveAttribute("aria-pressed", "false");
   const lateRead = gate(); state.readGate = lateRead;
-  await root.getByRole("button", { name: "最新笔记", exact: true }).click();
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await page.getByRole("button", { name: "最新笔记", exact: true }).click();
   await expect(controls.first()).toBeDisabled();
-  await root.getByRole("button", { name: "上一份笔记", exact: true }).click();
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
   await expect(controls.first()).toBeEnabled();
   lateRead.release();
   await controls.first().click(); await expect(controls.first()).toHaveAttribute("aria-pressed", "true");
@@ -199,7 +209,7 @@ test("重点按钮亮暗主题与窄屏布局、文字和焦点对比度", async
   await expect(button).toHaveAttribute("aria-pressed", "true");
   for (const width of [1280, 375]) for (const theme of ["light", "dark"]) {
     await page.setViewportSize({ width, height: 871 });
-    if (width === 375) await expect.poll(() => page.locator(".sidebar").evaluate(node => Math.round(node.getBoundingClientRect().x))).toBe(-260);
+    if (width === 375) await expect.poll(() => page.locator(".sidebar").evaluate(node => Math.round(node.getBoundingClientRect().right))).toBe(0);
     await page.locator("html").evaluate((node, value) => { node.dataset.theme = value; }, theme);
     await button.focus();
     await page.keyboard.press("Tab"); await page.keyboard.press("Shift+Tab");
@@ -274,7 +284,9 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
     await expect(target).not.toBeFocused();
     markRead.release();
     await expect(target).toBeFocused();
-    await expect(root.getByRole("button", { name: "上一份笔记", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "版本与导出" }).click();
+    await expect(page.getByRole("button", { name: "上一份笔记", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await expect.poll(() => target.evaluate(node => Math.abs(node.getBoundingClientRect().top - 80))).toBeLessThan(3);
     await root.locator(".summary-section").first().evaluate(node => { node.dataset.retained = "yes"; });
     const chosen = controls.nth(style === "concise" ? 1 : 0);
@@ -339,7 +351,7 @@ test("重点列表亮暗主题与375宽度，纯文本和键盘链接可用", as
   await expect(page.locator(".note-search-hit")).toHaveCount(2);
   for (const width of [1280, 375]) for (const theme of ["light", "dark"]) {
     await page.setViewportSize({ width, height: 871 });
-    if (width === 375) await expect.poll(() => page.locator(".sidebar").evaluate(node => Math.round(node.getBoundingClientRect().x))).toBe(-260);
+    if (width === 375) await expect.poll(() => page.locator(".sidebar").evaluate(node => Math.round(node.getBoundingClientRect().right))).toBe(0);
     await page.locator("html").evaluate((node, value) => { node.dataset.theme = value; }, theme);
     await page.locator(".note-search-hit a").first().focus();
     await expect(page.locator(".note-search-hit a").first()).toBeFocused();

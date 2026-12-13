@@ -57,7 +57,7 @@ async function workspace(page: Page, count = 5, running = false, latestNotes?: P
     await route.fulfill({ json: body });
   });
   await page.goto("/#summary/first");
-  await expect(page.locator("#video-notes h2")).toHaveText("视频笔记");
+  await expect(page.locator("#video-notes")).toBeVisible();
   if (count) await expect(page.locator("#note-block-C1 .note-markdown")).toContainText("因果关系");
   return state;
 }
@@ -73,15 +73,15 @@ test.beforeEach(async ({ request }) => {
 test("点击章节跳转且不改变视频位置，手动滚动长章节更新高亮", async ({ page }) => {
   await workspace(page);
   const nav = page.getByRole("navigation", { name: "笔记章节导航" });
-  await expect(nav).toHaveCount(0);
+  await expect(nav).toBeVisible();
   await scrollTo(page, "#video-notes");
   await expect(nav.getByRole("button")).toHaveCount(5);
-  await expect(nav.locator("[aria-current]")).toHaveCount(0);
+  await expect(nav.locator("[aria-current]")).toContainText("章节1");
   await expect.poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(0);
   await page.locator("video").evaluate((video: HTMLVideoElement) => { video.pause(); video.currentTime = 7; });
   const mark = nav.getByRole("button", { name: "跳转到第 3 章：章节3", exact: true });
   await mark.hover();
-  await expect(page.getByRole("tooltip")).toContainText("00:20–00:30");
+  await expect(mark).toContainText("00:20–00:30");
   await mark.click();
   await expect(mark).toHaveAttribute("aria-current", "location");
   await expect.poll(() => page.locator("#note-block-C3").evaluate(el => Math.abs(el.getBoundingClientRect().top - 80))).toBeLessThan(2);
@@ -90,7 +90,7 @@ test("点击章节跳转且不改变视频位置，手动滚动长章节更新�
   await expect(nav.getByRole("button", { name: "跳转到第 2 章：章节2", exact: true })).toHaveAttribute("aria-current", "location");
   await page.evaluate(() => { const spacer = document.createElement("div"); spacer.style.height = "1500px"; document.body.append(spacer); });
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  await expect(nav).toHaveCount(0);
+  await expect(nav).toBeVisible();
 });
 
 for (const version of [5, 6] as const) {
@@ -110,7 +110,7 @@ for (const version of [5, 6] as const) {
     }] : [] });
     await scrollTo(page, "#video-notes");
     await page.getByRole("button", { name: "跳转到第 1 章：章节1", exact: true }).hover();
-    await expect(page.getByRole("tooltip")).toContainText("00:05–00:12、00:37–00:46");
+    await expect(page.locator(".chapter-mark").first()).toContainText("00:05–00:12、00:37–00:46");
 
     const video = page.locator("video");
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0);
@@ -118,6 +118,7 @@ for (const version of [5, 6] as const) {
     await expect(buttons).toHaveText(["00:05–00:12 画面采样", `00:37–00:46${version === 6 ? " 画面采样" : ""}`]);
     await buttons.nth(0).click();
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(5);
+    await page.getByRole("button", { name: "播放器", exact: true }).click();
     await buttons.nth(1).click();
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(37);
     if (version === 5) {
@@ -139,8 +140,8 @@ test("键盘跳转尊重减少动态效果设置，预览与焦点关联", async
   await marks.nth(0).focus();
   await page.keyboard.press("Tab");
   await expect(marks.nth(1)).toBeFocused();
-  await expect(page.getByRole("tooltip")).toContainText("第 2 章 · 章节2");
-  await expect(marks.nth(1)).toHaveAttribute("aria-describedby", await page.getByRole("tooltip").getAttribute("id") as string);
+  await expect(marks.nth(1)).toContainText("章节2");
+  await expect(marks.nth(1)).toHaveAttribute("aria-controls", "note-block-C2");
   await page.evaluate(() => {
     const scroll = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function(options) {
@@ -156,13 +157,13 @@ test("键盘跳转尊重减少动态效果设置，预览与焦点关联", async
   await expect(marks.nth(2)).toHaveAttribute("aria-current", "location");
 });
 
-test("大量章节只滚动导航内部，操作导航时不自动挪动横条", async ({ page }) => {
+test("大量章节只滚动导航内部，操作导航时不自动挪动目录", async ({ page }) => {
   await workspace(page, 60);
   await scrollTo(page, "#note-block-C45");
-  const rail = page.locator(".chapter-navigator-scroll");
+  const rail = page.locator(".chapter-navigator");
   await expect(page.locator('.chapter-mark[data-chapter="C45"]')).toHaveAttribute("aria-current", "location");
   await expect.poll(() => rail.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-  expect(await rail.evaluate(el => el.clientHeight <= innerHeight / 2)).toBe(true);
+  expect(await rail.evaluate(el => el.clientHeight < innerHeight && el.scrollHeight > el.clientHeight)).toBe(true);
   await rail.hover();
   await rail.evaluate(el => { el.scrollTop = 0; });
   await scrollTo(page, "#note-block-C46");
@@ -175,7 +176,7 @@ test("大量章节只滚动导航内部，操作导航时不自动挪动横条",
 
 test("分段追加和展开依据保留阅读位置与已有节点", async ({ page }) => {
   const state = await workspace(page, 3, true);
-  await scrollTo(page, "#note-block-C2", -60);
+  await scrollTo(page, "#note-block-C2", 90);
   await page.locator("#note-block-C2 .cite-button").click();
   await page.locator("#note-block-C1").evaluate(el => { el.dataset.retained = "yes"; });
   const position = await page.evaluate(() => window.scrollY);
@@ -196,11 +197,12 @@ test("切换笔记版本和视频更新导航，不保留旧章节预览", async
   await workspace(page);
   await scrollTo(page, "#video-notes");
   await page.locator(".chapter-mark").nth(1).hover();
-  await expect(page.getByRole("tooltip")).toBeVisible();
+  await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
   await expect(page.locator(".chapter-mark")).toHaveCount(3);
   await expect(page.locator(".chapter-mark").first()).toHaveAttribute("aria-label", /旧章1/);
-  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(page.locator(".chapter-mark").first()).not.toContainText("章节1");
+  await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "最新笔记", exact: true }).click();
   await expect(page.locator(".chapter-mark")).toHaveCount(5);
   await page.evaluate(() => { location.hash = "summary/second"; });
@@ -209,34 +211,168 @@ test("切换笔记版本和视频更新导航，不保留旧章节预览", async
   await expect(page.locator(".chapter-mark")).toHaveCount(2);
 });
 
-for (const count of [0, 1]) test(`${count}章时不显示导航`, async ({ page }) => {
+for (const count of [0, 1]) test(`${count}章时按有无正文显示目录`, async ({ page }) => {
   await workspace(page, count);
   await scrollTo(page, "#video-notes");
-  await expect(page.locator(".chapter-navigator")).toHaveCount(0);
+  await expect(page.locator(".chapter-navigator")).toHaveCount(count);
 });
 
-for (const theme of ["light", "dark"]) test(`${theme}主题窄屏预览不越界且不遮挡正文或回顶按钮`, async ({ page }) => {
+for (const theme of ["light", "dark"]) test(`${theme}主题窄屏目录收起后不遮挡正文`, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 });
   await page.addInitScript(value => localStorage.setItem("studybuddy-theme", value), theme);
-  await workspace(page, 30);
-  await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-  await scrollTo(page, "#note-block-C1");
-  const rail = page.locator(".chapter-navigator-scroll");
+  await workspace(page);
+  await page.getByRole("button", { name: "展开侧边栏" }).click();
   const first = page.locator(".chapter-mark").first();
-  await first.hover();
-  await expect(page.getByRole("tooltip")).toBeVisible();
-  const preview = (await page.getByRole("tooltip").boundingBox())!;
-  expect(preview.x).toBeGreaterThanOrEqual(0);
-  expect(preview.y).toBeGreaterThanOrEqual(0);
-  expect(preview.x + preview.width).toBeLessThanOrEqual(390);
-  expect(preview.y + preview.height).toBeLessThanOrEqual(740);
+  await expect(first).toBeInViewport();
+  await page.locator(".chapter-mark").nth(1).click();
+  await expect(first).not.toBeInViewport();
+  await expect(page.locator("#note-block-C2")).toBeFocused();
   const body = (await page.locator("#note-block-C1 .note-markdown").boundingBox())!;
-  const band = (await rail.boundingBox())!;
-  expect(body.x + body.width).toBeLessThan(band.x);
-  const back = (await page.getByRole("button", { name: "回到顶端", exact: true }).boundingBox())!;
-  expect(band.y + band.height).toBeLessThan(back.y);
+  expect(body.width).toBeGreaterThanOrEqual(330);
+  await expect(page.getByRole("button", { name: "回到顶端" })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: test.info().outputPath(`chapter-rail-${theme}.png`) });
-  await first.click();
-  await expect(first).toHaveAttribute("aria-current", "location");
+});
+
+test("原生画中画由播放器和时间戳共用，浏览器关闭后同步收起", async ({ page }) => {
+  await workspace(page);
+  const video = page.locator("video");
+  const toggle = page.getByRole("button", { name: "播放器", exact: true });
+  const inPip = () => video.evaluate(el => document.pictureInPictureElement === el);
+  await expect.poll(() => video.evaluate(el => el.videoWidth)).toBeGreaterThan(0);
+  await scrollTo(page, "#note-block-C2");
+  const before = await page.evaluate(() => window.scrollY);
+  await toggle.click();
+  await expect.poll(inPip).toBe(true);
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".player-panel")).toBeHidden();
+  await page.locator("#note-block-C2 .time-button").click();
+  await expect.poll(() => video.evaluate(el => el.currentTime)).toBe(10);
+  expect(await inPip()).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  await video.evaluate(el => el.play());
+  await page.evaluate(() => document.exitPictureInPicture());
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(await video.evaluate(el => el.paused)).toBe(true);
+  await expect(page.locator(".player-panel")).toBeHidden();
+  await page.locator("#note-block-C2 .time-button").click();
+  await expect.poll(inPip).toBe(true);
+  await toggle.click();
+  await expect.poll(inPip).toBe(false);
+});
+
+test("浏览器拒绝画中画时按竖屏原比例显示，浏览器接管后移除占位", async ({ page }) => {
+  await workspace(page);
+  const video = page.locator("video");
+  await video.evaluate(async el => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 270;
+    canvas.height = 480;
+    const context = canvas.getContext("2d")!;
+    el.srcObject = canvas.captureStream(5);
+    context.fillRect(0, 0, 270, 480);
+    el.muted = true;
+    await el.play();
+    el.requestPictureInPicture = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
+  });
+  await page.getByRole("button", { name: "播放器", exact: true }).click();
+  const panel = page.locator(".player-panel");
+  await expect(panel).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  expect(box.width / box.height).toBeCloseTo(9 / 16, 2);
+  await expect(panel.locator(".panel-header, .player-actions, .player-caption, .player-grip")).toHaveCount(0);
+  await video.evaluate(el => HTMLVideoElement.prototype.requestPictureInPicture.call(el).then(() => {}));
+  await expect(panel).toBeHidden();
+  await page.evaluate(() => document.exitPictureInPicture());
+  await expect(panel).toBeHidden();
+});
+
+test("不支持画中画时可拖到标题栏上方，缩放定位和收起不改变阅读位置", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(document, "pictureInPictureEnabled", { value: false }));
+  await workspace(page);
+  await scrollTo(page, "#note-block-C2");
+  const paragraph = page.locator("#note-block-C2 .note-markdown p").first();
+  const measure = () => paragraph.evaluate(el => {
+    const { x, y, width } = el.getBoundingClientRect();
+    return { x, y, width, scroll: window.scrollY };
+  });
+  const before = await measure();
+  const panel = page.locator(".player-panel");
+  await expect(panel).not.toBeVisible();
+  await page.locator("#note-block-C2 .time-button").click();
+  await expect(panel).toBeVisible();
+  await expect.poll(() => page.locator("video").evaluate(video => video.currentTime)).toBe(10);
+  const initial = (await panel.boundingBox())!;
+  expect(initial.x + initial.width).toBeGreaterThan(page.viewportSize()!.width - 50);
+  expect(await measure()).toEqual(before);
+  const drag = async (selector: string, dx: number, dy: number) => {
+    const rect = (await page.locator(selector).boundingBox())!;
+    await page.mouse.move(rect.x + 12, rect.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 12 + dx, rect.y + 12 + dy, { steps: 4 });
+    await page.mouse.up();
+  };
+  await drag(".player-drag", -130, 85);
+  const moved = (await panel.boundingBox())!;
+  expect(moved.x).toBeCloseTo(initial.x - 130, 0);
+  expect(moved.y).toBeCloseTo(initial.y + 85, 0);
+  await drag(".player-resize", -90, 45);
+  expect((await panel.boundingBox())!.width).toBeGreaterThan(initial.width + 80);
+  expect(await measure()).toEqual(before);
+  await drag(".player-drag", 0, -moved.y);
+  expect((await panel.boundingBox())!.y).toBeCloseTo(0, 0);
+  expect(await panel.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + 24, 12));
+  })).toBe(true);
+  await page.getByRole("button", { name: "关闭播放器" }).click();
+  await expect(panel).not.toBeVisible();
+  expect(await measure()).toEqual(before);
+  await page.getByRole("button", { name: "播放器", exact: true }).click();
+  expect(await page.locator("video").evaluate(video => video.currentTime)).toBe(10);
+  await page.setViewportSize({ width: 375, height: 640 });
+  await expect.poll(async () => (await panel.boundingBox())!.x).toBeGreaterThanOrEqual(0);
+  await expect(page.getByRole("button", { name: "关闭播放器" })).toBeInViewport();
+});
+
+test("目录按正文标题导航，侧栏切换文件、重点和阅读设置", async ({ page }) => {
+  const items = chapters(4);
+  items[0].markdown += "\n\n#### 为什么？\n\n展开细节。";
+  await workspace(page, 4, false, { chapters: items });
+  await page.getByRole("button", { name: "为什么？" }).click();
+  await expect(page.locator("#note-block-C1 h4")).toBeFocused();
+  await page.getByRole("button", { name: "重点章节" }).click();
+  await expect(page.locator(".chapter-navigator")).toContainText("还没有重点");
+  await page.getByRole("button", { name: "文件列表", exact: true }).click();
+  await expect(page.locator("a.library-item").last()).toHaveAttribute("href", "#summary/second");
+  await page.getByRole("button", { name: "阅读设置" }).click();
+  await page.getByRole("slider", { name: /字号/ }).press("ArrowRight");
+  await expect(page.locator(".note-markdown").first()).toHaveCSS("font-size", "18px");
+  await page.reload();
+  await expect(page.locator(".note-markdown").first()).toHaveCSS("font-size", "18px");
+});
+
+test("依据和字幕在右侧定位，不挤压正文，生成视图可以返回阅读", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(document, "pictureInPictureEnabled", { value: false }));
+  await workspace(page);
+  await scrollTo(page, "#note-block-C2");
+  const heading = page.locator("#note-block-C2 .note-heading");
+  const before = await heading.boundingBox();
+  await page.locator("#note-block-C2 .cite-button").click();
+  await expect(page.locator(".reader-aside")).toContainText("模拟原始依据");
+  await page.locator(".citation-content").click();
+  await expect(page.locator(".floating-player")).toBeVisible();
+  await page.getByRole("button", { name: "字幕", exact: true }).click();
+  const drawer = page.locator(".reader-aside");
+  await drawer.locator(".evidence-item summary").first().click();
+  await drawer.locator(".evidence-body .time-button").first().click();
+  expect((await drawer.boundingBox())!.y).toBeGreaterThan(await page.locator(".floating-player").evaluate(el => el.getBoundingClientRect().bottom));
+  expect(await heading.boundingBox()).toEqual(before);
+  await page.getByRole("button", { name: "关闭资料面板" }).click();
+  await page.getByRole("button", { name: "关闭播放器" }).click();
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await page.getByRole("button", { name: "回到生成" }).click();
+  await expect(page.locator("#generation-progress")).toBeVisible();
+  await page.locator(".return-to-notes").click();
+  await expect(page.locator(".reader-paper")).toBeVisible();
+  await expect(page.locator("#generation-progress")).not.toBeVisible();
 });

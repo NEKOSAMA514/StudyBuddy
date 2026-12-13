@@ -22,13 +22,6 @@ import uuid
 from pathlib import Path
 
 
-class BrowserRecognizer(FakeRecognizer):
-    def ocr(self, image):
-        # 给浏览器留出操作停止按钮的时间。
-        time.sleep(0.5)
-        return super().ocr(image)
-
-
 def factory():
     settings = Settings()
     if not (settings.data_dir / ".e2e-isolated").is_file() or not settings.model_dir.is_relative_to(settings.data_dir):
@@ -39,6 +32,15 @@ def factory():
     for filename in MODELS["paraformer"]["files"]:
         (directory / filename).write_text("BROWSER TEST PLACEHOLDER - NOT A MODEL", encoding="utf-8")
     holds = {}
+    map_settings = {}
+
+    class BrowserRecognizer(FakeRecognizer):
+        def ocr(self, image):
+            # 导图用例只需准备完整笔记，其他场景仍为停止按钮留出操作时间。
+            if not map_settings:
+                time.sleep(0.5)
+            return super().ocr(image)
+
     class BrowserModel(FakeModel):
         async def generate(self, operation, payload, validate):
             if operation == "chapters" and payload.get("video_title") == "e2e-chemistry-list":
@@ -101,15 +103,31 @@ def factory():
                     await asyncio.sleep(0.02)
             if self.settings.llm_model == "e2e-mind-map-invalid":
                 return "{}"
-            return json.dumps({"topic": "学习笔记要点",
-                               "branches": [{"title": "关键概念", "points": ["理解概念的主要用途", "区分条件和结论"]},
-                                            {"title": "适用范围", "points": ["对照来源判断适用条件，复习时关注例外与边界"]}]},
-                              ensure_ascii=False)
+            sections = [section["id"] for section in json.loads(messages[1]["content"])["sections"]]
+
+            def concept(title, *points):
+                return {"title": title, "sections": sections,
+                        "children": [{"title": p} if isinstance(p, str) else p for p in points]}
+
+            return json.dumps({"topic": "学习笔记要点：概念、公式与适用边界", "branches": [
+                {"title": "关键概念", "children": [
+                    concept("概念辨析", "理解概念的主要用途", "区分条件和结论"),
+                    concept("反应示例", r"\(2H_{2}+O_{2}→2H_{2}O\)", "保留上下标与反应条件")]},
+                {"title": "线性结构", "children": [
+                    concept("栈", "后进先出"),
+                    concept("队列", "先进先出", {"title": "循环队列", "children": [
+                        {"title": "预留一个空位"}, {"title": r"队满：\((rear+1) mod M=front\)"}]}),
+                    concept("串匹配", r"KMP 时间复杂度 \(O(m+n)\)")]},
+                {"title": "适用范围", "children": [
+                    concept("边界条件", "对照来源判断适用条件", "较长的中文说明用于检查导出后末尾文字被裁剪的问题"),
+                    concept("二次方程", r"\(ax^{2}+bx+c=0\)（a ≠ 0）", r"判别式 \(Δ=b^{2}−4ac\)")]},
+                {"title": "复习步骤", "children": [
+                    concept("题目分析", "先确认已知条件，再比较适用公式", "用 Le Chatelier 原理分析平衡移动"),
+                    concept("离子电荷", r"检查下标和离子电荷的写法：\(CaCO_{3}\) 和 \(SO_{4}^{2−}\)")]},
+            ]}, ensure_ascii=False)
 
     app = create_app(settings, pipeline_factory=pipeline, document_model_factory=BrowserDocumentModel,
                      mind_map_model_factory=BrowserMindMapModel)
-
-    map_settings = {}
 
     @app.post("/__test__/mind-maps/profiles")
     def configure_mind_maps(model: str):
