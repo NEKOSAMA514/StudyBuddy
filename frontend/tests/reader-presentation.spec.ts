@@ -19,7 +19,7 @@ async function reader(page: Page, kind: "video" | "document", failures = { notes
   const result = { note_style: style, format_version: kind === "video" ? 4 : 1, complete: true,
     completed_segments: 1, total_segments: 1, title: "阅读检查", tags: [], overview_paragraphs: [], source_issues: [], evidence_ids: [],
     chapters: [{ chapter_id: "S1", title: "阅读检查", start_seconds: 0, end_seconds: 120, timestamp_basis: "speech", evidence_ids: [], source_ids: [], source_labels: ["原文 1"],
-      markdown: "## 小标题 [00:00](#video-time-0)\n\n正文包含 **重点** 与 `inline`。\n\n> 引用需要保持清晰。\n\n```python\n# 注释\nwhile True:\n    print(123, 'text')\n" + "very_long_identifier_".repeat(40) + "\n```\n\n| 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 |\n\n$$\n" + "x+".repeat(180) + "1\n$$" }], model: "fake", prompt_version: "fake", coverage_note: "", basis: [] };
+      markdown: "## 小标题 [00:00](#video-time-0)\n\n正文包含 **重点** 与 `inline`。\n\n> 引用需要保持清晰。\n\n```python\n# 注释\nwhile True:\n    print(123, 'text')\n" + "very_long_identifier_".repeat(40) + "\n```\n\n| 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 |\n\n$$\n" + "x+".repeat(180) + "1\n$$\n\n公式后的正文。" }], model: "fake", prompt_version: "fake", coverage_note: "", basis: [] };
   if (style === "detailed") result.chapters.push({ ...result.chapters[0], chapter_id: "S2", title: "第二章",
     start_seconds: 60, end_seconds: 120, markdown: "另一章正文。" });
   const writes: string[] = [];
@@ -94,6 +94,32 @@ async function contrast(page: Page, selector: string) {
     return failures;
   });
 }
+
+test("独立内容块与正文等宽，前后留一行且相邻块不叠加", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("studybuddy-reader-size", "19");
+    localStorage.setItem("studybuddy-reader-spacing", "2.2");
+    localStorage.setItem("studybuddy-reader-width", "32");
+  });
+  await reader(page, "video", undefined, "detailed");
+  const content = page.locator(".reader-paper .markdown-content").first();
+  await expect(content.locator(".katex-display")).toBeVisible();
+  const layout = await content.evaluate(root => {
+    const paragraph = root.querySelector(":scope > p")!;
+    const { left, right } = paragraph.getBoundingClientRect();
+    const lineHeight = parseFloat(getComputedStyle(paragraph).lineHeight);
+    return [...root.querySelectorAll(":scope > :is(blockquote, .note-code-block, .markdown-table, .katex-display)")].map(block => {
+      const rect = block.getBoundingClientRect();
+      const before = rect.top - block.previousElementSibling!.getBoundingClientRect().bottom;
+      const after = block.nextElementSibling!.getBoundingClientRect().top - rect.bottom;
+      return { name: block.className || block.tagName, offsets: [rect.left - left, rect.right - right, before - lineHeight, after - lineHeight] };
+    });
+  });
+  expect(layout).toHaveLength(4);
+  for (const { name, offsets } of layout) {
+    for (const offset of offsets) expect(Math.abs(offset), name).toBeLessThan(1);
+  }
+});
 
 for (const kind of ["video", "document"] as const) for (const style of ["concise", "detailed"] as const)
 test(`${kind}-${style}阅读断点与实际正文宽度、控件和代码对比度`, async ({ page }) => {

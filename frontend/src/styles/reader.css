@@ -134,7 +134,7 @@
 .reader-menu :is(a, button) { border: 0; text-align: left; margin: 0; padding: 8px 10px; color: var(--text); font-size: 14px; border-radius: 6px; background: transparent; }
 .reader-menu :is(a, button):hover { background: var(--surface-muted); }
 
-/* 笔记正文。行宽只约束文字，表格和代码需要时可向两边延伸。 */
+/* 整章共用阅读行宽，超长代码、表格和公式在块内滚动。 */
 .is-reading > .video-column { display: contents; }
 .reader-paper {
   --measure: min(100%, var(--reader-size, 17px) * var(--reader-width, 42));
@@ -145,12 +145,10 @@
   font-size: var(--reader-size, 17px);
   color: var(--reading-text);
 }
-.reader-paper.summary-panel > :not(.timeline), .reader-paper .summary-section > :is(.chapter-meta, .note-heading),
-.reader-paper .markdown-content > *, .reader-paper .segment-overview {
+.panel.summary-panel.reader-paper > * {
   max-width: var(--measure);
   margin-inline: auto;
 }
-.reader-paper .timeline { max-width: calc(var(--reader-size) * (var(--reader-width) + 14)); }
 .reader-paper .overview { padding: 0; margin-block: 0 32px; background: none; }
 .reader-paper .overview p, .reader-paper .note-markdown[data-density="body"], .reader-paper .note-markdown :is(ol, ul) {
   font-size: var(--reader-size);
@@ -232,10 +230,11 @@
   color: var(--reading-link);
   background: var(--reading-wash);
 }
-.reader-paper .markdown-content > :is(.note-code-block, pre, .markdown-table, .katex-display) { max-width: 100%; }
+/* 以正文行高为准，表格和代码内部的字号、行距不影响块间留白。 */
+.reader-paper :is(.markdown-content, li, blockquote) > :is(.note-code-block, pre, .markdown-table, .katex-display, blockquote) {
+  margin-block: calc(var(--reader-size) * var(--reader-spacing));
+}
 .reader-paper .markdown-content > .markdown-table {
-  width: fit-content;
-  min-width: var(--measure);
   border-radius: 12px;
   border: 1px solid var(--reading-line);
   font-size: .92em;
