@@ -9,7 +9,7 @@ MIND_MAP_CLEANUP = "mind_map_cleanup_pending"
 def mind_map_path(folder, task_id):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id):
         raise ValueError("invalid_mind_map_task_id")
-    path = folder / "mind-maps" / f"{task_id}.json"
+    path = folder / "mind-maps" / f"{task_id}.tree.json"
     # Windows 首次创建目录与状态轮询重叠时，resolve 可能暂时保留扩展路径前缀。
     for _ in range(2):
         if path.resolve() == path:

@@ -7,7 +7,7 @@ import { useScopedRead } from "../shared/useScopedRead";
 import { MindMapCanvas, MindMapExport } from "./MindMapCanvas";
 import type { MindMap } from "./mindMapLayout";
 
-type MapStatus = { status: "idle" | "generating" | "failed"; map_revision: string | null; error: ErrorReference | null };
+type MapStatus = { status: "idle" | "generating" | "failed" | "outdated"; map_revision: string | null; error: ErrorReference | null };
 type DialogMode = "create" | "replace" | "preview";
 // 每个阅读面板已有版本 key。旧请求在面板卸载时取消，服务端生成继续运行。
 export function useNoteMindMap(kind: "video" | "document", taskId?: string) {
@@ -28,6 +28,7 @@ export function useNoteMindMap(kind: "video" | "document", taskId?: string) {
     errorMessage: "思维导图状态读取失败。", onError: onReadError });
   const state = enabled ? (reading.confirmed ? reading.data : receipt || reading.data) : null;
   const running = state?.status === "generating";
+  const outdated = state?.status === "outdated";
   const revision = state?.map_revision;
   const canCreate = reading.confirmed && state?.status === "idle" && !revision;
   const retry = reading.retry;
@@ -41,12 +42,13 @@ export function useNoteMindMap(kind: "video" | "document", taskId?: string) {
   }, [running, reading.loading, reading.error, retry]);
 
   const actions = enabled ? [{
-    label: revision ? "查看思维导图" : running ? "正在生成思维导图…" : reading.error ? "重新读取思维导图" : "生成思维导图",
+    label: revision ? "查看思维导图" : running ? "正在生成思维导图…" : reading.error ? "重新读取思维导图"
+      : outdated ? "重新生成思维导图" : "生成思维导图",
     disabled: !revision && (running || (!state && reading.loading)),
     onSelect: () => {
       if (revision) setDialog("preview");
       else if (reading.error) retry();
-      else setDialog("create");
+      else setDialog(outdated ? "replace" : "create");
     },
   }] : [];
   if (revision) actions.push({ label: "重新生成思维导图", disabled: running, onSelect: () => setDialog("replace") });
@@ -66,7 +68,7 @@ export function useNoteMindMap(kind: "video" | "document", taskId?: string) {
   }
 
   return { actions, canCreate, dialog: enabled ? dialog : null, setDialog, running, path, revision, generate, retry,
-    unavailable, readError: reading.error,
+    unavailable, outdated, readError: reading.error,
     generationError: state?.error };
 }
 
@@ -152,7 +154,7 @@ function MapViews({ map, title, expanded }: {
 }) {
   const fullscreen = map.dialog === "preview";
   const [requested, setRequested] = useState(false);
-  const [folded, setFolded] = useState(new Set<number>());
+  const [opened, setOpened] = useState(new Set<string>());
   const [exporting, setExporting] = useState(false);
   useEffect(() => {
     if (expanded || fullscreen) setRequested(true);
@@ -165,7 +167,7 @@ function MapViews({ map, title, expanded }: {
     path: map.path + "/tree", identity: map.path, enabled: requested, errorMessage: "思维导图读取失败。", onError,
   });
   const canvas = (full: boolean) => data
-    ? <MindMapCanvas tree={data} folded={folded} setFolded={setFolded} fullscreen={full} onExport={() => setExporting(true)} />
+    ? <MindMapCanvas tree={data} opened={opened} setOpened={setOpened} fullscreen={full} onExport={() => setExporting(true)} />
     : <div className="reader-state" role="status"><span>{error || "正在读取思维导图…"}</span>
         {error && <button type="button" className="secondary" onClick={retry}>重新读取</button>}
       </div>;
@@ -175,7 +177,7 @@ function MapViews({ map, title, expanded }: {
       {canvas(true)}
     </MindMapDialog>}
     {exporting && data && <MindMapDialog title="导出思维导图" close={() => setExporting(false)}>
-      <MindMapExport tree={data} folded={folded} title={title} />
+      <MindMapExport tree={data} opened={opened} title={title} />
     </MindMapDialog>}
   </>;
 }
@@ -183,21 +185,23 @@ function MapViews({ map, title, expanded }: {
 export function NoteMindMap({ map, title, inlineRegenerate }: {
   map: ReturnType<typeof useNoteMindMap>; title: string; inlineRegenerate?: boolean;
 }) {
-  const { dialog, setDialog, canCreate, revision, running, generationError, readError, unavailable } = map;
+  const { dialog, setDialog, canCreate, revision, running, generationError, readError, unavailable, outdated } = map;
   const [expanded, setExpanded] = useState(false);
   const close = () => setDialog(null);
   return <>
-    {(canCreate || revision || running || generationError || readError || unavailable) && <section className="note-mind-map" aria-label="思维导图">
+    {(canCreate || outdated || revision || running || generationError || readError || unavailable) && <section className="note-mind-map" aria-label="思维导图">
       <h4>{unavailable ? "思维导图" : <button type="button" aria-expanded={expanded}
         onClick={() => setExpanded(value => !value)}>思维导图</button>}</h4>
       <div className="mind-map-actions">
         {running && <span role="status">正在生成思维导图…</span>}
         {canCreate && <button type="button" aria-haspopup="dialog" onClick={() => setDialog("create")}>生成思维导图</button>}
+        {outdated && <button type="button" aria-haspopup="dialog" onClick={() => setDialog("replace")}>重新生成思维导图</button>}
         {inlineRegenerate && revision && !generationError && expanded && <button type="button" aria-haspopup="dialog"
           disabled={running} onClick={() => setDialog("replace")}>重新生成思维导图</button>}
         {revision && <button type="button" aria-haspopup="dialog" onClick={() => setDialog("preview")}>全屏查看</button>}
       </div>
-      {expanded && !revision && !unavailable && !readError && !generationError && <span className="muted">
+      {outdated && <span className="muted" role="status">旧版导图不支持逐层展开，请重新生成。原文件会保留。</span>}
+      {expanded && !revision && !outdated && !unavailable && !readError && !generationError && <span className="muted">
         {running ? "生成后可在这里查看导图。" : "根据当前笔记生成导图，可展开分支、缩放查看和导出图片。"}
       </span>}
       {generationError && <div className="reader-state" role="status"><span>{errorText(generationError, "思维导图生成失败。")}</span>

@@ -202,8 +202,12 @@
   outline-offset: -3px;
 }
 .mind-map-viewport svg:active { cursor: grabbing; }
-.mind-map-viewport [role="button"] { cursor: pointer; }
-.mind-map-viewport [role="button"]:hover rect { stroke: var(--primary-active-text); }
+.mind-map-viewport [role="button"] { cursor: pointer; outline: none; }
+.mind-map-viewport [role="button"]:is(:hover, :focus-visible) rect {
+  stroke: var(--primary-active-text);
+  stroke-width: 2px;
+  stroke-opacity: 1;
+}
 .mind-map-tools { justify-content: space-between; padding: 7px; border-top: 1px solid var(--border); }
 .mind-map-options { gap: 16px; margin: 12px 0; }
 .mind-map-options label { display: flex; align-items: center; gap: 6px; cursor: pointer; }

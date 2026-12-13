@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
 
 from .analysis.checkpoints import mind_map_path
-from .analysis.mind_map import MindMap, note_payload
+from .analysis.mind_map import MindMap, check_coverage, note_payload
 from .errors import AppError
 from .note_versions import retained_note
 from .settings.model_profiles import find, for_profile
@@ -54,6 +54,8 @@ class MindMaps:
             revision = None
         error = self.failures.get(key)
         status = "generating" if key in self.active else "failed" if error else "idle"
+        if status == "idle" and not revision and path.with_name(f"{key[1]}.json").is_file():
+            status = "outdated"
         return {"status": status, "map_revision": revision, "error": error}
 
     async def start(self, kind, task_id, value):
@@ -89,7 +91,7 @@ class MindMaps:
             model.diagnostics = self.diagnostics
             payload = await run_in_threadpool(note_payload, model, note)
             async with model:
-                tree = await model.generate("mind_map", payload, lambda _: None)
+                tree = await model.generate("mind_map", payload, lambda value: check_coverage(value, len(note["chapters"])))
             # 服务关闭时允许正在进行的原子替换收尾。
             saving = asyncio.create_task(run_in_threadpool(self.save, *key, tree))
             try:

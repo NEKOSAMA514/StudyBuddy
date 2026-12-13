@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { layoutMap, mapFont, type MapLayout, type MindMap } from "./mindMapLayout";
+import { bounds, expandablePaths, layoutMap, mapFont, type MapLayout, type MindMap } from "./mindMapLayout";
 
 const colors = [
   ["#176f6b", "#a4e6d6", "#dcf3ed", "#163d39"],
@@ -10,35 +10,42 @@ const colors = [
   ["#4a6b26", "#c0e5a0", "#eaf4df", "#2e4120"],
 ];
 
-type MapProps = { tree: MindMap; folded: Set<number> };
+type MapProps = { tree: MindMap; opened: Set<string> };
 
 // 导出时只绘制浅色图形和文字，不附带画布控件或视口变换。
-function Drawing({ layout, tree, folded, toggle }: MapProps & { layout: MapLayout; toggle?: (i: number) => void }) {
+function Drawing({ layout, opened, toggle }: { layout: MapLayout; opened: Set<string>; toggle?: (id: string) => void }) {
   const color = (light: string, dark: string) => toggle ? `light-dark(${light}, ${dark})` : light;
-  const accent = (i: number) => color(colors[i][0], colors[i][1]);
+  const accent = (i: number) => color(colors[i % colors.length][0], colors[i % colors.length][1]);
   return <g fontFamily={mapFont} style={{ fontKerning: "none", fontVariantLigatures: "none" }}>
     {layout.links.map(({ path, branch, primary }, i) => <path key={i} d={path} fill="none"
       stroke={accent(branch)} strokeWidth={primary ? 2.6 : 1.65} opacity=".68" strokeLinecap="round" />)}
-    {layout.nodes.map(({ branch, direction, x, y, width, height, weight, runs }, i) => {
-      const root = branch === undefined;
-      const button = !root && direction !== 0 && toggle;
-      const ink = root ? color("#ffffff", "#163244") : direction ? accent(branch) : color("#243c4a", "#e0edf3");
-      const fill = root ? color("#224e69", "#acd7ee") : color(colors[branch][2], colors[branch][3]);
-      return <g key={root ? "root" : direction ? `branch-${branch}` : i} transform={`translate(${x} ${y})`}
+    {layout.dividers.map(({ x, y, halfWidth, branch }, i) =>
+      <g key={i} className="mind-map-divider" aria-hidden="true" pointerEvents="none"
+        transform={`translate(${x} ${y})`} color={accent(branch)}>
+        <path d={`M${-halfWidth} 0H-6 M6 0H${halfWidth}`} stroke="currentColor" strokeLinecap="round" opacity=".3" />
+        <path d="M0 -2.5 2.5 0 0 2.5 -2.5 0Z" fill="currentColor" opacity=".55" />
+      </g>)}
+    {layout.nodes.map(({ id, title, depth, expandable, branch, direction, x, y, width, height, weight, runs }) => {
+      const root = depth === 0;
+      const button = expandable && toggle;
+      const ink = root ? color("#ffffff", "#163244") : depth === 1 ? accent(branch) : color("#243c4a", "#e0edf3");
+      const palette = colors[branch % colors.length];
+      const fill = root ? color("#224e69", "#acd7ee") : depth === 1 ? color(palette[2], palette[3]) : color("#fff", "#20252a");
+      return <g key={id} transform={`translate(${x} ${y})`}
         {...(button && {
-          role: "button", tabIndex: 0, "aria-label": tree.branches[branch].title, "aria-expanded": !folded.has(branch),
-          onClick: () => toggle(branch),
+          role: "button", tabIndex: 0, "aria-label": title, "aria-expanded": opened.has(id),
+          onClick: () => toggle(id),
           onKeyDown: (event: React.KeyboardEvent) => {
-            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(branch); }
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(id); }
           },
         })}>
-        {(root || !!direction) && <rect x={-width / 2} y={-height / 2} width={width} height={height}
-          rx={root ? 15 : 11} fill={fill} />}
+        {(root || expandable) && <rect x={-width / 2} y={-height / 2} width={width} height={height}
+          rx={root ? 15 : depth === 1 ? 11 : 8} fill={fill} stroke={depth > 1 ? accent(branch) : "none"} strokeOpacity=".48" />}
         <text fontWeight={weight} fill={ink}>{runs.map((r, j) =>
           <tspan key={j} x={r.x} y={r.y} fontSize={r.size}>{r.text}</tspan>)}</text>
         {button && <g transform={`translate(${direction * width / 2} 0)`} aria-hidden="true">
-          <circle r="10" fill={color("#fff", "#20252a")} stroke={ink} strokeWidth="1.4" />
-          <path d={folded.has(branch) ? "M-4 0H4M0 -4V4" : "M-4 0H4"} stroke={ink} strokeWidth="1.6" />
+          <circle r="10" fill={color("#fff", "#20252a")} stroke={accent(branch)} strokeWidth="1.4" />
+          <path d={opened.has(id) ? "M-4 0H4" : "M-4 0H4M0 -4V4"} stroke={accent(branch)} strokeWidth="1.6" />
         </g>}
       </g>;
     })}
@@ -47,6 +54,7 @@ function Drawing({ layout, tree, folded, toggle }: MapProps & { layout: MapLayou
 
 type Point = { x: number; y: number };
 type Camera = Point & { scale: number };
+const minReadingScale = .85;
 
 function gesture(points: Map<number, Point>) {
   const [a, b] = points.values();
@@ -54,15 +62,21 @@ function gesture(points: Map<number, Point>) {
     : { ...a, span: 0 };
 }
 
-export function MindMapCanvas({ tree, folded, setFolded, fullscreen, onExport }: MapProps & {
-  setFolded: (next: Set<number>) => void; fullscreen: boolean; onExport: () => void;
+function centerWithin(center: number, start: number, length: number, viewport: number) {
+  if (length <= viewport) return start + length / 2;
+  return Math.max(start + viewport / 2, Math.min(center, start + length - viewport / 2));
+}
+
+export function MindMapCanvas({ tree, opened, setOpened, fullscreen, onExport }: MapProps & {
+  setOpened: (next: Set<string>) => void; fullscreen: boolean; onExport: () => void;
 }) {
   const svg = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ width: 1, height: 1 });
   const [camera, setCamera] = useState<Camera | null>(null);
   const pointers = useRef(new Map<number, Point>());
   const narrow = size.width < 560;
-  const layout = useMemo(() => layoutMap(tree, folded, narrow), [tree, folded, narrow]);
+  const paths = useMemo(() => expandablePaths(tree.branches), [tree]);
+  const layout = useMemo(() => layoutMap(tree, opened, narrow), [tree, opened, narrow]);
   const fit = Math.min(size.width / layout.width, size.height / layout.height, 1.5);
   const view = camera ?? { x: layout.left + layout.width / 2, y: layout.top + layout.height / 2, scale: fit };
   const w = size.width / view.scale, h = size.height / view.scale;
@@ -113,11 +127,34 @@ export function MindMapCanvas({ tree, folded, setFolded, fullscreen, onExport }:
     const after = gesture(points);
     move(before.span && after.span ? after.span / before.span : 1, before, after);
   }
-  function toggle(i: number) {
-    const next = new Set(folded);
-    if (next.has(i)) next.delete(i);
-    else next.add(i);
-    setFolded(next);
+  // 图变大时聚焦刚打开的节点和它的子项，避免每点一次都把整张图缩小。
+  const focusPath = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = focusPath.current;
+    focusPath.current = null;
+    if (!id || fit >= minReadingScale) {
+      setCamera(null);
+      return;
+    }
+    const selected = layout.nodes.filter(n => n.id === id || n.id.startsWith(id + "."));
+    const context = bounds([...selected, ...layout.nodes.filter(n => id.startsWith(n.id + "."))]);
+    const local = context.width * minReadingScale <= size.width && context.height * minReadingScale <= size.height
+      ? context : bounds(selected);
+    const scale = Math.max(minReadingScale, Math.min(1.2, size.width / local.width, size.height / local.height));
+    const y = local.top + (narrow ? Math.min(local.height, size.height / scale) : local.height) / 2;
+    setCamera({
+      x: centerWithin(local.left + local.width / 2, layout.left, layout.width, size.width / scale),
+      y: centerWithin(y, layout.top, layout.height, size.height / scale), scale,
+    });
+  }, [layout, fit, size, narrow]);
+
+  function toggle(id: string) {
+    focusPath.current = id;
+    const next = new Set(opened);
+    if (next.has(id)) {
+      for (const path of next) if (path === id || path.startsWith(id + ".")) next.delete(path);
+    } else next.add(id);
+    setOpened(next);
   }
   return <div className="mind-map-canvas">
     <div className="mind-map-viewport">
@@ -127,7 +164,7 @@ export function MindMapCanvas({ tree, folded, setFolded, fullscreen, onExport }:
         onKeyDown={e => {
           if (e.key === "Escape" && !fullscreen) (e.target as SVGElement).blur();
         }}>
-        <Drawing layout={layout} tree={tree} folded={folded} toggle={toggle} />
+        <Drawing layout={layout} opened={opened} toggle={toggle} />
       </svg>
     </div>
     <div className="mind-map-tools">
@@ -138,10 +175,8 @@ export function MindMapCanvas({ tree, folded, setFolded, fullscreen, onExport }:
         <button type="button" onClick={() => setCamera(null)}>适应窗口</button>
       </div>
       <div>
-        <button type="button" onClick={() => {
-          setCamera(null);
-          setFolded(new Set(folded.size ? [] : tree.branches.map((_, i) => i)));
-        }}>{folded.size ? "全部展开" : "全部收起"}</button>
+        <button type="button" disabled={opened.size === paths.length} onClick={() => setOpened(new Set(paths))}>全部展开</button>
+        <button type="button" disabled={!opened.size} onClick={() => setOpened(new Set())}>全部收起</button>
         <button type="button" className="map-export-action" onClick={onExport}>导出图片</button>
       </div>
     </div>
@@ -167,11 +202,11 @@ async function png(svg: SVGSVGElement) {
   }
 }
 
-export function MindMapExport({ tree, folded, title }: MapProps & { title: string }) {
+export function MindMapExport({ tree, opened, title }: MapProps & { title: string }) {
   const [all, setAll] = useState(true);
   const [preview, setPreview] = useState<{ all: boolean; url: string } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
-  const layout = useMemo(() => layoutMap(tree, all ? new Set() : folded, false), [tree, all, folded]);
+  const layout = useMemo(() => layoutMap(tree, all ? null : opened, false), [tree, all, opened]);
   const { width, height, left, top } = layout;
   // 限制单边和像素总量，长文导图也按比例输出整图。
   const ratio = Math.min(3, 8192 / Math.max(width, height), Math.sqrt(16_777_216 / (width * height)));
@@ -192,7 +227,7 @@ export function MindMapExport({ tree, folded, title }: MapProps & { title: strin
     </div>
     <div hidden>
       <svg ref={svg} width={Math.ceil(width * ratio)} height={Math.ceil(height * ratio)} viewBox={`${left} ${top} ${width} ${height}`}>
-        <Drawing layout={layout} tree={tree} folded={folded} />
+        <Drawing layout={layout} opened={opened} />
       </svg>
     </div>
     {preview?.all !== all ? <p role="status">正在生成预览…</p> : preview.url ? <>

@@ -112,7 +112,8 @@ for (const kind of ["video", "document"] as const) {
       await fullScreen.click();
       const tree = await (await firstTree).json();
       expect(tree).toMatchObject({ topic: expect.any(String), branches: expect.any(Array) });
-      expect(tree.branches[0]).toEqual({ title: "关键概念", points: expect.arrayContaining(["区分条件和结论"]) });
+      expect(tree.branches[0].children[0]).toMatchObject({ title: "概念辨析", sections: expect.arrayContaining([1]),
+        children: expect.arrayContaining([expect.objectContaining({ title: "区分条件和结论" })]) });
       const preview = page.getByRole("dialog", { name: "思维导图", exact: true });
       await loaded(preview);
       expect(await preview.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize()! });
@@ -129,17 +130,36 @@ for (const kind of ["video", "document"] as const) {
       await page.mouse.wheel(0, -100);
       await expect(svg).toHaveAttribute("viewBox", inactive!);
       const branch = overviewMap.getByRole("button", { name: "关键概念", exact: true });
-      await expect(branch).toHaveAttribute("aria-expanded", "true");
-      await branch.click();
       await expect(branch).toHaveAttribute("aria-expanded", "false");
+      await expect(svg).not.toContainText("概念辨析");
+      if (video && test.info().project.name === "desktop-1280") {
+        await overviewMap.screenshot({ path: test.info().outputPath("mind-map-overview.png") });
+      }
+      await branch.click();
+      await expect(branch).toHaveAttribute("aria-expanded", "true");
+      const concept = overviewMap.getByRole("button", { name: "概念辨析", exact: true });
+      await expect(concept).toHaveAttribute("aria-expanded", "false");
       await expect(svg).not.toContainText("区分条件和结论");
+      const dividers = svg.locator(".mind-map-divider");
+      await expect(dividers).toHaveCount(0);
+      await concept.press("Enter");
+      await expect(svg).toContainText("区分条件和结论");
+      await expect(dividers).toHaveCount(1);
+      await expect(svg).not.toContainText("保留上下标与反应条件");
       await toggle.click();
       await expect(svg).toHaveCount(0);
       await toggle.click();
+      await expect(concept).toHaveAttribute("aria-expanded", "true");
+      await branch.click();
       await expect(branch).toHaveAttribute("aria-expanded", "false");
+      await expect(concept).toHaveCount(0);
+      await expect(dividers).toHaveCount(0);
+      await branch.click();
+      await expect(concept).toHaveAttribute("aria-expanded", "false");
       expect(treeRequests).toHaveLength(1);
       await overviewMap.getByRole("button", { name: "全部展开", exact: true }).click();
       await expect(svg).toContainText("区分条件和结论");
+      await expect(svg).toContainText("预留一个空位");
       const lastLine = svg.locator("text").filter({ hasText: "学习笔记要点" }).locator("tspan").last();
       await expect(lastLine).toHaveText(/.+边界$/);
       await expect(svg.locator("tspan").filter({ hasText: "Chatelier" })).toBeVisible();
@@ -179,6 +199,22 @@ for (const kind of ["video", "document"] as const) {
       await overviewMap.getByRole("button", { name: "适应窗口", exact: true }).click();
       await overviewMap.getByRole("button", { name: "全部收起", exact: true }).click();
       await expect(branch).toHaveAttribute("aria-expanded", "false");
+      await expect(svg).not.toContainText("队列");
+      const node = (name: string) => overviewMap.getByRole("button", { name, exact: true });
+      await node("线性结构").click();
+      await expect(svg).toContainText("队列");
+      await expect(svg).not.toContainText("先进先出");
+      await node("队列").click();
+      await expect(svg).toContainText("先进先出");
+      await expect(svg).not.toContainText("预留一个空位");
+      await node("循环队列").click();
+      await expect(svg).toContainText("预留一个空位");
+      await expect(svg).not.toContainText("后进先出");
+      await expect(node("线性结构")).toBeInViewport();
+      await expect(svg.getByText("预留一个空位", { exact: true }).first()).toBeInViewport();
+      if (video && test.info().project.name === "desktop-1280") {
+        await overviewMap.screenshot({ path: test.info().outputPath("mind-map-detail.png") });
+      }
       const title = (await panel.locator(".overview > h3").innerText()).trim();
       await overviewMap.getByRole("button", { name: "导出图片", exact: true }).click();
       const exporting = page.getByRole("dialog", { name: "导出思维导图", exact: true });
@@ -189,6 +225,7 @@ for (const kind of ["video", "document"] as const) {
       await expect(exporting.getByRole("img")).not.toHaveAttribute("src", completePreview!);
       const collapsed = await downloadPNG(page, exporting, title);
       expect(collapsed.equals(complete)).toBe(false);
+      expect(collapsed.readUInt32BE(20)).toBeLessThan(complete.readUInt32BE(20));
       if (video && test.info().project.name === "desktop-1280") {
         await test.info().attach("完整导图", { body: complete, contentType: "image/png" });
         await test.info().attach("折叠导图", { body: collapsed, contentType: "image/png" });
@@ -199,6 +236,7 @@ for (const kind of ["video", "document"] as const) {
       const readingPosition = await page.evaluate(() => window.scrollY);
       await fullScreen.click();
       await loaded(preview);
+      await expect(preview.getByRole("button", { name: "循环队列", exact: true })).toHaveAttribute("aria-expanded", "true");
       await preview.getByRole("button", { name: "全部展开", exact: true }).click();
       if (video && test.info().project.name === "desktop-1280") {
         await page.screenshot({ path: test.info().outputPath("mind-map-fullscreen-desktop.png") });
@@ -217,6 +255,19 @@ for (const kind of ["video", "document"] as const) {
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(overviewMap.locator(".mind-map-viewport")).toHaveCount(0);
       expect(treeRequests).toHaveLength(readsBeforeReload);
+
+      const statusPattern = `**${root}/${latest}`;
+      await page.route(statusPattern, route => route.fulfill({ json: { status: "outdated", map_revision: null, error: null } }));
+      await page.reload();
+      await expect(overviewMap.getByRole("status")).toContainText("旧版导图不支持逐层展开");
+      await expect(fullScreen).toHaveCount(0);
+      await overviewMap.getByRole("button", replace).click();
+      await expect(page.getByRole("dialog", replace)).toBeVisible();
+      await page.keyboard.press("Escape");
+      expect(treeRequests).toHaveLength(readsBeforeReload);
+      await page.unroute(statusPattern);
+      await page.reload();
+      await expect(fullScreen).toBeEnabled();
 
       // 重新生成失败不影响已有导图。
       if (video) await toggle.click();
@@ -284,6 +335,14 @@ for (const kind of ["video", "document"] as const) {
       await view.click();
       await loaded(preview);
       expect(await preview.boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize()! });
+      await expect(preview.getByRole("button", { name: "全部收起", exact: true })).toBeDisabled();
+      for (const name of ["线性结构", "队列", "循环队列"]) {
+        await preview.getByRole("button", { name, exact: true }).click();
+      }
+      await expect(preview.getByText("预留一个空位", { exact: true }).first()).toBeInViewport();
+      if (video && test.info().project.name === "desktop-1280") {
+        await page.screenshot({ path: test.info().outputPath("mind-map-mobile-detail.png") });
+      }
       await preview.getByRole("button", { name: "全部收起", exact: true }).click();
       await expect(preview.getByRole("button", { name: "全部展开", exact: true })).toBeInViewport();
       await preview.getByRole("button", { name: "全部展开", exact: true }).click();
