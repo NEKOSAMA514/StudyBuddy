@@ -58,7 +58,7 @@
 
 视频依据使用真实时间与稳定来源 ID；文档材料块使用 `D` 编号及页、幻灯片、正文块或行范围，生成切片另保存字符偏移。Word 来源不推算页码。请求中的短别名与内部来源通过映射关联，模型不能自行编造原件位置。
 
-视频当前笔记 `format_version` 为 4，文档为 1。正文格式、生成流程、提示词和检查点版本各有职责，不能相互替代；旧不兼容结果不自动转换，材料与原件仍保留。
+详尽视频笔记的 `format_version` 为 6，每章的 `time_ranges` 按视频时间列出一个或多个回看范围，章节按大纲阅读顺序排列。新详尽笔记的 `writing_strategy` 保存首段制定的总体写作方向，多段笔记还在各自的 `segment_guides` 条目中保存本段实际采用的策略。已有 v4 和 v5 视频笔记可继续读取和导出。新详尽任务使用独立的生成和检查点版本。简洁视频笔记沿用 v4，文档笔记沿用 v1。
 
 ## 配置与执行快照
 
@@ -81,11 +81,12 @@
 | 文档图片 | 最多 200 张不同图片，单张及相关合成尺寸受 2,000 万像素限制 | [image_text.py](../backend/app/documents/image_text.py)、[extraction.py](../backend/app/documents/extraction.py) |
 | MinerU 批次与演示文稿 | 每个 PDF 批次或每份 PPT、PPTX 的上限为轻量 20 页／10 MiB、精准 200 页／200 MiB。PDF 按页数和大小分批，原件仍受文档上传上限约束 | [imports.py](../backend/app/documents/imports.py) |
 | 视频画面识别 | 新任务每秒检查文字区域，逐行识别并保留置信度至少 0.90 的结果；历史任务按保存的采样配置恢复 | [recognition/extraction.py](../backend/app/recognition/extraction.py) |
-| 详尽视频分段 | 时间目标 30 分钟，并同时满足实际发送输入预算；前文取有限时间窗口 | [segments.py](../backend/app/videos/segments.py) |
+| 详尽视频大纲 | 清洗材料可放入一次请求时规划整个视频。超出容量时按当前可用预算求最少段数，靠近平均负载的切点优先选材料停顿。续段计入实际前段大纲 | [segments.py](../backend/app/videos/segments.py) |
+| 详尽视频正文 | 按实际请求容量合批完整章节。全局笔记设置中的 `video_body_input_text_limit` 留空时继承 `input_text_limit`，填写时取两者较小值。正文及其材料提取共用这个上限 | [detailed.py](../backend/app/videos/detailed.py)、[budgets.py](../backend/app/analysis/budgets.py) |
 | 模型并发与间隔 | 默认并发 3、发送间隔 3 秒；设置允许 1～4 和 1～60 秒 | [model_settings.py](../backend/app/settings/model_settings.py) |
 | 默认输入预算 | 25,000 个 Python 字符，不是 Token；实际计量包含系统及发送文字，排除材料 JSON 包装和部分定位元数据 | [budgets.py](../backend/app/analysis/budgets.py) |
 
-各 API 组可保存预算。默认输出上限：规划、提取、章节和引文修正各 32,768 Token，概览 16,384，连接测试 1,024；简洁阶段使用章节输出预算。配置值还需符合所用模型接口能力。
+两项输入预算和各阶段输出 Token 上限通过 `/settings/note-style` 与笔记风格一起读取和保存，由所有 API 共用。规划、提取、章节和引文修正默认各 32,768 Token，概览默认 16,384，连接测试默认 1,024。简洁阶段使用章节输出预算。配置值还需符合所用模型接口能力。
 
 输入过大时按流程拆分或压缩发送材料；不能用截掉未覆盖原文来伪造完整结果。文档预检不通过仍可查看已提取材料，提取上限与生成上限不是同一个概念。
 

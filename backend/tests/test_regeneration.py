@@ -6,10 +6,14 @@ from app.errors import AppError
 from .conftest import upload, stored_task_config
 
 
-def test_new_task_regenerates_all_notes_but_reuses_recognition(client, generation):
+def test_new_task_regenerates_all_notes_but_reuses_recognition_and_cleaned_material(client, generation, monkeypatch):
     video_id, first, pipeline, recognizer, calls, _ = generation
     pipeline.run(first)
     old_notes = client.get(f"/api/v1/analyses/{first}").json()
+    folder = pipeline.get_settings().data_dir / "videos" / video_id
+    assert len(list(folder.glob("cleaned-material-*.json"))) == 1
+    monkeypatch.setattr("app.videos.cleaned_material.clean_detailed_evidence",
+                        lambda _: pytest.fail("重新生成应从视频目录复用清洗材料"))
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     assert second != first
     pipeline.run(second)
@@ -45,7 +49,12 @@ def test_regeneration_after_ocr_upgrade_reads_old_notes_and_only_rechecks_frames
                          if session.get(Evidence, identifier).kind == "frame")
         issue = {"id": "C1-I1", "chapter_id": "C1", "kind": "source_issue", "quote": "512",
                  "reason": "旧版引文", "evidence_ids": [old_frame], "critical": False}
-        task.result = {**task.result, "source_issues": [issue]}
+        legacy_chapters = []
+        for chapter in task.result["chapters"]:
+            legacy = dict(chapter)
+            interval, = legacy.pop("time_ranges")
+            legacy_chapters.append({**legacy, **interval})
+        task.result = {**task.result, "format_version": 4, "chapters": legacy_chapters, "source_issues": [issue]}
 
     second = client.post(f"/api/v1/videos/{video_id}/analyses").json()["task_id"]
     pipeline.run(second)

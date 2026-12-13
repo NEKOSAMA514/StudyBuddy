@@ -36,6 +36,53 @@ math_parts = re.compile(
 table_separator = re.compile(r"(?<!\\)\|")
 
 
+def _skip_display_math(state, start, end, silent):
+    """在标题解析时把完整的独立公式当作一个块，即使它紧接上一段。"""
+    pos = state.bMarks[start] + state.tShift[start]
+    if state.level or state.is_code_block(start) or not state.src.startswith(("$$", r"\["), pos):
+        return False
+    match = math_parts.match(state.src, pos, state.eMarks[end - 1])
+    if not match:
+        return False
+    if not silent:
+        state.line = start + 1 + state.src.count("\n", pos, match.end())
+    return True
+
+
+heading_parser = MarkdownIt("commonmark").enable("table")
+heading_parser.block.ruler.before("fence", "display_math", _skip_display_math, {"alt": ["paragraph"]})
+
+
+def normalize_heading_levels(markdown: str, target_level: int) -> str:
+    """将正文最高的顶层标题移到目标级别，保留其他标题的相对深度。"""
+    if not 1 <= target_level <= 6:
+        raise ValueError("target_level must be between 1 and 6")
+    headings = [token for token in heading_parser.parse(markdown) if token.type == "heading_open" and token.level == 0]
+    if not headings:
+        return markdown
+    shift = target_level - min(int(token.tag[1:]) for token in headings)
+    if not shift:
+        return markdown
+
+    # 按 Markdown 的行界限保留原换行符。倒序替换，避免多行下划线标题改变后续位置。
+    lines = re.split(r"(?<=\n)|(?<=\r)(?!\n)", markdown)
+    for token in reversed(headings):
+        start, end = token.map
+        level = min(6, int(token.tag[1:]) + shift)
+        if token.markup.startswith("#"):
+            lines[start] = lines[start].replace(token.markup, "#" * level, 1)
+        elif level <= 2:
+            lines[end - 1] = lines[end - 1].replace(token.markup, "=" if level == 1 else "-")
+        else:
+            title = " ".join(line.strip(" \t\r\n") for line in lines[start:end - 1])
+            # 下划线标题末尾的独立井号是标题文字；转成 ATX 后仍按字面显示。
+            title = re.sub(r"(?<!\S)(#+)$", r"\\\1", title)
+            underline = lines[end - 1]
+            newline = underline[len(underline.rstrip("\r\n")):]
+            lines[start:end] = ["#" * level + " " + title + newline]
+    return "".join(lines)
+
+
 def protect_table_math(row, width):
     def column_count(value):
         cells = table_separator.split(value.strip().lstrip("> \t"))

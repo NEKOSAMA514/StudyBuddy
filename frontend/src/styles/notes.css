@@ -327,6 +327,12 @@
   margin-left: 8px;
 }
 
+.note-time-ranges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* 展开的原始依据与引用按钮 */
 .citation-table {
   max-height: 340px;

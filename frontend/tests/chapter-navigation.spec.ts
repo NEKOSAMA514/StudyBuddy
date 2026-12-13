@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { readEmptyMindMap, taskResponse } from "./support/taskContract";
+import type { Result } from "../src/types";
 
 function chapters(count: number, prefix = "章节") {
   return Array.from({ length: count }, (_, index) => ({
@@ -11,8 +12,8 @@ function chapters(count: number, prefix = "章节") {
   }));
 }
 
-async function workspace(page: Page, count = 5, running = false) {
-  const result = (size: number, prefix?: string) => ({ format_version: 4, title: "章节导航测试", tags: [],
+async function workspace(page: Page, count = 5, running = false, latestNotes?: Partial<Result>) {
+  const result = (size: number, prefix?: string): Result => ({ format_version: 4, title: "章节导航测试", tags: [],
     overview_paragraphs: ["本笔记用于测试章节导航。"], chapters: chapters(size, prefix),
     source_issues: [], evidence_ids: ["speech-1"], model: "fake", prompt_version: "fake", basis: [], coverage_note: "" });
   const task = (id: string, date: string, video = "first") => ({ id, video_id: video,
@@ -22,7 +23,7 @@ async function workspace(page: Page, count = 5, running = false) {
     current: task("latest", "2026-10-20T00:00:00Z"),
     old: task("previous", "2026-10-19T00:00:00Z"),
     other: task("other", "2026-10-20T00:00:00Z", "second"),
-    results: { latest: result(count), previous: result(3, "旧章"), other: result(2, "另一个视频") },
+    results: { latest: { ...result(count), ...latestNotes }, previous: result(3, "旧章"), other: result(2, "另一个视频") },
   };
   if (!count) Object.assign(state.current, { notes_state: "none", config: { outline_preview: "只有材料导览，暂无章节正文。" } });
   if (running) Object.assign(state.current, { status: "running", stage: "segments", notes_state: "partial" });
@@ -91,6 +92,44 @@ test("点击章节跳转且不改变视频位置，手动滚动长章节更新�
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await expect(nav).toHaveCount(0);
 });
+
+for (const version of [5, 6] as const) {
+  test(`v${version} 章节预览和回看分别显示相隔的时间范围`, async ({ page }) => {
+    const [first, second] = chapters(2);
+    await workspace(page, 2, false, { format_version: version, chapters: [{
+      chapter_id: first.chapter_id, title: first.title, markdown: first.markdown, evidence_ids: first.evidence_ids,
+      timestamp_basis: version === 6 ? "frame" : undefined,
+      time_ranges: [
+        { start_seconds: 5, end_seconds: 12, ...(version === 5 ? { timestamp_basis: "frame" } : {}) },
+        { start_seconds: 37, end_seconds: 46, ...(version === 5 ? { timestamp_basis: "speech" } : {}) },
+      ],
+    }, second], source_issues: version === 5 ? [{
+      id: "I1", chapter_id: "C1", kind: "source_issue", quote: null, reason: "用词存疑。", evidence_ids: ["speech-1"],
+      critical: false, time_ranges: [{ start_seconds: 7, end_seconds: 8, timestamp_basis: "frame" },
+        { start_seconds: 39, end_seconds: 40, timestamp_basis: "speech" }],
+    }] : [] });
+    await scrollTo(page, "#video-notes");
+    await page.getByRole("button", { name: "跳转到第 1 章：章节1", exact: true }).hover();
+    await expect(page.getByRole("tooltip")).toContainText("00:05–00:12、00:37–00:46");
+
+    const video = page.locator("video");
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0);
+    const buttons = page.locator("#note-block-C1 .note-time-ranges button");
+    await expect(buttons).toHaveText(["00:05–00:12 画面采样", `00:37–00:46${version === 6 ? " 画面采样" : ""}`]);
+    await buttons.nth(0).click();
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(5);
+    await buttons.nth(1).click();
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(37);
+    if (version === 5) {
+      const issues = page.getByRole("complementary", { name: "存疑部分" });
+      await issues.getByText("存疑部分：", { exact: true }).click();
+      const issueButtons = issues.locator(".note-time-ranges button");
+      await expect(issueButtons).toHaveText(["00:07–00:08 画面采样", "00:39–00:40"]);
+      await issueButtons.nth(1).click();
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBe(39);
+    }
+  });
+}
 
 test("键盘跳转尊重减少动态效果设置，预览与焦点关联", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });

@@ -1,7 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { readEmptyMindMap, taskResponse } from "./support/taskContract";
-import { modelBudgets } from "./support/modelContract";
 import { settingsRead } from "./support/settings";
 
 test.beforeAll(async ({ request }) => {
@@ -45,7 +44,7 @@ async function reader(page: Page, kind: "video" | "document", failures = { notes
     else if (path.endsWith("/evidence")) json = [];
     else if (path.endsWith("/playback")) json = { status: "unprepared", direct: true, original_url: `/api/v1/videos/${id}/content`, mime_type: "video/mp4", error: null };
     else if (path.endsWith("/content")) json = { units: [{ id: "D1", label: "原文 1", locator: {}, format: "markdown", text: result.chapters[0].markdown }], total: 1, offset: 0 };
-    else if (path.endsWith("/settings/model/profiles")) json = { active_id: "default", profiles: [{ ...modelBudgets, id: "default", name: "测试", model: "fake", base_url: "https://test.invalid", has_token: true, stream: true, json_mode: false, section_concurrency: 3, request_interval_seconds: 3 }] };
+    else if (path.endsWith("/settings/model/profiles")) json = { active_id: "default", profiles: [{ id: "default", name: "测试", model: "fake", base_url: "https://test.invalid", has_token: true, stream: true, json_mode: false, section_concurrency: 3, request_interval_seconds: 3 }] };
     else if (await settingsRead(route)) return;
     else throw new Error(`Unexpected request: ${path}`);
     await route.fulfill({ json });

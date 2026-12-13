@@ -4,6 +4,9 @@ import json
 from app.videos.model import ModelClient
 
 
+WRITING_STRATEGY = "围绕各主题的问题组织内容，并保留原文条件与解释。"
+
+
 def run_model(model, method, *args, **kwargs):
     async def call():
         async with model:
@@ -22,8 +25,8 @@ def outline_payload(items):
 
 
 def outline_result(identifier):
-    return {"content_type": CONTENT_TYPES["课程或教材"], "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"],
-                           "start_anchor_id": identifier}], "video_summary": identifier}
+    return {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"],
+                           "writing_mode": "知识讲解", "start_anchor_ids": [identifier]}], "video_summary": identifier}
 
 
 def model_content(value):
@@ -83,8 +86,8 @@ class FakeModel(ModelClient):
             else:
                 value["markdown"] = f"## 核心概念 [来源](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
         elif operation == "outline":
-            value = {"content_type": payload.get("content_type", CONTENT_TYPES["课程或教材"]), "chapters": [{"title": "慢启动", "core_question": "拥塞窗口如何增长？",
-                     "topics": ["拥塞窗口增长"], "start_anchor_id": (payload["anchors"] or [{"id": "unused"}])[0]["id"]}],
+            value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "慢启动", "core_question": "拥塞窗口如何增长？",
+                     "topics": ["拥塞窗口增长"], "writing_mode": "知识讲解", "start_anchor_ids": [(payload["anchors"] or [{"id": "unused"}])[0]["id"]]}],
                      "video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。"}
         elif operation == "extract":
             chapter = payload["chapter"]

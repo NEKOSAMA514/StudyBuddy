@@ -12,6 +12,7 @@ from app.video_download.subtitles import SUBTITLE_KINDS, content_digest, subtitl
 from app.videos.preview import analysis_preview
 from app.videos.transcripts import with_ocr_speech
 from app.videos.detailed import DetailedVideoGeneration
+from app.videos.cleaned_material import detailed_material
 from app.videos.concise import ConciseVideoGeneration
 from .conftest import upload
 from .fakes import FakeModel
@@ -33,7 +34,7 @@ def caches(folder, video, config, speech=None):
     return evidence
 
 
-@pytest.mark.parametrize("style,limit,expected", [("concise", 25000, 1), ("detailed", 25000, 2), ("concise", 5500, None)])
+@pytest.mark.parametrize("style,limit,expected", [("concise", 25000, 1), ("detailed", 25000, 1), ("concise", 5500, None)])
 def test_preview_matches_actual_generation_and_is_read_only(tmp_path, style, limit, expected):
     settings = Settings(note_style=style, llm_input_text_limit=limit, summary_prompt="解释适用条件")
     video = SimpleNamespace(id="preview", filename="课程.mp4", duration=3601, audio_codec="aac" if limit == 5500 else None)
@@ -110,7 +111,42 @@ def test_speech_uses_only_valid_timestamps(tmp_path):
     assert analysis_preview(video, tmp_path, config, settings)["character_count"] == expected
 
 
-def test_preview_api_is_read_only_validates_options_and_recomputes_profile(client, app, video_file):
+def test_detailed_preview_and_generation_share_cleaned_material(tmp_path, monkeypatch):
+    settings = Settings(note_style="detailed")
+    video = SimpleNamespace(id="preview", filename="配置.mp4", duration=12, audio_codec="aac")
+    config = extraction_config(settings)
+    caption = "这里介绍课程使用的缓存配置。"
+    speech = [{"text": caption, "start_seconds": 0., "end_seconds": 8.}]
+    evidence = caches(tmp_path, video, config, speech)[:1]
+    bound = with_ocr_speech(config, speech)
+    signature = ocr_cache_signature(bound)
+    rows = [{"text": text, "start_seconds": float(i), "end_seconds": float(i), "confidence": 95}
+            for i, text in enumerate((caption, caption + "\nTTL = 300 秒", caption + "\nTTL = 300 秒"), 1)]
+    cache = line_ocr_cache_path(tmp_path, signature)
+    cache.write_text(json.dumps(rows), "utf-8")
+    evidence.extend(line_ocr_evidence(rows, video.id, extraction_signature(bound), signature))
+
+    info = analysis_preview(video, tmp_path, config, settings)
+    assert info == {"character_count": len(caption + "TTL = 300 秒"), "estimated_segments": 1, "reason": None}
+    assert not list(tmp_path.glob("cleaned-material-*.json"))
+    material = detailed_material(tmp_path, evidence, persist=True)
+    assert [(row["id"], row["text"]) for row in material] == [
+        (evidence[0]["id"], caption), (evidence[2]["id"], "TTL = 300 秒")]
+    with monkeypatch.context() as patch:
+        patch.setattr("app.videos.cleaned_material.clean_detailed_evidence", lambda _: pytest.fail("预览应命中缓存"))
+        assert analysis_preview(video, tmp_path, config, settings) == info
+    assert json.loads(cache.read_text("utf-8")) == rows
+
+    saved, = tmp_path.glob("cleaned-material-*.json")
+    saved.write_text("{", "utf-8")
+    assert detailed_material(tmp_path, evidence, persist=True) == material
+    assert json.loads(saved.read_text("utf-8"))["materials"] == material
+    updated = [{**evidence[0], "text": "这里没有讲到屏幕的内容。"}, *evidence[1:]]
+    assert detailed_material(tmp_path, updated, persist=True)[1]["text"] == caption
+    assert len(list(tmp_path.glob("cleaned-material-*.json"))) == 2
+
+
+def test_preview_api_is_read_only_and_uses_global_input_budget(client, app, video_file):
     video = upload(client, video_file)
     url = f'/api/v1/videos/{video["id"]}/analysis-preview'
     assert client.get(url).json()["character_count"] is None
@@ -126,8 +162,10 @@ def test_preview_api_is_read_only_validates_options_and_recomputes_profile(clien
     assert client.get(url, params={"llm_profile_id": "default", "model": "other"}).status_code == 422
     assert client.get(url, params={"llm_profile_id": "missing"}).status_code == 404
     assert client.get('/api/v1/videos/missing/analysis-preview').status_code == 404
-    profile = client.post('/api/v1/settings/model/profiles', json={"name": "tiny", "input_text_limit": 20}).json()["profiles"][-1]
+    profile = client.post('/api/v1/settings/model/profiles', json={"name": "另一组连接"}).json()["profiles"][-1]
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "input_text_limit": 20}).status_code == 200
     limited = client.get(url, params={"llm_profile_id": profile["id"], "note_style": "concise"}).json()
+    assert limited == client.get(url, params={"note_style": "concise"}).json()
     assert limited["character_count"] == response.json()["character_count"]
     assert limited["estimated_segments"] is None and limited["reason"]
     with app.state.sessions() as session:

@@ -2,7 +2,6 @@ import { settingsRead } from "./support/settings";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test, expect, type Page, type Route } from "@playwright/test";
-import { modelBudgets } from "./support/modelContract";
 
 function gate() {
   let release!: () => void;
@@ -11,7 +10,7 @@ function gate() {
 }
 
 async function settingsAPI(page: Page) {
-  const profile = { ...modelBudgets, id: "default", name: "测试连接", base_url: "https://test.invalid/v1", model: "test-model",
+  const profile = { id: "default", name: "测试连接", base_url: "https://test.invalid/v1", model: "test-model",
     has_token: true, stream: true, json_mode: false, section_concurrency: 3, request_interval_seconds: 3 };
   const catalog = { settings: { asr_option: "paraformer", ocr_option: "rapidocr", language: "zh" },
     active_download: null as string | null,
@@ -198,6 +197,27 @@ test("设置保存失败只显示错误通知", async ({ page }) => {
   await page.getByRole("button", { name: "保存代理设置" }).click();
   await expect(page.locator(".error-notification")).toContainText("设置保存失败");
   await expect(page.locator(".error-notification.success")).toHaveCount(0);
+});
+
+test("旧后端缺少输出预算时仍可打开和保存笔记风格", async ({ page }) => {
+  await settingsAPI(page);
+  const legacy = { note_style: "detailed", summary_prompt: "保留例子", input_text_limit: 18000, video_body_input_text_limit: 9000 };
+  await page.route("**/settings/note-style", route => route.request().method() === "GET"
+    ? route.fulfill({ json: legacy }) : route.fallback());
+  await page.goto("/#settings");
+  await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
+  const prompt = page.getByLabel("笔记补充要求（选填）");
+  await expect(prompt).toHaveValue(legacy.summary_prompt);
+  await page.getByText("高级生成设置", { exact: true }).click();
+  const input = page.getByLabel("大纲规划预算（字符）", { exact: true });
+  await expect(input).toHaveValue("18000");
+  await expect(page.getByText(/重启 StudyBuddy 后端/)).toBeVisible();
+  await expect(page.getByRole("group", { name: "各阶段输出上限（Token）" })).toHaveCount(0);
+  await input.fill("20000");
+  const write = page.waitForRequest(r => r.method() === "PUT" && r.url().endsWith("/settings/note-style"));
+  await page.getByRole("button", { name: "保存笔记风格", exact: true }).click();
+  expect((await write).postDataJSON()).toEqual({ ...legacy, input_text_limit: 20000 });
+  await expect(page.locator(".error-notification.success")).toBeVisible();
 });
 
 test("笔记风格保存保留设置且成功通知不依赖健康接口返回", async ({ page }) => {

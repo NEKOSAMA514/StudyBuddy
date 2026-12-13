@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+from dataclasses import replace
 from io import BytesIO
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -46,8 +47,8 @@ def store_note(app, kind, task_id, day, *, long=False, complete=True):
 def model_api(app, monkeypatch):
     current = app.state.current_settings
     profile = ProfileInput(name="导图测试配置", model="test/mind-map", base_url="https://mind-map.invalid/v1",
-                           token="isolated-map-token", stream=False, input_text_limit=2400)
-    saved = edit(current.read(), profile)
+                           token="isolated-map-token", stream=False)
+    saved = edit(replace(current.read(), llm_input_text_limit=2400), profile)
     current.replace(saved)
     fake = SimpleNamespace(profile_id=saved.llm_profiles[-1]["id"], calls=[], answers=[], release=threading.Event(),
                            invalid=False, topic="关系图")

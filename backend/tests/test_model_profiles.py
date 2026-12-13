@@ -105,7 +105,7 @@ def test_bailian_profile_preserves_non_thinking_request_rules(client, app, monke
     assert calls[0][1]["headers"]["Authorization"] == "Bearer fake-gateway-key"
 
 
-def test_migrate_legacy_without_writing_until_edit_and_preserve_all_configs(client, app, tmp_path):
+def test_read_profile_list_does_not_rewrite_and_profile_edits_preserve_configs(client, app, tmp_path):
     client.put("/api/v1/settings/model", json={"token": "fake-legacy", "model": "old-model", "section_concurrency": 2})
     client.put("/api/v1/settings/note-style", json={"summary_prompt": "保留原偏好"})
     path = app.state.pipeline.get_settings().data_dir / "_private/model-settings.json"

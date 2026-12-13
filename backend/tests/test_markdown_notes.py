@@ -162,7 +162,7 @@ def test_txt_and_markdown_download_read_the_same_saved_body(client, app, video_f
     with app.state.sessions.begin() as session:
         task = session.get(Task, task_id)
         result = json.loads(json.dumps(task.result))
-        assert result["format_version"] == FORMAT_VERSION == 4
+        assert result["format_version"] == FORMAT_VERSION == 6
         result["chapters"][0]["markdown"] = body
         result["source_issues"].append({"id": "I1", "chapter_id": "C1", "kind": "source_issue", "quote": "TCP",
             "reason": "名称存疑", "evidence_ids": result["chapters"][0]["evidence_ids"]})
@@ -178,11 +178,11 @@ def test_txt_and_markdown_download_read_the_same_saved_body(client, app, video_f
     notes = client.get(f"/api/v1/analyses/{task_id}").json()
     assert notes["chapters"][0]["markdown"] == normalized
     issue = notes["source_issues"][0]
-    assert (issue["start_seconds"], issue["end_seconds"]) == (0, 1)
+    assert (issue["start_seconds"], issue["end_seconds"]) == (0, 0)
     assert normalized in markdown.text and "## 存疑部分" in markdown.text
     assert markdown_text(normalized) in text.text and text.text == explicit_text.text
-    assert "原文：TCP\n存疑原因：名称存疑\n00:00 - 00:01\n" in text.text.split("存疑部分：")[1]
-    assert "原文：TCP\n\n存疑原因：名称存疑\n\n00:00 - 00:01\n" in markdown.text.split("## 存疑部分")[1]
+    assert "原文：TCP\n存疑原因：名称存疑\n00:00 - 00:00\n" in text.text.split("存疑部分：")[1]
+    assert "原文：TCP\n\n存疑原因：名称存疑\n\n00:00 - 00:00\n" in markdown.text.split("## 存疑部分")[1]
     assert client.get(f"/api/v1/analyses/{task_id}/notes?format=html").status_code == 422
     with app.state.sessions() as session:
         assert session.get(Task, task_id).result == result

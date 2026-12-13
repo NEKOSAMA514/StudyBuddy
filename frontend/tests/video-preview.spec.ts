@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 
 test.beforeEach(async ({ request }) => {
   expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
-  await request.put("/api/v1/settings/model", { data: { token: "fake-preview", input_text_limit: 25000 } });
-  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "" } });
+  await request.put("/api/v1/settings/model", { data: { token: "fake-preview" } });
+  await request.put("/api/v1/settings/note-style", { data: { note_style: "detailed", summary_prompt: "", input_text_limit: 25000 } });
 });
 
 async function upload(page: Page, suffix: string) {
@@ -49,7 +49,7 @@ test("未识别提示、已有材料字符与段数，打开预估不创建任�
 test("切换风格和API重新估算，迟到响应不覆盖新选择，失败不阻止提交", async ({ page }) => {
   const video = await upload(page, "race");
   const created = await (await page.request.post("/api/v1/settings/model/profiles", { data: {
-    name: "预估小预算", token: "fake-preview-small", input_text_limit: 5500,
+    name: "另一连接", token: "fake-preview-second",
   } })).json();
   const profile = created.profiles.at(-1);
   let release!: () => void;
@@ -61,8 +61,6 @@ test("切换风格和API重新估算，迟到响应不覆盖新选择，失败�
       first = false;
       await held;
       await route.fulfill({ json: { character_count: 111, estimated_segments: 9, reason: null } }).catch(() => {});
-    } else if (params.get("llm_profile_id") === profile.id) {
-      await route.fulfill({ json: { character_count: 20000, estimated_segments: 5, reason: null } });
     } else {
       await route.fulfill({ json: { character_count: 20000, estimated_segments: 2, reason: null } });
     }
@@ -72,8 +70,10 @@ test("切换风格和API重新估算，迟到响应不覆盖新选择，失败�
   await dialog.getByLabel("笔记风格").selectOption("concise");
   await expect(dialog.locator(".video-analysis-preview")).toContainText("20,000 字符 · 预计 2 段");
   release();
+  const reloaded = page.waitForResponse(r => r.url().includes("/analysis-preview?") && new URL(r.url()).searchParams.get("llm_profile_id") === profile.id);
   await dialog.getByLabel("API 配置").selectOption(profile.id);
-  await expect(dialog.locator(".video-analysis-preview")).toContainText("20,000 字符 · 预计 5 段");
+  await reloaded;
+  await expect(dialog.locator(".video-analysis-preview")).toContainText("20,000 字符 · 预计 2 段");
   await expect(dialog.locator(".video-analysis-preview")).not.toContainText("111 字符");
   await page.unroute(`**/videos/${video.id}/analysis-preview?*`);
   await page.route(`**/videos/${video.id}/analysis-preview?*`, route => route.fulfill({ status: 503, json: { message: "预估读取失败" } }));

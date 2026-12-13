@@ -7,8 +7,8 @@ from ..analysis.concise_material import plan_segments, validate_coverage, valida
 from ..analysis.markdown import validate_markdown
 from ..analysis.schemas import ConciseNote
 from ..errors import AppError, TaskPaused
-from .schemas import FORMAT_VERSION
-from .versions import PROMPT_VERSION, digest
+from .schemas import LEGACY_FORMAT_VERSION
+from .versions import CONCISE_PROMPT_VERSION, digest
 from .timestamps import render_timestamps
 
 
@@ -75,13 +75,13 @@ class ConciseVideoGeneration:
         self.sources = sorted([s for s in evidence if s["text"].strip()], key=lambda s: (s["start_seconds"], s["end_seconds"], s["id"]))
         self.duration, self.publish, self.title = duration, publish, video_title
         self.build = lambda primary, context: payload_for(video_title, primary, context)
-        self.key = digest({"source": self.sources, "title": video_title, "style": "concise", "prompt": PROMPT_VERSION,
+        self.key = digest({"source": self.sources, "title": video_title, "style": "concise", "prompt": CONCISE_PROMPT_VERSION,
             "input_format": "id-kind-text-nearby-speech-v3",
             "model": settings.llm_model, "base": settings.llm_base_url, "profile": settings.llm_profile_id,
             "provider": settings.llm_provider, "stream": settings.llm_stream, "json": settings.llm_json_mode,
             "summary_prompt": settings.summary_prompt, "input_limit": settings.llm_input_text_limit,
             "outputs": settings.llm_output_tokens})
-        self.path = lambda operation, key: checkpoint_path(folder, task_id, FORMAT_VERSION, operation, digest([self.key, key]))
+        self.path = lambda operation, key: checkpoint_path(folder, task_id, LEGACY_FORMAT_VERSION, operation, digest([self.key, key]))
         self.limit = settings.llm_input_text_limit
 
     def check(self):
@@ -141,7 +141,7 @@ class ConciseVideoGeneration:
                 "start_seconds": min(i["start_seconds"] for i in items), "end_seconds": max(i["end_seconds"] for i in items),
                 "timestamp_basis": "speech" if any(i["kind"] == "speech" for i in items) else "frame"})
             index, _ = validate_coverage(self.sources, segments[:number])
-            result = {"format_version": FORMAT_VERSION, "note_style": "concise", "content_type": content_type,
+            result = {"format_version": LEGACY_FORMAT_VERSION, "note_style": "concise", "content_type": content_type,
                 "title": value["title"] if len(segments) == 1 else self.title, "tags": [], "overview_paragraphs": [],
                 "source_issues": [], "segment_guides": [], "chapters": list(chapters), "complete": number == len(segments),
                 "completed_segments": number, "total_segments": len(segments), "generation_key": self.key,

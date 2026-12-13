@@ -35,6 +35,7 @@ class Settings:
     llm_section_concurrency: int = int(os.getenv("LLM_SECTION_CONCURRENCY", "3"))
     llm_request_interval_seconds: int = 3
     llm_input_text_limit: int = DEFAULT_INPUT_TEXT_LIMIT
+    llm_video_body_input_text_limit: int | None = None
     note_style: str = "detailed"
     llm_output_tokens: dict = field(default_factory=lambda: dict(OUTPUT_TOKENS))
     summary_prompt: str = DEFAULT_SUMMARY_PROMPT
@@ -48,6 +49,9 @@ class Settings:
     def prepare(self):
         if self.llm_input_text_limit <= 0:
             raise ValueError("模型输入预算必须为正")
+        body_limit = self.llm_video_body_input_text_limit
+        if body_limit is not None and (type(body_limit) is not int or body_limit <= 0):
+            raise ValueError("详尽视频正文输入预算必须为正整数")
         if self.note_style not in {"concise", "detailed"}:
             raise ValueError("不支持的笔记风格")
         if set(self.llm_output_tokens) != set(OUTPUT_TOKENS) or any(

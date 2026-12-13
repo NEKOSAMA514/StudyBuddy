@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 
+from app.analysis.budgets import OUTPUT_TOKENS
 from app.analysis.worker import Worker
 from app.db import Task
 from app.settings import settings_service as settings_module
@@ -232,6 +233,7 @@ def test_stopping_unstarted_worker_is_safe_and_repeatable(app):
 @pytest.mark.parametrize("first_kind", ["network", "style"])
 def test_concurrent_profile_edit_preserves_other_settings_and_saved_files(app, monkeypatch, first_kind):
     service = app.state.settings_service
+    output = {**OUTPUT_TOKENS, "chapters": 12345}
     entered, release, attempted = threading.Event(), threading.Event(), threading.Event()
     underlying = threading.Lock()
     class ObservedLock:
@@ -259,7 +261,9 @@ def test_concurrent_profile_edit_preserves_other_settings_and_saved_files(app, m
     def first():
         if first_kind == "network":
             return asyncio.run(service.update_network_settings(NetworkSettingsInput(enabled=True, url="http://127.0.0.1:7890")))
-        return asyncio.run(service.update_note_style(NoteStyleInput(summary_prompt="保留条件", note_style="concise")))
+        return asyncio.run(service.update_note_style(NoteStyleInput(
+            summary_prompt="保留条件", note_style="concise", input_text_limit=18000,
+            video_body_input_text_limit=10000, output_tokens=output)))
     with ThreadPoolExecutor(2) as executor:
         one = executor.submit(first)
         assert entered.wait(5)
@@ -270,24 +274,27 @@ def test_concurrent_profile_edit_preserves_other_settings_and_saved_files(app, m
             release.set()
         one.result(5)
         two.result(5)
-    loaded = settings_module.load_application_settings(replace(service.current, llm_profiles=(), llm_profile_id=""))
+    loaded = settings_module.load_application_settings(replace(service.current, llm_profiles=(), llm_profile_id="",
+        llm_input_text_limit=25000, llm_video_body_input_text_limit=None, llm_output_tokens=OUTPUT_TOKENS))
     for settings in (service.current, loaded):
         assert settings.llm_model == "profile-model"
         if first_kind == "network":
             assert settings.video_proxy_enabled and settings.video_proxy_url == "http://127.0.0.1:7890"
         else:
             assert settings.note_style == "concise" and settings.summary_prompt == "保留条件"
+            assert settings.llm_input_text_limit == 18000 and settings.llm_video_body_input_text_limit == 10000
+            assert settings.llm_output_tokens == output
 
 
 @pytest.mark.parametrize("operation", ["write", "replace"])
-@pytest.mark.parametrize("area", ["model", "network"])
+@pytest.mark.parametrize("area", ["model", "note-style", "network"])
 def test_settings_failure_does_not_publish_and_releases_commit_lock(app, monkeypatch, operation, area):
     from pathlib import Path
     import os
     service = app.state.settings_service
     previous = service.current
     proxy = effective_proxy(app.state.video_downloads.get_settings())
-    name = "model-settings" if area == "model" else "network-settings"
+    name = "network-settings" if area == "network" else "model-settings"
     def fail(*args, **kwargs):
         raise OSError("simulated settings failure")
     target = os if operation == "write" else Path
@@ -300,9 +307,11 @@ def test_settings_failure_does_not_publish_and_releases_commit_lock(app, monkeyp
                 return fail()
             return original(source, *args, **kwargs)
         patch.setattr(target, attribute, guarded)
-        with pytest.raises(OSError, match="private_write_failed" if area == "model" else "simulated settings failure"):
+        with pytest.raises(OSError, match="simulated settings failure" if area == "network" else "private_write_failed"):
             if area == "model":
                 asyncio.run(service.update_model_settings(ModelSettingsInput(model="changed")))
+            elif area == "note-style":
+                asyncio.run(service.update_note_style(NoteStyleInput(summary_prompt="", input_text_limit=18000)))
             else:
                 asyncio.run(service.update_network_settings(NetworkSettingsInput(enabled=True, url="http://127.0.0.1:7890")))
     assert service.current is previous and app.state.pipeline.get_settings() is previous

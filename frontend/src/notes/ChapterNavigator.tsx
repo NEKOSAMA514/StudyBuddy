@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import { clock } from "../util/time";
+import type { NoteTimeLocation } from "../types";
+import { clock, noteTimeRanges } from "../util/time";
 
-type NavigableChapter = { chapter_id: string; title: string; start_seconds?: number; end_seconds?: number; source_label?: string };
+type NavigableChapter = NoteTimeLocation & { chapter_id: string; title: string; source_label?: string };
 
 // 按阅读位置高亮章节导航，悬停或键盘聚焦预览，点击后定位正文。
 export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-block" }: {
@@ -79,6 +80,8 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
   if (chapters.length < 2 || !visible) return null;
   const index = chapters.findIndex(chapter => chapter.chapter_id === preview?.id);
   const chapter = chapters[index];
+  const location = chapter && (noteTimeRanges(chapter).map(range =>
+    `${clock(range.start_seconds)}–${clock(range.end_seconds)}`).join("、") || chapter.source_label);
   return <nav className="chapter-navigator" aria-label="笔记章节导航"
     onPointerEnter={() => { pointerInside.current = true; }}
     onPointerLeave={() => {
@@ -103,10 +106,7 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
     {chapter && preview && <div id={previewId} role="tooltip" className="chapter-preview"
       style={{ top: `clamp(8px, ${preview.top - 40}px, calc(100dvh - 100px))` }}>
       <strong>第 {index + 1} 章 · {chapter.title}</strong>
-      {typeof chapter.start_seconds === "number" && typeof chapter.end_seconds === "number" &&
-        Number.isFinite(chapter.start_seconds) && Number.isFinite(chapter.end_seconds)
-        ? <span>{clock(chapter.start_seconds)}–{clock(chapter.end_seconds)}</span>
-        : chapter.source_label && <span>{chapter.source_label}</span>}
+      {location && <span>{location}</span>}
     </div>}
   </nav>;
 }
