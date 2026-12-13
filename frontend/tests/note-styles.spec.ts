@@ -169,7 +169,7 @@ test("风格默认值与补充要求可保存，简洁模式也可设置各阶�
   await page.getByRole("button", { name: "清空补充要求", exact: true }).click();
   await expect(page.getByLabel("默认笔记风格")).toHaveValue("concise");
   const save = page.getByRole("button", { name: "保存笔记风格", exact: true });
-  await expect(save).toHaveAccessibleDescription("保存后用于新任务。已有资料需重新生成笔记才会应用。");
+  await expect(save).toHaveAccessibleDescription("笔记风格和补充要求在下次生成笔记时生效。调整思维导图上限后，可直接重试导图。");
   await save.click();
   await expect.poll(async () => (await (await request.get("/api/v1/settings/note-style")).json()).note_style).toBe("concise");
   await screenshots(page, "style");
@@ -186,7 +186,8 @@ test("风格默认值与补充要求可保存，简洁模式也可设置各阶�
   await expect(generation.getByLabel("正文合批预算（字符）", { exact: true })).toHaveCount(0);
   await expect(generation.getByRole("spinbutton").nth(1)).toHaveAccessibleName("章节规划输出上限");
   const outputBudget = generation.getByRole("group", { name: "各阶段输出上限（Token）", exact: true });
-  await expect(outputBudget.getByRole("spinbutton")).toHaveCount(6);
+  await expect(outputBudget.getByRole("spinbutton")).toHaveCount(7);
+  await expect(outputBudget.getByLabel("思维导图输出上限", { exact: true })).toHaveValue("32768");
   const overviewOutput = outputBudget.getByLabel("整体概览输出上限", { exact: true });
   await inputBudget.fill("18000");
   await overviewOutput.fill("8000");

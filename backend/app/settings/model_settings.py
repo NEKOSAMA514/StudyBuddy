@@ -18,6 +18,7 @@ class OutputTokensInput(BaseModel):
     chapters: int = Field(default=OUTPUT_TOKENS["chapters"], ge=1, strict=True)
     overview: int = Field(default=OUTPUT_TOKENS["overview"], ge=1, strict=True)
     issue_quotes: int = Field(default=OUTPUT_TOKENS["issue_quotes"], ge=1, strict=True)
+    mind_map: int = Field(default=OUTPUT_TOKENS["mind_map"], ge=1, strict=True)
     connection_test: int = Field(default=OUTPUT_TOKENS["connection_test"], ge=1, strict=True)
 
 

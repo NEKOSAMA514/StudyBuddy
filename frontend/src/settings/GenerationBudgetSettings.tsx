@@ -4,7 +4,7 @@ import type { NoteStyle } from "../types";
 const defaultInputLimit = 25000;
 const outputStages = [
   ["outline", "章节规划"], ["extract", "信息提取"], ["chapters", "正文生成（详尽／简洁）"],
-  ["overview", "整体概览"], ["issue_quotes", "存疑引文修正"], ["connection_test", "连接测试"],
+  ["overview", "整体概览"], ["issue_quotes", "存疑引文修正"], ["mind_map", "思维导图"], ["connection_test", "连接测试"],
 ] as const;
 
 export type GenerationBudgetDraft = {
@@ -40,7 +40,7 @@ export function GenerationBudgetSettings({ noteStyle, budgets, busy, onChange }:
         value={outputTokens[key]} onChange={e => onChange({ output_tokens: {
           ...outputTokens, [key]: e.target.value === "" ? "" : Number(e.target.value),
         } })} /></label>)}
-      <small>这是单次请求的最大输出量，不是目标篇幅；请按模型支持范围填写。保存后用于新任务，继续／重试沿用原任务参数。</small>
+      <small>请按模型支持范围填写单次请求的最大输出量。笔记继续或重试时沿用原任务参数。每次生成或重试思维导图都使用最新保存的上限。</small>
     </fieldset> : <p className="settings-help">请重启 StudyBuddy 后端，再重新打开「笔记风格」以设置各阶段输出上限。</p>}
   </details>;
 }

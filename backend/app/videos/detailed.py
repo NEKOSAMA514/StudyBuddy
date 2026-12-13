@@ -16,7 +16,7 @@ from ..util.json_io import atomic_json
 from ..analysis.activity import emit
 from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
-from ..analysis.budgets import OUTPUT_TOKENS, video_body_limit, video_request_limit
+from ..analysis.budgets import NOTE_OUTPUT_TOKENS, note_output_tokens, video_body_limit, video_request_limit
 from ..analysis.markdown import normalize_heading_levels, validate_markdown
 from .model_input import (chapter_material_groups, find_source_quote, outline_source_aliases, pack_chapter_material,
                           quote_source_text, split_chapter_context)
@@ -115,8 +115,9 @@ class DetailedVideoGeneration:
                        "source": digest(ordered), "cleaning": CLEANING_VERSION}
         if self.clipped_lines:
             self.common["clipped_lines"] = digest(self.clipped_lines)
-        if settings.llm_output_tokens != OUTPUT_TOKENS:
-            self.common["output_tokens"] = dict(settings.llm_output_tokens)
+        outputs = note_output_tokens(settings.llm_output_tokens)
+        if outputs != NOTE_OUTPUT_TOKENS:
+            self.common["output_tokens"] = outputs
         if video_title:
             self.common["video_title"] = video_title
         self.base_common, self.all_evidence = self.common, self.evidence

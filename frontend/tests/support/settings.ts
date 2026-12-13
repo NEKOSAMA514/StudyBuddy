@@ -4,7 +4,7 @@ export const noteGenerationBudgets = {
   input_text_limit: 25000,
   video_body_input_text_limit: null,
   output_tokens: { outline: 32768, extract: 32768, chapters: 32768,
-    overview: 16384, issue_quotes: 32768, connection_test: 1024 },
+    overview: 16384, issue_quotes: 32768, mind_map: 32768, connection_test: 1024 },
 };
 
 // Only shared, read-only settings. Scenario-specific routes remain in each test.

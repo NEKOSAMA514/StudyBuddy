@@ -59,6 +59,7 @@ test("笔记风格统一保存生成预算，新增、启用和编辑 API 配置
     ["chapters", "正文生成（详尽／简洁）", 14000],
     ["overview", "整体概览", 6000],
     ["issue_quotes", "存疑引文修正", 15000],
+    ["mind_map", "思维导图", 16000],
     ["connection_test", "连接测试", 512],
   ] as const;
   const budgets = {

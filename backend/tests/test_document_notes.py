@@ -99,8 +99,8 @@ def test_regenerate_reuses_extraction_and_keeps_other_material_notes(client, app
 
 
 def test_global_budget_preview_and_queued_document_requests_use_snapshot(client, app, document_models):
-    from app.analysis.budgets import OUTPUT_TOKENS
-    tokens = {**OUTPUT_TOKENS, "outline": 4500, "chapters": 5500, "overview": 6500}
+    from app.analysis.budgets import NOTE_OUTPUT_TOKENS, OUTPUT_TOKENS
+    tokens = {**NOTE_OUTPUT_TOKENS, "outline": 4500, "chapters": 5500, "overview": 6500}
     response = client.post("/api/v1/settings/model/profiles", json={"name": "备用连接", "token": "fake-budget", "stream": False})
     assert response.status_code == 201
     profile = response.json()["profiles"][-1]["id"]

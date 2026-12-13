@@ -9,10 +9,12 @@ MIND_MAP_CLEANUP = "mind_map_cleanup_pending"
 def mind_map_path(folder, task_id):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", task_id):
         raise ValueError("invalid_mind_map_task_id")
-    path = folder / "mind-maps" / f"{task_id}.png"
-    if path.resolve() != path:
-        raise ValueError("invalid_mind_map_path")
-    return path
+    path = folder / "mind-maps" / f"{task_id}.json"
+    # Windows 首次创建目录与状态轮询重叠时，resolve 可能暂时保留扩展路径前缀。
+    for _ in range(2):
+        if path.resolve() == path:
+            return path
+    raise ValueError("invalid_mind_map_path")
 
 
 def checkpoint_path(folder, task_id, version, operation, key):
@@ -62,7 +64,7 @@ class CheckpointCleanup:
             raise ValueError("invalid_checkpoint_folder")
         return folder
 
-    # 在淘汰事务内登记现有图片，文件删除留给提交后的清理。
+    # 在淘汰事务内登记现有导图，文件删除留给提交后的清理。
     def defer_mind_maps(self, retired):
         for task in retired:
             try:

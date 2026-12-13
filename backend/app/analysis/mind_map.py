@@ -1,16 +1,14 @@
-"""把已保存的笔记整理成有界的树，再绘制为 PNG。"""
+"""把已保存的笔记整理成有界的思维导图树。"""
 import json
-from io import BytesIO
 from typing import Annotated
 
-from PIL import Image, ImageDraw
 from pydantic import AfterValidator, Field
 
 from ..errors import AppError
 from .budgets import message_characters
 from .llm import ModelClient
 from .markdown import markdown_text, normalize_math
-from .mind_map_labels import draw_label, fonts, label, label_text
+from .mind_map_labels import label_text
 from .schemas import Record
 
 
@@ -45,9 +43,6 @@ class MindMapModel(ModelClient):
     def messages(self, operation, payload):
         return [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}]
-
-    async def stage_request(self, operation, messages):
-        return await self.request(messages, max_tokens=4096)
 
     def _repair_messages(self, operation, payload, messages, content, error):
         repair = super()._repair_messages(operation, payload, messages, content, error)
@@ -87,45 +82,3 @@ def _fit_note_payload(model, payload, limit, *, reserve_repair=False):
         excerpts[index]["text"] = excerpt.rstrip()
         remaining -= len(excerpt)
     return fitted
-
-
-def link(draw, start, end, color):
-    x1, y1 = start
-    x2, y2 = end
-    middle = (x1 + x2) // 2
-    draw.line([(x1, y1), (middle, y1), (middle, y2), (x2, y2)], fill=color, width=4, joint="curve")
-
-
-def render_png(tree):
-    topic_style, branch_style, point_style = fonts()
-    topic_width, branch_width, point_width = 304, 320, 496
-    topic = label(tree["topic"], topic_style, topic_width)
-    groups = [(label(branch["title"], branch_style, branch_width),
-               [label(point, point_style, point_width) for point in branch["points"]])
-              for branch in tree["branches"]]
-    margin, column_gap, group_gap, point_gap = 56, 80, 28, 12
-    branch_x = margin + topic_width + column_gap
-    point_x = branch_x + branch_width + column_gap
-    point_heights = [sum(point.height for point in points) + point_gap * (len(points) - 1)
-                     for _, points in groups]
-    heights = [max(branch.height, points_height) for (branch, _), points_height in zip(groups, point_heights)]
-    group_height = sum(heights) + group_gap * (len(groups) - 1)
-    height = max(420, max(group_height, topic.height) + 2 * margin)
-    image = Image.new("RGB", (point_x + point_width + margin, height), "#F4F7FB")
-    draw = ImageDraw.Draw(image)
-    top = (height - group_height) // 2
-    for (branch, points), row_height, points_height in zip(groups, heights, point_heights):
-        center = top + row_height // 2
-        link(draw, (margin + topic.width, height // 2), (branch_x, center), "#6485AF")
-        point_top = top + (row_height - points_height) // 2
-        for point in points:
-            point_center = point_top + point.height // 2
-            link(draw, (branch_x + branch.width, center), (point_x, point_center), "#97ADCA")
-            draw_label(draw, point, point_x, point_center, "#FFFFFF", "#223954", "#D4DFEE")
-            point_top += point.height + point_gap
-        draw_label(draw, branch, branch_x, center, "#DFEAF8", "#1C3F68")
-        top += row_height + group_gap
-    draw_label(draw, topic, margin, height // 2, "#203F66", "#FFFFFF")
-    with BytesIO() as output:
-        image.save(output, format="PNG")
-        return output.getvalue()
