@@ -528,3 +528,26 @@ for (const status of ["running", "failed"]) {
     }
   });
 }
+
+test("区分应用 HTTP 状态和上游 HTTP 状态，保留结构化错误而不再次上报", async ({ page }) => {
+  const mock = await mockAPI(page);
+  const reference = {
+    code: "video_parse_failed", message: "B 站拒绝了请求。", error_id: "video-upstream",
+    stage: "stream_metadata", reason: "upstream_rejected", upstream_status: 412, log_saved: false,
+  };
+  await page.route("**/api/v1/probe", route =>
+    route.fulfill({ status: 502, json: { error: reference } }));
+  const reported = await page.evaluate(async () => {
+    const { requestJSON, ReportedError, reportClientError } = await import("/src/api.ts");
+    try { await requestJSON("/api/v1/probe"); }
+    catch (error) {
+      if (!(error instanceof ReportedError)) throw error;
+      await reportClientError(error);
+      return { status: error.status, reference: error.reference, message: error.message };
+    }
+  });
+  expect(reported).toMatchObject({ status: 502, reference });
+  expect(reported?.message).toContain("日志写入失败");
+  expect(mock.reports).toHaveLength(0);
+  await expect(page.getByRole("alert")).toHaveCount(1);
+});

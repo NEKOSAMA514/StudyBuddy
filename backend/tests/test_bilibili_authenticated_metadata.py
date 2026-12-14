@@ -85,7 +85,7 @@ def test_authenticated_quality_and_download_use_separate_stdin_payloads(
     extractions, downloads = [], []
     ffprobe = download.run_process
 
-    def extract(args, timeout, *, stop, input_text=None):
+    def extract(args, timeout, *, stop, input_text=None, **kwargs):
         assert any(Path(item).name == WORKER.name for item in args)
         assert "-J" not in args and "--cookies" not in args and "--add-header" not in args
         assert_no_secrets(json.dumps(args))
@@ -93,7 +93,7 @@ def test_authenticated_quality_and_download_use_separate_stdin_payloads(
         extractions.append(args)
         return json.dumps({"info": worker_info()})
 
-    def stream(args, timeout, on_line=None, stop=None, input_text=None):
+    def stream(args, timeout, on_line=None, stop=None, input_text=None, **kwargs):
         if args[0] == "ffprobe":
             return ffprobe(args, timeout, stop=stop)
         assert args[args.index("--load-info-json") + 1] == "-"
@@ -143,7 +143,7 @@ def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
         client, app, private_session, monkeypatch, failure, status):
     calls = []
 
-    def reject(args, timeout, *, stop, input_text=None):
+    def reject(args, timeout, *, stop, input_text=None, **kwargs):
         assert any(Path(item).name == WORKER.name for item in args)
         assert json.loads(input_text) == {"cookies": COOKIES, "cid": 222}
         calls.append(args)
@@ -198,7 +198,7 @@ def test_signed_media_url_never_appears_in_download_error_or_task_logs(
 
     calls = []
 
-    def reject(args, timeout, on_line=None, stop=None, input_text=None):
+    def reject(args, timeout, on_line=None, stop=None, input_text=None, **kwargs):
         assert input_text and SIGNATURE in input_text
         assert_no_secrets(input_text, allow_signature=True)
         calls.append(args)
@@ -223,7 +223,7 @@ def test_explicit_anonymous_never_uses_authenticated_quality_worker(
         client, app, private_session, monkeypatch):
     calls = []
 
-    def reject(args, timeout, *, stop, input_text=None):
+    def reject(args, timeout, *, stop, input_text=None, **kwargs):
         assert "-J" in args and not input_text
         assert all(Path(item).name != WORKER.name for item in args)
         assert_no_secrets(json.dumps(args))
@@ -390,7 +390,7 @@ def test_authenticated_video_page_does_not_follow_location_or_expose_it(
 
     out, stderr = run_real_worker_with_fake_pool(monkeypatch, capsys, VIDEO, 222, Pool())
     assert calls == [canonical]
-    assert json.loads(out) == {"error": True, "status": status}
+    assert json.loads(out) == {"error": True, "status": status, "reason": "upstream_http"}
     assert_no_secrets(out)
     assert_no_secrets(stderr)
     assert "synthetic_location" not in out + stderr
@@ -410,3 +410,66 @@ def test_canonicalization_does_not_open_up_path_port_or_part_validation(monkeypa
     assert json.loads(out)["error"] is True
     assert_no_secrets(out)
     assert_no_secrets(stderr)
+
+@pytest.mark.parametrize(("pagelist_status", "scenario"), [
+    (200, "playurl"), (503, "playurl"), (200, "cid_mismatch"), (200, "page_error"),
+])
+def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
+        client, private_session, monkeypatch, capsys, pagelist_status, scenario):
+    html, pages, _, _ = page_body(2, 2, False)
+    if scenario == "cid_mismatch":
+        html = html.replace('"cid": 222', '"cid": 777')
+    calls = []
+
+    class Pool:
+        def request(self, method, url, **options):
+            parsed = assert_scoped_get(method, url, options)
+            calls.append(parsed.path)
+            if parsed.hostname == "www.bilibili.com":
+                if scenario == "page_error":
+                    return fixture_reply(b'{"code": -412}', 200, {"Content-Type": "application/json"}, url)
+                return fixture_reply(html.encode(), 200, {"Content-Type": "text/html; charset=utf-8"}, url)
+            if parsed.path == "/x/player/pagelist":
+                if pagelist_status == 503:
+                    return fixture_reply(b"", 503, {}, url)
+                body = {"code": 0, "data": pages}
+            elif parsed.path == "/x/web-interface/nav":
+                body = {"code": -101 if scenario == "cid_mismatch" else 0, "data": {"wbi_img": {
+                    "img_url": "https://image.invalid/" + "a" * 32 + ".png",
+                    "sub_url": "https://image.invalid/" + "b" * 32 + ".png",
+                }}}
+            elif parsed.path == "/x/web-interface/wbi/view/detail" and scenario == "page_error":
+                body = {"code": 0, "data": {"View": {}}}
+            elif parsed.path == "/x/player/wbi/playurl":
+                assert scenario == "playurl", "CID 不符或页面失败时不能向取流端点发送请求"
+                assert parse_qs(parsed.query)["cid"] == ["222"]
+                body = {"code": -412, "message": f"private upstream reply {AUTHORIZATION}"}
+            else:
+                pytest.fail("画质读取不应扩大登录请求范围")
+            return fixture_reply(json.dumps(body).encode(), 200, {"Content-Type": "application/json"}, url)
+
+    def worker(args, timeout, *, input_text, **kwargs):
+        private = json.loads(input_text)
+        assert private["cookies"] == COOKIES
+        with monkeypatch.context() as scoped:
+            out, stderr = run_real_worker_with_fake_pool(scoped, capsys, args[2], private["cid"], Pool())
+        assert_no_secrets(out + stderr)
+        return out
+
+    monkeypatch.setattr(metadata, "run_process", worker)
+    response = client.post(f"{DOWNLOADS}/parse", json={"url": VIDEO})
+    assert response.status_code == (500 if scenario == "cid_mismatch" else 502)
+    reference = response.json()["error"]
+    assert reference["reason"] == ("unexpected" if scenario == "cid_mismatch" else "provider_rejected")
+    assert reference["stage"] == "stream_metadata"
+    assert "upstream_status" not in reference
+    if scenario == "cid_mismatch":
+        assert "provider_code" not in reference and "/x/player/wbi/playurl" not in calls
+        assert "/x/web-interface/nav" in calls
+    else:
+        assert reference["provider_code"] == -412
+        if scenario == "page_error":
+            assert "/x/web-interface/wbi/view/detail" in calls
+        else:
+            assert calls.index("/x/player/pagelist") < calls.index("/x/web-interface/nav") < calls.index("/x/player/wbi/playurl")
+    assert_no_secrets(response.text)

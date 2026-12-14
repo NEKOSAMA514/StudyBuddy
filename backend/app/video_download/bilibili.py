@@ -9,8 +9,10 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 
 if __package__:
     from .bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from .failure_details import http_status, transport_failure
 else:
     from bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from failure_details import http_status, transport_failure
 
 VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
 SHORT_HOSTS = frozenset({"b23.tv", "www.b23.tv"})
@@ -32,6 +34,12 @@ INPUT_ERRORS = {LINK_INVALID, PART_INVALID, PART_NOT_FOUND, SHORT_LINK_INVALID}
 
 class PartsInputError(ValueError):
     """本地链接格式或目标 P 无效；只携带预设文案。"""
+
+
+class PartsReadError(ValueError):
+    def __init__(self, reason, status=None, provider_code=None):
+        self.reason, self.status, self.provider_code = reason, status, provider_code
+        super().__init__(PARTS_FAILED)
 
 
 def download_cookie_snapshot(cookies):
@@ -63,19 +71,19 @@ def video_identity(url):
 
 def parts_from_info(info, page):
     if not isinstance(info, dict):
-        raise ValueError(PARTS_FAILED)
+        raise PartsReadError("upstream_invalid_schema")
     bvid = info.get("bvid")
     pages = info.get("pages")
     if not isinstance(bvid, str) or not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid) or not isinstance(pages, list) or not pages:
-        raise ValueError(PARTS_FAILED)
+        raise PartsReadError("upstream_invalid_schema")
     parts = []
     for item in pages:
         if not isinstance(item, dict):
-            raise ValueError("分 P 清单不完整，请重新解析链接。")
+            raise PartsReadError("upstream_invalid_schema")
         number, cid, duration = item.get("page"), item.get("cid"), item.get("duration")
         if (type(number) is not int or number != len(parts) + 1 or type(cid) is not int or cid <= 0
                 or type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0):
-            raise ValueError("分 P 清单不完整，请重新解析链接。")
+            raise PartsReadError("upstream_invalid_schema")
         part_title = item.get("part")
         parts.append({"page": number, "cid": cid, "title": part_title if isinstance(part_title, str) and part_title else f"P{number}",
                       "duration": duration, "url": f"https://www.bilibili.com/video/{bvid}?p={number}"})
@@ -161,8 +169,8 @@ def _resolve_short_link(url, proxy):
                               redirect=False, retries=False, preload_content=False,
                               timeout=Timeout(connect=10, read=10)) as response:
                 if response.status not in REDIRECT_STATUSES:
-                    if response.status >= 400 and response.status not in {404, 410}:
-                        raise ValueError(PARTS_FAILED)
+                    if http_status(response.status):
+                        raise PartsReadError("upstream_http", response.status)
                     raise PartsInputError(SHORT_LINK_INVALID)
                 targets = response.headers.getlist("Location")
                 if len(targets) != 1:
@@ -186,10 +194,10 @@ def _authenticated_view(query, proxy, headers, cookies):
                           redirect=False, retries=False, preload_content=False,
                           timeout=Timeout(connect=10, read=10)) as response:
             if response.status != 200:
-                raise ValueError(PARTS_FAILED)
+                raise PartsReadError("upstream_http", http_status(response.status))
             raw = response.read(MAX_BYTES + 1)
             if len(raw) > MAX_BYTES:
-                raise ValueError(PARTS_FAILED)
+                raise PartsReadError("upstream_invalid_schema")
             return json.loads(raw)
 
 
@@ -210,42 +218,75 @@ def _read(url, proxy, *, cookies=None):
         with YoutubeDL(options) as downloader:
             with downloader.urlopen(Request(f"{VIEW_URL}?{urlencode(query)}", headers=headers)) as response:
                 result = json.load(response)
-    if not isinstance(result, dict) or type(result.get("code")) is not int or result["code"] != 0:
-        raise ValueError(PARTS_FAILED)
+    if not isinstance(result, dict) or type(result.get("code")) is not int:
+        raise PartsReadError("upstream_invalid_schema")
+    if result["code"] != 0:
+        raise PartsReadError("provider_rejected", provider_code=result["code"])
     return parts_from_info(result.get("data"), page)
+
+
+def _validate_parts_result(result):
+    parts, source = result.get("parts"), result.get("source")
+    selected, title = result.get("selected_part"), result.get("title")
+    if (not isinstance(parts, list) or not parts or not isinstance(source, dict)
+            or type(selected) is not int or not 1 <= selected <= len(parts)
+            or not isinstance(title, str) or not title.strip()):
+        raise ValueError()
+    bvid = source.get("video_id")
+    if (source.get("platform") != "bilibili" or not isinstance(bvid, str)
+            or not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid)
+            or type(source.get("page")) is not int or source["page"] != selected
+            or type(source.get("cid")) is not int):
+        raise ValueError()
+    for number, item in enumerate(parts, 1):
+        if not isinstance(item, dict):
+            raise ValueError()
+        duration, part_title = item.get("duration"), item.get("title")
+        if (type(item.get("page")) is not int or item["page"] != number
+                or type(item.get("cid")) is not int or item["cid"] <= 0
+                or type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0
+                or not isinstance(part_title, str) or not part_title.strip()
+                or item.get("url") != f"https://www.bilibili.com/video/{bvid}?p={number}"):
+            raise ValueError()
+    current = parts[selected - 1]
+    if source["cid"] != current["cid"] or source.get("url") != current["url"]:
+        raise ValueError()
 
 
 # 启用会话时只通过 stdin 发送本次快照，不暴露到参数、环境、Cookie 文件或任务快照。
 def read_parts(url, stop=None, proxy="", *, cookies=None):
     from ..errors import AppError
     from .process import run_process
+    from ..util.media_process_errors import stream_failure
 
     args = [sys.executable, str(Path(__file__).resolve()), url, proxy]
     credentials = download_cookie_snapshot(cookies)
+    stage = "bilibili_parts"
+    extra = {"input_text": json.dumps(credentials)} if credentials else {}
     if credentials:
-        try:
-            raw = run_process([*args, "--session-stdin"], 45, stop=stop, input_text=json.dumps(credentials))
-        except AppError as exc:
-            if exc.code in {"download_interrupted", "video_download_timeout"}:
-                raise
-            # run_process 的一般错误可携带子进程文本，已登录请求不将它带到外部。
-            raise AppError("video_parse_failed", PARTS_FAILED) from None
-    else:
-        raw = run_process(args, 45, stop=stop)
+        args.append("--session-stdin")
+    try:
+        raw = run_process(args, 45, stop=stop, stage=stage, **extra)
+    except AppError as exc:
+        if exc.code in {"download_interrupted", "video_download_timeout"} or getattr(exc, "details", {}).get("stage") == stage:
+            raise
+        raise stream_failure({"reason": "worker_protocol_invalid"}, stage) from None
     try:
         result = json.loads(raw)
         if not isinstance(result, dict):
-            raise ValueError(PARTS_FAILED)
-    except (ValueError, TypeError) as exc:
-        if credentials:
-            raise AppError("video_parse_failed", PARTS_FAILED) from None
-        raise AppError("video_parse_failed", PARTS_FAILED) from exc
-    if "error" in result:
-        error = result["error"]
-        if isinstance(error, str) and error != PARTS_FAILED and (not credentials or error in INPUT_ERRORS):
-            raise AppError("video_link_invalid", error)
-        raise AppError("video_parse_failed", PARTS_FAILED)
-    return result
+            raise ValueError()
+        if "error" not in result:
+            _validate_parts_result(result)
+            return result
+    except (ValueError, TypeError, OverflowError):
+        raise AppError("video_parse_failed", PARTS_FAILED, 500, stage=stage,
+                       reason="worker_protocol_invalid") from None
+    error = result["error"]
+    if isinstance(error, str) and error in INPUT_ERRORS:
+        reason = {PART_INVALID: "invalid_part", PART_NOT_FOUND: "part_not_found"}.get(error, "invalid_link")
+        raise AppError("video_link_invalid", error, stage=stage, reason=reason)
+    raise stream_failure(result, stage)
+
 
 
 if __name__ == "__main__":
@@ -253,13 +294,17 @@ if __name__ == "__main__":
         if len(sys.argv) == 4 and sys.argv[3] == "--session-stdin":
             credentials = download_cookie_snapshot(json.load(sys.stdin))
             if not credentials:
-                raise ValueError(PARTS_FAILED)
+                raise PartsReadError("upstream_invalid_schema")
             result = _read(sys.argv[1], sys.argv[2], cookies=credentials)
         else:
             result = _read(*sys.argv[1:])
     except PartsInputError as exc:
         result = {"error": str(exc)}
-    except Exception:
-        # 不输出原始异常、响应正文、URL、请求头或凭据，即使错误看起来像 ValueError。
-        result = {"error": PARTS_FAILED}
+    except PartsReadError as exc:
+        result = {"error": True, "reason": exc.reason, "status": exc.status, "provider_code": exc.provider_code}
+    except json.JSONDecodeError:
+        result = {"error": True, "reason": "upstream_invalid_json"}
+    except Exception as exc:
+        reason, status = transport_failure(exc)
+        result = {"error": True, "reason": reason, "status": status}
     print(json.dumps(result, ensure_ascii=False))

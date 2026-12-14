@@ -8,9 +8,11 @@ from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit, urlunsplit
 if __package__:
     from .bilibili import _view_pool, download_cookie_snapshot
     from .bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from .failure_details import transport_failure
 else:
     from bilibili import _view_pool, download_cookie_snapshot
     from bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from failure_details import transport_failure
 
 
 API_PATHS = {"/x/player/pagelist", "/x/web-interface/nav", "/x/web-interface/wbi/view/detail",
@@ -81,8 +83,10 @@ def _https_target(url):
 
 
 class StreamReadError(Exception):
-    def __init__(self, status=None):
+    def __init__(self, status=None, *, reason="internal_error", provider_code=None):
+        self.provider_code = provider_code
         self.status = status
+        self.reason = reason
         super().__init__("bilibili_stream_unavailable")
 
 
@@ -112,6 +116,8 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
     url = page.geturl()
     cookie_header = "; ".join(f"{name}={value}" for name, value in credentials.items())
     last_status = None
+    last_provider_code = None
+    page_provider_code = None
 
     class LoggedInIE(BiliBiliIE):
         @classmethod
@@ -131,13 +137,13 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
         with _view_pool(proxy) as pool:
             class ScopedDownloader(YoutubeDL):
                 def urlopen(self, req):
-                    nonlocal last_status
+                    nonlocal last_status, last_provider_code, page_provider_code
                     if not isinstance(req, Request) or req.method != "GET" or req.data is not None:
-                        raise RequestError("unexpected_bilibili_request")
+                        raise StreamReadError() from None
                     try:
                         dest = _https_target(req.url)
                     except ValueError:
-                        raise RequestError("unexpected_bilibili_target") from None
+                        raise StreamReadError() from None
                     if dest.hostname == "www.bilibili.com":
                         allowed = dest.path == page.path and dest.query == page.query
                     elif dest.hostname == "api.bilibili.com" and dest.path in API_PATHS:
@@ -150,7 +156,11 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                     else:
                         allowed = False
                     if not allowed:
-                        raise RequestError("unexpected_bilibili_target")
+                        raise StreamReadError() from None
+                    # 可选的 pagelist 失败不属于实际取流错误。
+                    optional = dest.hostname == "api.bilibili.com" and dest.path == "/x/player/pagelist"
+                    if not optional:
+                        last_status = last_provider_code = None
                     # 请求一律不跟随跳转，不让提取器给 Cookie 选择发送目标。
                     with pool.request("GET", req.url, headers={
                         "User-Agent": USER_AGENT, "Referer": url, "Origin": "https://www.bilibili.com",
@@ -158,13 +168,28 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                     }, redirect=False, retries=False, preload_content=False,
                         timeout=Timeout(connect=10, read=10)) as response:
                         if response.status != 200:
-                            last_status = response.status
+                            if not optional:
+                                last_status = response.status
                             safe_url = urlunsplit(dest._replace(query=""))
                             raise HTTPError(Response(BytesIO(), safe_url, {}, status=response.status))
                         raw = response.read(MAX_BYTES + 1)
                         if len(raw) > MAX_BYTES:
                             raise RequestError("bilibili_response_too_large")
                         headers = {"Content-Type": response.headers.get("Content-Type", "")}
+                        # 只读取官方、已放行请求的 JSON 业务码，不携带正文或服务端文案。
+                        if (dest.hostname == "api.bilibili.com" and not optional
+                                or dest.hostname == "www.bilibili.com" and (
+                                    "json" in headers["Content-Type"].lower() or raw.lstrip().startswith(b"{"))):
+                            try:
+                                payload = json.loads(raw)
+                            except (ValueError, UnicodeError, RecursionError):
+                                payload = None
+                            code = payload.get("code") if isinstance(payload, dict) else None
+                            if type(code) is int and code and -(2**31) <= code < 2**31:
+                                if dest.hostname == "www.bilibili.com":
+                                    page_provider_code = code
+                                else:
+                                    last_provider_code = code
                         return Response(BytesIO(raw), req.url, headers, status=200)
 
             with ScopedDownloader({"quiet": True, "no_warnings": True, "logger": _Quiet(),
@@ -176,8 +201,20 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                     raise StreamReadError()
                 return sanitize_info(downloader.sanitize_info(info, remove_private_keys=True), credentials,
                                      for_download=True)
-    except Exception:
-        raise StreamReadError(last_status) from None
+    except StreamReadError:
+        raise
+    except Exception as exc:
+        reason, status = transport_failure(exc)
+        if last_status is not None:
+            reason, status = "upstream_http", last_status
+            last_provider_code = None
+        elif reason == "unexpected":
+            last_provider_code = last_provider_code if last_provider_code is not None else page_provider_code
+            if last_provider_code is not None:
+                reason = "provider_rejected"
+        else:
+            last_provider_code = None
+        raise StreamReadError(status, reason=reason, provider_code=last_provider_code) from None
 
 
 if __name__ == "__main__":
@@ -190,7 +227,9 @@ if __name__ == "__main__":
         result = {"info": info}
     except StreamReadError as error:
         # 原始异常或不可信响应不能进入合流 stderr、日志或公开错误。
-        result = {"error": True, "status": error.status}
+        result = {"error": True, "status": error.status, "reason": error.reason}
+        if error.provider_code is not None:
+            result["provider_code"] = error.provider_code
     except Exception:
-        result = {"error": True}
+        result = {"error": True, "reason": "internal_error"}
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

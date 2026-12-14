@@ -89,7 +89,8 @@ def test_bad_cookie_is_not_sent_and_does_not_enable_auth():
 def test_session_is_stdin_only_and_sensitive_subprocess_errors_are_not_exposed(monkeypatch, failure_source):
     stopped = threading.Event()
 
-    def run(args, timeout, *, stop, input_text):
+    def run(args, timeout, *, stop, input_text, stage):
+        assert stage == "bilibili_parts"
         assert all(COOKIE not in item for item in args)
         assert args[-1] == "--session-stdin" and args[-3:-1] == [VIDEO, "https://proxy.test:7890"]
         assert json.loads(input_text) == COOKIES

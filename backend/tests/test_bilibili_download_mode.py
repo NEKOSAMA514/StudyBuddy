@@ -40,7 +40,7 @@ def scope(app, monkeypatch):
             part,
         )
 
-    def extract(args, timeout, *, stop, input_text=None):
+    def extract(args, timeout, *, stop, input_text=None, **kwargs):
         if input_text is None:
             assert "-J" in args
             url = args[-1]
@@ -76,7 +76,7 @@ def test_bilibili_mode_survives_part_switch_and_task_parse(client, app, scope, m
                                                           mode, session_used):
     actual_process = download.run_process
 
-    def download_or_probe(args, timeout, on_line=None, stop=None, input_text=None):
+    def download_or_probe(args, timeout, on_line=None, stop=None, input_text=None, **kwargs):
         if args[0] == "ffprobe":
             scope["probe"].append(args)
             return actual_process(args, timeout, stop=stop)

@@ -189,8 +189,12 @@ class VideoDownloads:
             update({"status": "succeeded", "stage": "completed", "progress": 100, "path": str(path),
                     "relative_path": f"downloads/{directory.name}/{path.name}"})
         except Exception as exc:
-            error = exc if isinstance(exc, AppError) else AppError("video_download_failed", "视频下载失败，请查看错误报告。")
-            reference = self.diagnostics.record(error.code, error.message, exc, task_id=identifier, stage=self.current["stage"])
+            stage = {"parsing": "stream_metadata", "merging": "merge", "checking": "ffprobe"}.get(
+                self.current["stage"], "download")
+            error = exc if isinstance(exc, AppError) else AppError(
+                "internal_error", "处理视频时遇到内部错误，请查看错误报告。", 500,
+                stage=stage, reason="unexpected")
+            reference = self.diagnostics.record(error.code, error.message, error, task_id=identifier, stage=stage)
             try:
                 self._clean(directory)
             except OSError as cleanup:

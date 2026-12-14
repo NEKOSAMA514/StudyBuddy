@@ -1,5 +1,5 @@
 import { notifyError } from "./notifications";
-import { reportClientError } from "./api";
+import { errorText, reportClientError } from "./api";
 import { BilibiliLogin } from "./BilibiliLogin";
 import { useVideoDownload, type QualityOption } from "./downloads/useVideoDownload";
 
@@ -81,7 +81,8 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
         <button type="button" className="secondary" disabled={!localPath} onClick={() => void navigator.clipboard.writeText(localPath!).catch(error => void reportClientError(error, "下载路径复制失败，请重试。").then(notifyError))}>复制下载路径</button>
         <button type="button" className="secondary" disabled={openingFolder} onClick={() => void openFolder()}>{openingFolder ? "正在打开…" : "打开文件所在位置"}</button>
       </div>}
-      {task.error && <small>下载未完成，可重新下载。详细信息见项目日志{task.error.error_id ? `，错误编号 ${task.error.error_id}` : ""}。</small>}
+      {task.error && <small>{errorText(task.error, "下载未完成，可重新下载。")}
+        {task.error.error_id && !task.error.log_file && task.error.log_saved !== false && `（错误编号：${task.error.error_id}）`}</small>}
     </div>}
     {pollingError && (
       <div className="video-download-retry">

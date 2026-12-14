@@ -101,7 +101,6 @@ def test_disallowed_hop_is_rejected_before_target_is_requested(short_transport, 
     (302, []),
     (302, ["/first", "/second"]),
     (200, ["/next"]),
-    (404, []),
 ])
 def test_only_one_location_of_a_redirect_status_is_accepted(short_transport, status, locations):
     responses, requests = short_transport
@@ -130,3 +129,10 @@ def test_redirect_limit_bounds_requests(short_transport):
     with pytest.raises(bilibili.PartsInputError):
         bilibili._resolve_short_link(SHORT, "socks5h://proxy.test:1080")
     assert len(requests) == bilibili.MAX_SHORT_HOPS and current not in requests
+
+def test_short_link_http_status_is_preserved_without_following_location(short_transport):
+    responses, requests = short_transport
+    responses[SHORT] = (404, ["https://other.invalid/private"])
+    with pytest.raises(bilibili.PartsReadError) as caught:
+        bilibili._resolve_short_link(SHORT, "socks5h://proxy.test:1080")
+    assert caught.value.status == 404 and requests == [SHORT]

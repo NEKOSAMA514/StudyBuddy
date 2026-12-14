@@ -26,5 +26,6 @@ def video_url(value):
     except ValueError:
         valid = False
     if not valid:
-        raise AppError("video_link_invalid", "请输入单个有效的 HTTP 或 HTTPS 视频链接。")
+        raise AppError("video_link_invalid", "请输入单个有效的 HTTP 或 HTTPS 视频链接。",
+                       stage="link_validation", reason="invalid_url")
     return value

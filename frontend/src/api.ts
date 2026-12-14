@@ -3,13 +3,18 @@ const API_BASE = "/api/v1";
 export const apiUrl = (path: string) => API_BASE + path;
 
 export type ErrorReference = {
+  code?: string;
+  stage?: string;
+  reason?: string;
+  upstream_status?: number;
+  provider_code?: number | string;
   message?: string;
   error_id?: string;
   log_file?: string;
   log_saved?: boolean;
 };
 export class ReportedError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
+  constructor(message: string, readonly status?: number, readonly reference?: ErrorReference) { super(message); }
 }
 
 export function isAbortError(error: unknown) {
@@ -129,9 +134,10 @@ export async function decodeJSONResponse<T>(text: string, status: number, url: s
     throw new ReportedError(message, status);
   }
   if (!response.ok) {
-    const message =
-      typeof body?.error?.error_id === "string"
-        ? errorText(body.error)
+    const reference: ErrorReference | undefined =
+      typeof body?.error?.error_id === "string" ? body.error : undefined;
+    const message = reference
+        ? errorText(reference)
         : errorPolicy === "silent" ? "请求未能完成，请稍后重试。"
         : await reportClientError(
             new Error("HTTP " + response.status),
@@ -145,7 +151,7 @@ export async function decodeJSONResponse<T>(text: string, status: number, url: s
           );
     signal?.throwIfAborted();
     if (errorPolicy === "automatic") notifyError(message);
-    throw new ReportedError(message, status);
+    throw new ReportedError(message, status, reference);
   }
   return body;
 }
