@@ -44,13 +44,19 @@ def sanitize_info(info, cookies=None, *, for_download=False):
     def includes_secret(value):
         return any(s and s in unquote(value) for s in secrets)
 
-    def clean(value):
+    # 只在私有下载数据内保留 CDN 签名中的非认证标识。
+    media_ids = {"mid": "DedeUserID", "buvid": "buvid3"}
+    media_collections = {"formats", "requested_formats", "requested_downloads", "fragments"}
+    media_urls = {"url", "manifest_url", "fragment_base_url"}
+
+    def clean(value, *, media_context=False, media_url=False):
         if isinstance(value, dict):
-            return {key: clean(item) for key, item in value.items()
+            return {key: clean(item, media_context=media_context and key in media_collections,
+                               media_url=media_context and key in media_urls) for key, item in value.items()
                     if isinstance(key, str) and not _private_name(key) and not includes_secret(key)
                     and not (for_download and key in {"webpage_url", "original_url"})}
         if isinstance(value, list):
-            return [clean(item) for item in value]
+            return [clean(item, media_context=media_context, media_url=media_url) for item in value]
         if not isinstance(value, str):
             return value
         if value.lower().startswith(("https://", "http://", "//")):
@@ -61,17 +67,27 @@ def sanitize_info(info, cookies=None, *, for_download=False):
             except ValueError:
                 return ""
             # 保持正常签名参数的原始编码与顺序，不重编码媒体签名。
+            host = parsed.hostname or ""
+            signed_media = media_url and parsed.scheme == "https" and any(
+                host == suffix or host.endswith("." + suffix) for suffix in ("bilivideo.com", "bilivideo.cn"))
             components = []
             for part in parsed.query.split("&"):
                 name, _, item = part.partition("=")
-                if _private_name(name) or unquote_plus(item) in values or includes_secret(part):
+                decoded = unquote_plus(item)
+                matching = {key for key, secret in credentials.items() if decoded == secret}
+                permitted_id = (signed_media and matching == {media_ids.get(unquote_plus(name))})
+                if _private_name(name) or (decoded in values and not permitted_id) or includes_secret(part):
+                    if signed_media:
+                        return ""  # 不转发凭据，也不伪造修改后的签名地址。
                     continue
                 components.append(part)
+            if signed_media:
+                return "" if includes_secret(value) else value
             return urlunsplit(parsed._replace(query="&".join(components),
                                               fragment="" if includes_secret(parsed.fragment) else parsed.fragment))
         return "" if includes_secret(value) else value
 
-    return clean(info)
+    return clean(info, media_context=for_download)
 
 
 def _https_target(url):

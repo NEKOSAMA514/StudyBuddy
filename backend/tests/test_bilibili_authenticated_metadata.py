@@ -21,10 +21,11 @@ VIDEO_ID = "BV1UhpK6RErH"
 VIDEO = f"https://www.bilibili.com/video/{VIDEO_ID}?p=2"
 SESSION = "synthetic-PR1-account-cookie%2Copaque"
 CSRF = "synthetic-PR1-account-csrf"
-COOKIES = {"SESSDATA": SESSION, "bili_jct": CSRF}
+COOKIES = {"SESSDATA": SESSION, "bili_jct": CSRF, "DedeUserID": "734857219", "buvid3": "synthetic-device/A"}
 AUTHORIZATION = "synthetic-PR1-http-auth"
 SIGNATURE = "synthetic-PR1-transient-media-signature"
-MEDIA = f"https://media.invalid/fixture.mp4?deadline=1700000000&upsig={SIGNATURE}"
+MEDIA = (f"https://cdn.bilivideo.com/fixture.mp4?deadline=1700000000&mid=734857219"
+         f"&buvid=synthetic-device%2fA&upsig={SIGNATURE}%2bA&tag=a&tag=b&empty=")
 WORKER = Path(bilibili.__file__).with_name("bilibili_streams.py")
 ACCOUNT_QUERY = f"%53eSsDaTa={quote(SESSION, safe='')}&bili%5Fjct={CSRF}"
 
@@ -70,6 +71,7 @@ def assert_no_secrets(value, *, allow_signature=False):
         assert marker not in value
     if not allow_signature:
         assert SIGNATURE not in value
+        assert "734857219" not in value and "synthetic-device" not in value
 
 
 @pytest.fixture
@@ -473,3 +475,19 @@ def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
         else:
             assert calls.index("/x/player/pagelist") < calls.index("/x/web-interface/nav") < calls.index("/x/player/wbi/playurl")
     assert_no_secrets(response.text)
+
+
+def test_media_ids_are_scoped_to_private_cdn_transfer_and_never_allow_session_values():
+    from app.video_download.bilibili_streams import sanitize_info
+
+    query = "mid=734857219&buvid=synthetic-device%2fA&tag=a&tag=b"
+    url = f"https://cdn.bilivideo.com/clip?{query}"
+    unsafe = f"{url}&opaque={quote(SESSION, safe='')}"
+    other = f"https://cdn.bilivideo.com.example.invalid/clip?{query}"
+    info = {"formats": [{"url": url}, {"url": unsafe}, {"url": other}], "thumbnail": url}
+    private = sanitize_info(info, COOKIES, for_download=True)
+    assert private["formats"][0]["url"] == url
+    assert private["formats"][1]["url"] == ""
+    assert query not in private["formats"][2]["url"]
+    assert query not in private["thumbnail"]
+    assert query not in sanitize_info(info, COOKIES)["formats"][0]["url"]
