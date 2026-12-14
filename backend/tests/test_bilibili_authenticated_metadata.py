@@ -411,10 +411,14 @@ def test_canonicalization_does_not_open_up_path_port_or_part_validation(monkeypa
     assert_no_secrets(out)
     assert_no_secrets(stderr)
 
-@pytest.mark.parametrize("pagelist_status", [200, 503])
+@pytest.mark.parametrize(("pagelist_status", "scenario"), [
+    (200, "playurl"), (503, "playurl"), (200, "cid_mismatch"), (200, "page_error"),
+])
 def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
-        client, private_session, monkeypatch, capsys, pagelist_status):
+        client, private_session, monkeypatch, capsys, pagelist_status, scenario):
     html, pages, _, _ = page_body(2, 2, False)
+    if scenario == "cid_mismatch":
+        html = html.replace('"cid": 222', '"cid": 777')
     calls = []
 
     class Pool:
@@ -422,17 +426,22 @@ def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
             parsed = assert_scoped_get(method, url, options)
             calls.append(parsed.path)
             if parsed.hostname == "www.bilibili.com":
+                if scenario == "page_error":
+                    return fixture_reply(b'{"code": -412}', 200, {"Content-Type": "application/json"}, url)
                 return fixture_reply(html.encode(), 200, {"Content-Type": "text/html; charset=utf-8"}, url)
             if parsed.path == "/x/player/pagelist":
                 if pagelist_status == 503:
                     return fixture_reply(b"", 503, {}, url)
                 body = {"code": 0, "data": pages}
             elif parsed.path == "/x/web-interface/nav":
-                body = {"code": 0, "data": {"wbi_img": {
+                body = {"code": -101 if scenario == "cid_mismatch" else 0, "data": {"wbi_img": {
                     "img_url": "https://image.invalid/" + "a" * 32 + ".png",
                     "sub_url": "https://image.invalid/" + "b" * 32 + ".png",
                 }}}
+            elif parsed.path == "/x/web-interface/wbi/view/detail" and scenario == "page_error":
+                body = {"code": 0, "data": {"View": {}}}
             elif parsed.path == "/x/player/wbi/playurl":
+                assert scenario == "playurl", "CID 不符或页面失败时不能向取流端点发送请求"
                 assert parse_qs(parsed.query)["cid"] == ["222"]
                 body = {"code": -412, "message": f"private upstream reply {AUTHORIZATION}"}
             else:
@@ -449,10 +458,18 @@ def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
 
     monkeypatch.setattr(metadata, "run_process", worker)
     response = client.post(f"{DOWNLOADS}/parse", json={"url": VIDEO})
-    assert response.status_code == 502
+    assert response.status_code == (500 if scenario == "cid_mismatch" else 502)
     reference = response.json()["error"]
-    assert reference["reason"] == "provider_rejected"
+    assert reference["reason"] == ("unexpected" if scenario == "cid_mismatch" else "provider_rejected")
     assert reference["stage"] == "stream_metadata"
-    assert reference["provider_code"] == -412 and "upstream_status" not in reference
-    assert calls.index("/x/player/pagelist") < calls.index("/x/web-interface/nav") < calls.index("/x/player/wbi/playurl")
+    assert "upstream_status" not in reference
+    if scenario == "cid_mismatch":
+        assert "provider_code" not in reference and "/x/player/wbi/playurl" not in calls
+        assert "/x/web-interface/nav" in calls
+    else:
+        assert reference["provider_code"] == -412
+        if scenario == "page_error":
+            assert "/x/web-interface/wbi/view/detail" in calls
+        else:
+            assert calls.index("/x/player/pagelist") < calls.index("/x/web-interface/nav") < calls.index("/x/player/wbi/playurl")
     assert_no_secrets(response.text)

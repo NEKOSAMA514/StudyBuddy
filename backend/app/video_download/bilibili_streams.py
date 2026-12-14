@@ -117,6 +117,7 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
     cookie_header = "; ".join(f"{name}={value}" for name, value in credentials.items())
     last_status = None
     last_provider_code = None
+    page_provider_code = None
 
     class LoggedInIE(BiliBiliIE):
         @classmethod
@@ -136,13 +137,13 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
         with _view_pool(proxy) as pool:
             class ScopedDownloader(YoutubeDL):
                 def urlopen(self, req):
-                    nonlocal last_status, last_provider_code
+                    nonlocal last_status, last_provider_code, page_provider_code
                     if not isinstance(req, Request) or req.method != "GET" or req.data is not None:
-                        raise RequestError("unexpected_bilibili_request")
+                        raise StreamReadError() from None
                     try:
                         dest = _https_target(req.url)
                     except ValueError:
-                        raise RequestError("unexpected_bilibili_target") from None
+                        raise StreamReadError() from None
                     if dest.hostname == "www.bilibili.com":
                         allowed = dest.path == page.path and dest.query == page.query
                     elif dest.hostname == "api.bilibili.com" and dest.path in API_PATHS:
@@ -155,7 +156,7 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                     else:
                         allowed = False
                     if not allowed:
-                        raise RequestError("unexpected_bilibili_target")
+                        raise StreamReadError() from None
                     # 可选的 pagelist 失败不属于实际取流错误。
                     optional = dest.hostname == "api.bilibili.com" and dest.path == "/x/player/pagelist"
                     if not optional:
@@ -185,7 +186,10 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                                 payload = None
                             code = payload.get("code") if isinstance(payload, dict) else None
                             if type(code) is int and code and -(2**31) <= code < 2**31:
-                                last_provider_code = code
+                                if dest.hostname == "www.bilibili.com":
+                                    page_provider_code = code
+                                else:
+                                    last_provider_code = code
                         return Response(BytesIO(raw), req.url, headers, status=200)
 
             with ScopedDownloader({"quiet": True, "no_warnings": True, "logger": _Quiet(),
@@ -197,13 +201,19 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                     raise StreamReadError()
                 return sanitize_info(downloader.sanitize_info(info, remove_private_keys=True), credentials,
                                      for_download=True)
+    except StreamReadError:
+        raise
     except Exception as exc:
         reason, status = transport_failure(exc)
         if last_status is not None:
             reason, status = "upstream_http", last_status
             last_provider_code = None
-        elif last_provider_code is not None:
-            reason = "provider_rejected"
+        elif reason == "unexpected":
+            last_provider_code = last_provider_code if last_provider_code is not None else page_provider_code
+            if last_provider_code is not None:
+                reason = "provider_rejected"
+        else:
+            last_provider_code = None
         raise StreamReadError(status, reason=reason, provider_code=last_provider_code) from None
 
 
