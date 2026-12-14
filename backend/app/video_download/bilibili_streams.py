@@ -156,6 +156,10 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                         allowed = False
                     if not allowed:
                         raise RequestError("unexpected_bilibili_target")
+                    # 可选的 pagelist 失败不属于实际取流错误。
+                    optional = dest.hostname == "api.bilibili.com" and dest.path == "/x/player/pagelist"
+                    if not optional:
+                        last_status = last_provider_code = None
                     # 请求一律不跟随跳转，不让提取器给 Cookie 选择发送目标。
                     with pool.request("GET", req.url, headers={
                         "User-Agent": USER_AGENT, "Referer": url, "Origin": "https://www.bilibili.com",
@@ -163,7 +167,8 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                     }, redirect=False, retries=False, preload_content=False,
                         timeout=Timeout(connect=10, read=10)) as response:
                         if response.status != 200:
-                            last_status = response.status
+                            if not optional:
+                                last_status = response.status
                             safe_url = urlunsplit(dest._replace(query=""))
                             raise HTTPError(Response(BytesIO(), safe_url, {}, status=response.status))
                         raw = response.read(MAX_BYTES + 1)
@@ -171,7 +176,7 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                             raise RequestError("bilibili_response_too_large")
                         headers = {"Content-Type": response.headers.get("Content-Type", "")}
                         # 只读取官方、已放行请求的 JSON 业务码，不携带正文或服务端文案。
-                        if (dest.hostname == "api.bilibili.com" and dest.path != "/x/player/pagelist"
+                        if (dest.hostname == "api.bilibili.com" and not optional
                                 or dest.hostname == "www.bilibili.com" and (
                                     "json" in headers["Content-Type"].lower() or raw.lstrip().startswith(b"{"))):
                             try:

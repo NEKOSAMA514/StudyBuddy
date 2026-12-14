@@ -411,8 +411,9 @@ def test_canonicalization_does_not_open_up_path_port_or_part_validation(monkeypa
     assert_no_secrets(out)
     assert_no_secrets(stderr)
 
+@pytest.mark.parametrize("pagelist_status", [200, 503])
 def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
-        client, private_session, monkeypatch, capsys):
+        client, private_session, monkeypatch, capsys, pagelist_status):
     html, pages, _, _ = page_body(2, 2, False)
     calls = []
 
@@ -423,6 +424,8 @@ def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
             if parsed.hostname == "www.bilibili.com":
                 return fixture_reply(html.encode(), 200, {"Content-Type": "text/html; charset=utf-8"}, url)
             if parsed.path == "/x/player/pagelist":
+                if pagelist_status == 503:
+                    return fixture_reply(b"", 503, {}, url)
                 body = {"code": 0, "data": pages}
             elif parsed.path == "/x/web-interface/nav":
                 body = {"code": 0, "data": {"wbi_img": {
@@ -451,5 +454,5 @@ def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
     assert reference["reason"] == "provider_rejected"
     assert reference["stage"] == "stream_metadata"
     assert reference["provider_code"] == -412 and "upstream_status" not in reference
-    assert calls.count("/x/player/wbi/playurl") >= 1
+    assert calls.index("/x/player/pagelist") < calls.index("/x/web-interface/nav") < calls.index("/x/player/wbi/playurl")
     assert_no_secrets(response.text)
