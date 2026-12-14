@@ -135,9 +135,12 @@ def test_authenticated_quality_and_download_use_separate_stdin_payloads(
     assert not list(app.state.video_downloads.directory.rglob("source.info.json"))
 
 
-@pytest.mark.parametrize("failure", ["process_error", "malformed_protocol", "http_412"])
+@pytest.mark.parametrize(("failure", "status"), [
+    ("process_error", None), ("malformed_protocol", None),
+    ("http", 301), ("http", 302), ("http", 307), ("http", 412),
+])
 def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
-        client, app, private_session, monkeypatch, failure):
+        client, app, private_session, monkeypatch, failure, status):
     calls = []
 
     def reject(args, timeout, *, stop, input_text=None):
@@ -147,8 +150,11 @@ def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
         raw = f"HTTP Error 412: fixture {AUTHORIZATION} {SESSION} {MEDIA}"
         if failure == "process_error":
             raise AppError("video_download_failed", raw)
-        if failure == "http_412":
-            return json.dumps({"error": True, "status": 412, "untrusted_debug": raw})
+        if failure == "http":
+            return json.dumps({
+                "error": True, "status": status, "untrusted_debug": raw,
+                "location": f"https://other.invalid/redirect-fixture?token={AUTHORIZATION}",
+            })
         return raw + "\n{\"unfinished\":"
 
     def no_download(*args, **kwargs):
@@ -158,8 +164,11 @@ def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
     monkeypatch.setattr(download, "run_process", no_download)
     response = client.post(f"{DOWNLOADS}/parse", json={"url": VIDEO})
     assert response.status_code >= 400 and response.json()["error"]["code"] == "video_parse_failed"
-    if failure == "http_412":
-        assert "HTTP 412" in response.json()["error"]["message"]
+    if status is not None:
+        assert f"HTTP {status}" in response.json()["error"]["message"]
+        if 300 <= status < 400:
+            assert "重定向" in response.json()["error"]["message"]
+    assert "redirect-fixture" not in response.text
     assert_no_secrets(response.text)
     started = client.post(DOWNLOADS, json={"url": VIDEO, "quality": 360})
     assert started.status_code == 202
@@ -167,12 +176,19 @@ def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
     response = client.get(f'{DOWNLOADS}/{started.json()["id"]}')
     assert response.status_code == 200 and response.json()["status"] == "failed"
     assert len(calls) == 2
+    assert "redirect-fixture" not in response.text
     assert_no_secrets(response.text)
     assert not list(app.state.video_downloads.directory.rglob("source.info.json"))
+    if status is not None:
+        assert f"HTTP {status}" in response.json()["error"]["message"]
     logs = list(app.state.diagnostics.directory.glob("*.log"))
     assert logs
     for log in logs:
-        assert_no_secrets(log.read_text(encoding="utf-8"))
+        report = log.read_text(encoding="utf-8")
+        if status is not None:
+            assert f"HTTP {status}" in report
+        assert "redirect-fixture" not in report
+        assert_no_secrets(report)
 
 
 def test_signed_media_url_never_appears_in_download_error_or_task_logs(
@@ -235,106 +251,162 @@ def test_locked_ytdlp_loads_safe_info_from_stdin_without_real_network():
     assert output.strip() == info["id"]
 
 
-def page_body(play_from_page=True):
+def page_body(parts, selected, play_from_page):
+    pages = [{"page": number, "cid": number * 111, "part": f"P{number}"}
+             for number in range(1, parts + 1)]
     initial = {"videoData": {
-        "bvid": VIDEO_ID, "title": "合成分 P 视频", "aid": 12345, "cid": 111,
-        "pages": [{"page": 1, "cid": 111}, {"page": 2, "cid": 222}],
+        "bvid": VIDEO_ID, "title": "合成分 P 视频", "aid": 12345,
+        "cid": selected * 111, "pages": pages,
     }}
+    media_url = f"https://media.invalid/p{selected}.mp4?upsig={SIGNATURE}"
     play = {"data": {
-        "timelength": 2000,
+        "timelength": selected * 1000,
         "support_formats": [{"quality": 16, "new_description": "360p"}],
         "dash": {"video": [{
-            "baseUrl": MEDIA, "id": 16, "width": 640, "height": 360,
+            "baseUrl": media_url, "id": 16, "width": 640, "height": 360,
             "bandwidth": 300000, "mimeType": "video/mp4", "codecs": "avc1.64001e",
         }]},
     }}
     page = f"<script>window.__INITIAL_STATE__={json.dumps(initial)};</script>"
     if play_from_page:
         page += f"<script>window.__playinfo__={json.dumps(play)};</script>"
-    return page, play
+    return page, pages, play, media_url
 
 
-@pytest.mark.parametrize(("page_status", "play_from_page"), [(200, True), (200, False), (302, True), (412, True)])
-def test_authenticated_real_extractor_guards_transport_and_script_output(
-        monkeypatch, capsys, page_status, play_from_page):
-    # Run the actual script entry point with the pinned extractor and a fake transport,
-    # so a change to yt-dlp's first-page/API behavior is visible without a real request.
+def run_real_worker_with_fake_pool(monkeypatch, capsys, url, cid, fake_pool):
+    # Exercise the actual script entry point and the pinned extractor without real requests.
     from yt_dlp import YoutubeDL
     from yt_dlp.extractor.bilibili import BiliBiliIE
 
-    monkeypatch.setattr(BiliBiliIE, "_wbi_key_cache", {})
-    page, play = page_body(play_from_page)
-
     def no_unscoped_request(*args, **kwargs):
-        pytest.fail("带登录会话的 worker 不应使用普通网络出口或访问其它域")
-
-    class Pool:
-        def request(self, method, url, **kwargs):
-            if hasattr(url, "url"):
-                url = url.url
-            parsed = urlsplit(url)
-            calls.append((method, url, kwargs))
-            assert method == "GET" and parsed.scheme == "https"
-            assert parsed.port in (None, 443)
-            assert parsed.hostname in {"www.bilibili.com", "api.bilibili.com"}
-            assert kwargs["redirect"] is False
-            assert kwargs["retries"] is False
-            sent = {key.casefold(): value for key, value in kwargs["headers"].items()}
-            assert f"SESSDATA={SESSION}" in sent.get("cookie", "")
-            if parsed.hostname == "www.bilibili.com":
-                assert parsed.path == f"/video/{VIDEO_ID}" and parse_qs(parsed.query) == {"p": ["2"]}
-                code = page_status
-                raw = page.encode()
-                headers = {"Content-Type": "text/html; charset=utf-8"}
-                if code != 200:
-                    headers.update({"Set-Cookie": f"SESSDATA={SESSION}",
-                                    "Location": f"https://other.invalid/fixture?token={AUTHORIZATION}"})
-            else:
-                code = 200
-                if parsed.path == "/x/player/pagelist":
-                    data = [{"page": 1, "cid": 111, "part": "第一讲"},
-                            {"page": 2, "cid": 222, "part": "第二讲"}]
-                elif parsed.path == "/x/web-interface/nav":
-                    data = {"wbi_img": {"img_url": "https://image.invalid/" + "a" * 32 + ".png",
-                                        "sub_url": "https://image.invalid/" + "b" * 32 + ".png"}}
-                elif parsed.path == "/x/player/wbi/playurl":
-                    query = parse_qs(parsed.query)
-                    assert query["cid"] == ["222"] and query["bvid"] == [VIDEO_ID]
-                    data = play["data"]
-                else:
-                    pytest.fail("画质提取不应该扩展登录请求的范围")
-                raw = json.dumps({"code": 0, "data": data}).encode()
-                headers = {"Content-Type": "application/json"}
-            reply = io.BytesIO(raw)
-            reply.status, reply.headers, reply.url = code, headers, url
-            reply.geturl = lambda: url
-            return reply
-
-    calls = []
+        pytest.fail("带登录会话的 worker 不应该使用通用网络请求")
 
     @contextmanager
     def pool(proxy):
         assert proxy == ""
-        yield Pool()
+        yield fake_pool
 
+    monkeypatch.setattr(BiliBiliIE, "_wbi_key_cache", {})
     monkeypatch.setattr(YoutubeDL, "urlopen", no_unscoped_request)
     monkeypatch.syspath_prepend(str(WORKER.parent))
     monkeypatch.setitem(sys.modules, "bilibili", bilibili)
     monkeypatch.setattr(bilibili, "_view_pool", pool)
-    monkeypatch.setattr(sys, "argv", [str(WORKER), VIDEO, ""])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cookies": COOKIES, "cid": 222})))
+    monkeypatch.setattr(sys, "argv", [str(WORKER), url, ""])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cookies": COOKIES, "cid": cid})))
     runpy.run_path(str(WORKER), run_name="__main__")
-    out, stderr = capsys.readouterr()
-    assert_no_secrets(out, allow_signature=page_status == 200)
+    return capsys.readouterr()
+
+
+def fixture_reply(raw, status, headers, url):
+    reply = io.BytesIO(raw)
+    reply.status, reply.headers, reply.url = status, headers, url
+    reply.geturl = lambda: url
+    return reply
+
+
+def assert_scoped_get(method, url, options):
+    parsed = urlsplit(url)
+    assert method == "GET" and parsed.scheme == "https"
+    assert parsed.port in (None, 443)
+    assert parsed.hostname in {"www.bilibili.com", "api.bilibili.com"}
+    assert options["redirect"] is False
+    assert options["retries"] is False
+    sent = {key.casefold(): value for key, value in options["headers"].items()}
+    assert f"SESSDATA={SESSION}" in sent.get("cookie", "")
+    return parsed
+
+
+@pytest.mark.parametrize("input_slash", ["", "/"])
+@pytest.mark.parametrize(("parts", "selected"), [(1, 1), (2, 1), (2, 2)])
+@pytest.mark.parametrize("play_from_page", [True, False])
+def test_authenticated_video_page_is_canonicalized_before_network_and_retains_part(
+        monkeypatch, capsys, input_slash, parts, selected, play_from_page):
+    url = f"https://www.bilibili.com/video/{VIDEO_ID}{input_slash}?p={selected}"
+    canonical = f"https://www.bilibili.com/video/{VIDEO_ID}/?p={selected}"
+    cid = selected * 111
+    page, pages, play, media_url = page_body(parts, selected, play_from_page)
+    calls = []
+
+    class Pool:
+        def request(self, method, url, **options):
+            parsed = assert_scoped_get(method, url, options)
+            assert options["headers"]["Referer"] == canonical
+            calls.append(url)
+            if parsed.hostname == "www.bilibili.com":
+                if url != canonical:
+                    # Model the user's observed upstream redirect for a slashless page URL.
+                    return fixture_reply(b"", 301, {"Location": canonical}, url)
+                return fixture_reply(page.encode(), 200, {"Content-Type": "text/html; charset=utf-8"}, url)
+            if parsed.path == "/x/player/pagelist":
+                data = pages
+            elif parsed.path == "/x/web-interface/nav":
+                data = {"wbi_img": {"img_url": "https://image.invalid/" + "a" * 32 + ".png",
+                                    "sub_url": "https://image.invalid/" + "b" * 32 + ".png"}}
+            elif parsed.path == "/x/player/wbi/playurl":
+                query = parse_qs(parsed.query)
+                assert query["cid"] == [str(cid)] and query["bvid"] == [VIDEO_ID]
+                data = play["data"]
+            else:
+                pytest.fail("画质提取不应该扩大登录请求的范围")
+            return fixture_reply(json.dumps({"code": 0, "data": data}).encode(), 200,
+                                 {"Content-Type": "application/json"}, url)
+
+    out, stderr = run_real_worker_with_fake_pool(monkeypatch, capsys, url, cid, Pool())
+    assert_no_secrets(out, allow_signature=True)
     assert_no_secrets(stderr)
-    info = json.loads(out)
-    assert calls[0][1] == VIDEO
-    if page_status == 200:
-        assert info["info"]["formats"][0]["height"] == 360
-        assert info["info"]["formats"][0]["url"] == MEDIA
-        assert "error" not in info
-        paths = [urlsplit(url).path for method, url, options in calls]
-        assert ("/x/player/wbi/playurl" in paths) is (not play_from_page)
-    else:
-        assert info == {"error": True, "status": page_status}
-        assert len(calls) == 1
+    assert calls and calls[0] == canonical
+    assert [url for url in calls if urlsplit(url).hostname == "www.bilibili.com"] == [canonical]
+    info = json.loads(out)["info"]
+    assert info["id"] == f"{VIDEO_ID}_p{selected}"
+    assert info["duration"] == selected
+    assert info["formats"][0]["height"] == 360 and info["formats"][0]["url"] == media_url
+    paths = [urlsplit(url).path for url in calls]
+    assert ("/x/player/wbi/playurl" in paths) is (not play_from_page)
+
+
+@pytest.mark.parametrize(("status", "location"), [
+    (301, "https://other.invalid/fixture"),
+    (302, f"https://www.bilibili.com:8443/video/{VIDEO_ID}/?p=2"),
+    (302, f"http://www.bilibili.com/video/{VIDEO_ID}/?p=2"),
+    (307, f"https://www.bilibili.com/video/{VIDEO_ID}/?p=1"),
+    (308, f"https://www.bilibili.com/video/{VIDEO_ID}/?p=2"),
+    (412, "https://other.invalid/fixture"),
+])
+def test_authenticated_video_page_does_not_follow_location_or_expose_it(
+        monkeypatch, capsys, status, location):
+    canonical = f"https://www.bilibili.com/video/{VIDEO_ID}/?p=2"
+    calls = []
+
+    class Pool:
+        def request(self, method, url, **options):
+            calls.append(url)
+            assert_scoped_get(method, url, options)
+            assert url == canonical
+            separator = "&" if "?" in location else "?"
+            return fixture_reply(b"", status, {
+                "Set-Cookie": f"SESSDATA={SESSION}",
+                "Location": f"{location}{separator}synthetic_location={AUTHORIZATION}",
+            }, url)
+
+    out, stderr = run_real_worker_with_fake_pool(monkeypatch, capsys, VIDEO, 222, Pool())
+    assert calls == [canonical]
+    assert json.loads(out) == {"error": True, "status": status}
+    assert_no_secrets(out)
+    assert_no_secrets(stderr)
+    assert "synthetic_location" not in out + stderr
+
+
+@pytest.mark.parametrize("url", [
+    f"https://www.bilibili.com/video/{VIDEO_ID}//?p=1",
+    f"https://www.bilibili.com:8443/video/{VIDEO_ID}/?p=1",
+    f"https://www.bilibili.com/video/{VIDEO_ID}/?p=1&p=2",
+])
+def test_canonicalization_does_not_open_up_path_port_or_part_validation(monkeypatch, capsys, url):
+    class Pool:
+        def request(self, *args, **kwargs):
+            pytest.fail("不得向校验不合格的目标发送请求")
+
+    out, stderr = run_real_worker_with_fake_pool(monkeypatch, capsys, url, 111, Pool())
+    assert json.loads(out)["error"] is True
+    assert_no_secrets(out)
+    assert_no_secrets(stderr)

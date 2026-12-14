@@ -49,6 +49,10 @@ def _authenticated_info(url, stop, proxy, cookies, cid):
     info = response.get("info") if isinstance(response, dict) else None
     if not isinstance(info, dict):
         status = response.get("status") if isinstance(response, dict) else None
+        if type(status) is int and 300 <= status <= 399:
+            # 子进程只返回状态码，不读取或展示可能带敏感参数的 Location。
+            raise AppError("video_parse_failed",
+                           f"使用 B 站登录会话读取画质失败（HTTP {status}），为保护登录凭据，未跟随重定向。")
         hint = f"（HTTP {status}）" if type(status) is int and 400 <= status <= 599 else ""
         raise AppError("video_parse_failed", f"使用 B 站登录会话读取画质失败{hint}，请查看错误报告。")
     return sanitize_info(info, cookies, for_download=True)

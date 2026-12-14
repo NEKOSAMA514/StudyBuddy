@@ -15,7 +15,7 @@ else:
 
 API_PATHS = {"/x/player/pagelist", "/x/web-interface/nav", "/x/web-interface/wbi/view/detail",
              "/x/player/wbi/playurl"}
-VIDEO_PATH = re.compile(r"/video/(BV[0-9A-Za-z]{10})")
+VIDEO_PATH = re.compile(r"/video/(BV[0-9A-Za-z]{10})/?")
 PART_QUERY = re.compile(r"p=([1-9][0-9]{0,8})")
 PRIVATE_NAMES = frozenset({
     "cookie", "cookies", "cookiejar", "set_cookie", "authorization", "proxy_authorization",
@@ -106,6 +106,10 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
             or (cid is not None and (type(cid) is not int or cid <= 0))):
         raise StreamReadError()
     bvid, page_number = path[1], part[1]
+    # 分 P 清单的源链接可以没有尾斜杠；认证取流始终请求无需跳转的网页地址。
+    # 先验证原输入，再将提取器、Referer 和请求白名单对齐到同一个规范路径及 p。
+    page = page._replace(netloc="www.bilibili.com", path=f"/video/{bvid}/")
+    url = page.geturl()
     cookie_header = "; ".join(f"{name}={value}" for name, value in credentials.items())
     last_status = None
 
