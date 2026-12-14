@@ -8,10 +8,12 @@ from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit, urlunsplit
 if __package__:
     from .bilibili import _view_pool, download_cookie_snapshot
     from .bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from .partner_device_download import BILI_AKAMAI_MEDIA_HOST, is_direct_https_format, partner_device_value
     from .failure_details import transport_failure
 else:
     from bilibili import _view_pool, download_cookie_snapshot
     from bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from partner_device_download import BILI_AKAMAI_MEDIA_HOST, is_direct_https_format, partner_device_value
     from failure_details import transport_failure
 
 
@@ -33,7 +35,7 @@ def _private_name(value):
     return unquote_plus(value).strip().casefold().replace("-", "_") in PRIVATE_NAMES
 
 
-def sanitize_info(info, cookies=None, *, for_download=False):
+def sanitize_info(info, cookies=None, *, for_download=False, _scoped_bili_source=False):
     """删除登录字段/查询项；普通媒体签名可留给下载，但不能进入公开结果。"""
     credentials = download_cookie_snapshot(cookies)
     values = {v for v in credentials.values() if v}
@@ -44,34 +46,98 @@ def sanitize_info(info, cookies=None, *, for_download=False):
     def includes_secret(value):
         return any(s and s in unquote(value) for s in secrets)
 
-    def clean(value):
+    # 只在私有下载数据内保留 CDN 签名中的非认证标识。
+    media_ids = {"mid": "DedeUserID", "buvid": "buvid3"}
+    media_collections = {"formats", "requested_formats", "requested_downloads", "fragments"}
+    media_urls = {"url", "manifest_url", "fragment_base_url"}
+
+    def clean(value, *, media_context=False, media_url=False, fragment=False, relative_path=False,
+              private_root=False, format_row=False, direct_device_url=False):
         if isinstance(value, dict):
-            return {key: clean(item) for key, item in value.items()
+            return {key: clean(item, media_context=media_context and key in media_collections,
+                               media_url=media_context and (key in media_urls or fragment and key == "path"),
+                               fragment=media_context and key == "fragments",
+                               relative_path=media_context and fragment and key == "path",
+                               format_row=private_root and key == "formats",
+                               direct_device_url=format_row and key == "url" and is_direct_https_format(value))
+                    for key, item in value.items()
                     if isinstance(key, str) and not _private_name(key) and not includes_secret(key)
                     and not (for_download and key in {"webpage_url", "original_url"})}
         if isinstance(value, list):
-            return [clean(item) for item in value]
+            return [clean(item, media_context=media_context, media_url=media_url, fragment=fragment,
+                          relative_path=relative_path, format_row=format_row) for item in value]
         if not isinstance(value, str):
             return value
-        if value.lower().startswith(("https://", "http://", "//")):
+        if media_url or value.lower().startswith(("https://", "http://", "//")):
             try:
                 parsed = urlsplit(value)
                 if parsed.username is not None or parsed.password is not None or includes_secret(parsed.path):
                     return ""
+                host = parsed.hostname or ""
+                if media_url:
+                    relative = (relative_path and not parsed.scheme and not parsed.netloc
+                                and bool(parsed.path) and not value.startswith("//"))
+                    if (not value or "\\" in value or any(char.isspace() or ord(char) < 32 for char in value)
+                            or parsed.fragment or (not relative and (
+                                parsed.scheme != "https" or not host or parsed.port not in (None, 443)))):
+                        return ""
             except ValueError:
                 return ""
-            # 保持正常签名参数的原始编码与顺序，不重编码媒体签名。
+            # 只在已知签发域保留现有非认证标识例外；不扩大到共享 CDN。
+            allow_media_ids = media_url and any(
+                host == suffix or host.endswith("." + suffix) for suffix in ("bilivideo.com", "bilivideo.cn"))
+            partner_media = media_url and host == BILI_AKAMAI_MEDIA_HOST
+            allow_partner_uid = partner_media and _scoped_bili_source
+            # 设备例外只能落在下载入口会强制无重定向的直连 formats[].url。
+            partner_device = (partner_device_value(value)
+                              if allow_partner_uid and direct_device_url else None)
             components = []
             for part in parsed.query.split("&"):
                 name, _, item = part.partition("=")
-                if _private_name(name) or unquote_plus(item) in values or includes_secret(part):
+                decoded = unquote_plus(item)
+                matching = {key for key, secret in credentials.items() if decoded == secret}
+                field = unquote_plus(name)
+                verified_partner_device = (field == "buvid" and decoded == partner_device
+                                           and matching == {"buvid3"})
+                permitted_id = (matching == {media_ids.get(field)} and (
+                    allow_media_ids or (allow_partner_uid and field == "mid"
+                                        and decoded.isascii() and decoded.isdecimal())
+                    or verified_partner_device))
+                invalid_partner_device = (partner_media and field.strip().casefold() in {"buvid", "buvid3"}
+                                          and not verified_partner_device)
+                if (invalid_partner_device or _private_name(name) or (decoded in values and not permitted_id)
+                        or includes_secret(part)):
+                    if media_url:
+                        return ""  # 不能安全原样交付的媒体地址不能参与选流。
                     continue
                 components.append(part)
+            if media_url:
+                return "" if includes_secret(value) else value
             return urlunsplit(parsed._replace(query="&".join(components),
                                               fragment="" if includes_secret(parsed.fragment) else parsed.fragment))
         return "" if includes_secret(value) else value
 
-    return clean(info)
+    return clean(info, media_context=for_download, private_root=for_download)
+
+
+def is_usable_private_format(item):
+    """检查已脱敏格式；不让空地址或删掉了一段的媒体进入画质列表。"""
+    if not isinstance(item.get("url"), str) or not item["url"]:
+        return False
+    base_url = item.get("fragment_base_url")
+    if any(value is not None and (not isinstance(value, str) or not value)
+           for value in (item.get("manifest_url"), base_url)):
+        return False
+    fragments = item.get("fragments")
+    if fragments is None:
+        return True
+    return (isinstance(fragments, list) and bool(fragments)
+            and all(isinstance(fragment, dict)
+                    and not any(fragment.get(key) == "" for key in ("url", "path"))
+                    and (isinstance(fragment.get("url"), str) and bool(fragment["url"])
+                         or isinstance(base_url, str) and base_url and isinstance(fragment.get("path"), str)
+                         and bool(fragment["path"]))
+                    for fragment in fragments))
 
 
 def _https_target(url):
@@ -194,13 +260,14 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
 
             with ScopedDownloader({"quiet": True, "no_warnings": True, "logger": _Quiet(),
                                    "cachedir": False, "noplaylist": True, "skip_download": True,
+                                   "http_headers": {"User-Agent": USER_AGENT},
                                    "check_formats": False, "extractor_retries": 0}, auto_init=False) as downloader:
                 downloader.add_info_extractor(LoggedInIE())
                 info = downloader.extract_info(url, download=False, ie_key=BiliBiliIE.ie_key())
                 if not isinstance(info, dict) or info.get("id") != f"{bvid}_p{page_number}":
                     raise StreamReadError()
                 return sanitize_info(downloader.sanitize_info(info, remove_private_keys=True), credentials,
-                                     for_download=True)
+                                     for_download=True, _scoped_bili_source=True)
     except StreamReadError:
         raise
     except Exception as exc:

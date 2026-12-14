@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 from ..errors import AppError
+from .partner_device_download import partner_device_targets
 from .process import downloader_args, format_selector, network_error_hint, run_process
 
 
@@ -67,6 +68,9 @@ def download_video(url, quality, directory, on_progress=None, stop=None, source_
     if source_info is not None:
         # 此输入仅包含清洗后的媒体数据，不向下载/CDN 子进程传扫码会话。
         try:
+            if partner_device_targets(json.loads(source_info)):
+                worker = Path(__file__).with_name("partner_device_download.py").resolve()
+                args[1:3] = [str(worker), "--no-plugin-dirs", "--no-update", "--no-check-formats"]
             run_process([*args, "--load-info-json", "-"], 1800, receive, stop, input_text=source_info, stage=lambda: phase)
         except AppError as error:
             if error.code in {"download_interrupted", "video_download_timeout"}:
