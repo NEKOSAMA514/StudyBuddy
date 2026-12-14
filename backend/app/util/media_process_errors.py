@@ -1,4 +1,5 @@
 """下载子进程的公开错误映射；仅消费安全的枚举与数字。"""
+import re
 from ..errors import AppError
 
 
@@ -51,3 +52,23 @@ def stream_failure(payload, stage):
             else "video_parse_failed")
     return AppError(code, message, http, stage=stage, reason=reason, upstream_status=status,
                     provider_code=provider)
+
+
+NETWORK_REASONS = {"upstream_http", "dns_failed", "tls_certificate", "tls_handshake", "proxy_failed", "transport_failed", "upstream_timeout"}
+
+
+def cli_failure(text):
+    matched = re.findall(r"\bHTTP(?:\s+Error)?\s*[: ]\s*([345]\d{2})\b", text, re.I)
+    if matched:
+        return "upstream_http", int(matched[-1])
+    for pattern, reason in (
+        (r"\bproxy(?:error| connection| tunnel)|tunnel connection failed", "proxy_failed"),
+        (r"\bCERTIFICATE_VERIFY_FAILED\b|certificate verify failed", "tls_certificate"),
+        (r"\b(?:SSL|TLS)\b", "tls_handshake"),
+        (r"name resolution|name or service not known|getaddrinfo|(?:could not|failed to) resolve", "dns_failed"),
+        (r"timed? out|timeout", "upstream_timeout"),
+        (r"network is unreachable|connection (?:refused|reset|aborted)|failed to connect", "transport_failed"),
+    ):
+        if re.search(pattern, text, re.I):
+            return reason, None
+    return "process_failed", None

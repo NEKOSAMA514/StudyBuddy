@@ -208,7 +208,7 @@ def test_api_error_and_report_only_keep_safe_diagnostics(client, app, monkeypatc
     ("internal_error", 500, "unexpected"),
 ])
 def test_typed_worker_reasons_are_not_exposed_as_link_errors(reason, http, public_reason):
-    from app.video_download.failures import stream_failure
+    from app.util.media_process_errors import stream_failure
     error = stream_failure({"reason": reason, "debug": "untrusted fixture"}, "bilibili_parts")
     assert error.status == http and error.code != "video_link_invalid"
     assert error.details == {"stage": "bilibili_parts", "reason": public_reason}
@@ -227,7 +227,8 @@ def test_protocol_stdout_is_separate_and_local_timeout_has_its_own_reason():
 
 def test_certificate_error_is_distinct_from_tls_handshake():
     import ssl
-    from app.video_download.failure_details import cli_failure, transport_failure
+    from app.util.media_process_errors import cli_failure
+    from app.video_download.failure_details import transport_failure
     assert transport_failure(ssl.SSLCertVerificationError("fixture")) == ("tls_certificate", None)
     assert transport_failure(ssl.SSLError("fixture")) == ("tls_handshake", None)
     assert cli_failure("ERROR: SSL CERTIFICATE_VERIFY_FAILED") == ("tls_certificate", None)

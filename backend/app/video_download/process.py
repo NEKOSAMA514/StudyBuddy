@@ -10,8 +10,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 from ..errors import AppError
-from .failure_details import cli_failure, NETWORK_REASONS
-from .failures import stream_failure
+from ..util.media_process_errors import NETWORK_REASONS, cli_failure, stream_failure
 
 logger = logging.getLogger("studybuddy")
 

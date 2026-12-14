@@ -10,7 +10,7 @@ from ..errors import AppError
 from .process import downloader_args, format_selector, run_process
 from .bilibili import is_bilibili, read_parts
 from .bilibili_streams import sanitize_info
-from .failures import stream_failure
+from ..util.media_process_errors import stream_failure
 
 
 def quality_option(info, height):

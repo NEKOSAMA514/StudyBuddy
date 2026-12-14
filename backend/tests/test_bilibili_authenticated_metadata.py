@@ -410,3 +410,46 @@ def test_canonicalization_does_not_open_up_path_port_or_part_validation(monkeypa
     assert json.loads(out)["error"] is True
     assert_no_secrets(out)
     assert_no_secrets(stderr)
+
+def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
+        client, private_session, monkeypatch, capsys):
+    html, pages, _, _ = page_body(2, 2, False)
+    calls = []
+
+    class Pool:
+        def request(self, method, url, **options):
+            parsed = assert_scoped_get(method, url, options)
+            calls.append(parsed.path)
+            if parsed.hostname == "www.bilibili.com":
+                return fixture_reply(html.encode(), 200, {"Content-Type": "text/html; charset=utf-8"}, url)
+            if parsed.path == "/x/player/pagelist":
+                body = {"code": 0, "data": pages}
+            elif parsed.path == "/x/web-interface/nav":
+                body = {"code": 0, "data": {"wbi_img": {
+                    "img_url": "https://image.invalid/" + "a" * 32 + ".png",
+                    "sub_url": "https://image.invalid/" + "b" * 32 + ".png",
+                }}}
+            elif parsed.path == "/x/player/wbi/playurl":
+                assert parse_qs(parsed.query)["cid"] == ["222"]
+                body = {"code": -412, "message": f"private upstream reply {AUTHORIZATION}"}
+            else:
+                pytest.fail("画质读取不应扩大登录请求范围")
+            return fixture_reply(json.dumps(body).encode(), 200, {"Content-Type": "application/json"}, url)
+
+    def worker(args, timeout, *, input_text, **kwargs):
+        private = json.loads(input_text)
+        assert private["cookies"] == COOKIES
+        with monkeypatch.context() as scoped:
+            out, stderr = run_real_worker_with_fake_pool(scoped, capsys, args[2], private["cid"], Pool())
+        assert_no_secrets(out + stderr)
+        return out
+
+    monkeypatch.setattr(metadata, "run_process", worker)
+    response = client.post(f"{DOWNLOADS}/parse", json={"url": VIDEO})
+    assert response.status_code == 502
+    reference = response.json()["error"]
+    assert reference["reason"] == "provider_rejected"
+    assert reference["stage"] == "stream_metadata"
+    assert reference["provider_code"] == -412 and "upstream_status" not in reference
+    assert calls.count("/x/player/wbi/playurl") >= 1
+    assert_no_secrets(response.text)

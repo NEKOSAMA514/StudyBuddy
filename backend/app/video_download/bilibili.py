@@ -225,11 +225,39 @@ def _read(url, proxy, *, cookies=None):
     return parts_from_info(result.get("data"), page)
 
 
+def _validate_parts_result(result):
+    parts, source = result.get("parts"), result.get("source")
+    selected, title = result.get("selected_part"), result.get("title")
+    if (not isinstance(parts, list) or not parts or not isinstance(source, dict)
+            or type(selected) is not int or not 1 <= selected <= len(parts)
+            or not isinstance(title, str) or not title.strip()):
+        raise ValueError()
+    bvid = source.get("video_id")
+    if (source.get("platform") != "bilibili" or not isinstance(bvid, str)
+            or not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid)
+            or type(source.get("page")) is not int or source["page"] != selected
+            or type(source.get("cid")) is not int):
+        raise ValueError()
+    for number, item in enumerate(parts, 1):
+        if not isinstance(item, dict):
+            raise ValueError()
+        duration, part_title = item.get("duration"), item.get("title")
+        if (type(item.get("page")) is not int or item["page"] != number
+                or type(item.get("cid")) is not int or item["cid"] <= 0
+                or type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0
+                or not isinstance(part_title, str) or not part_title.strip()
+                or item.get("url") != f"https://www.bilibili.com/video/{bvid}?p={number}"):
+            raise ValueError()
+    current = parts[selected - 1]
+    if source["cid"] != current["cid"] or source.get("url") != current["url"]:
+        raise ValueError()
+
+
 # 启用会话时只通过 stdin 发送本次快照，不暴露到参数、环境、Cookie 文件或任务快照。
 def read_parts(url, stop=None, proxy="", *, cookies=None):
     from ..errors import AppError
     from .process import run_process
-    from .failures import stream_failure
+    from ..util.media_process_errors import stream_failure
 
     args = [sys.executable, str(Path(__file__).resolve()), url, proxy]
     credentials = download_cookie_snapshot(cookies)
@@ -248,15 +276,14 @@ def read_parts(url, stop=None, proxy="", *, cookies=None):
         if not isinstance(result, dict):
             raise ValueError()
         if "error" not in result:
-            if not isinstance(result.get("parts"), list) or not isinstance(result.get("source"), dict):
-                raise ValueError()
+            _validate_parts_result(result)
             return result
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         raise AppError("video_parse_failed", PARTS_FAILED, 500, stage=stage,
                        reason="worker_protocol_invalid") from None
     error = result["error"]
     if isinstance(error, str) and error in INPUT_ERRORS:
-        reason = "invalid_part" if error in {PART_INVALID, PART_NOT_FOUND} else "invalid_link"
+        reason = {PART_INVALID: "invalid_part", PART_NOT_FOUND: "part_not_found"}.get(error, "invalid_link")
         raise AppError("video_link_invalid", error, stage=stage, reason=reason)
     raise stream_failure(result, stage)
 

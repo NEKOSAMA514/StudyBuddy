@@ -132,3 +132,31 @@ def test_list_failure_does_not_start_stream_extraction(monkeypatch):
     monkeypatch.setattr(metadata, "run_process", lambda *a, **k: pytest.fail("不得下载 P1"))
     with pytest.raises(AppError, match="清单读取失败"):
         metadata.parse_video("https://www.bilibili.com/video/BV1UhpK6RErH?p=2")
+
+
+@pytest.mark.parametrize(("field", "replacement"), [
+    ("parts", []), ("parts", [{"page": 1}]), ("source", {}),
+    ("source", {"platform": "bilibili", "video_id": "BV1UhpK6RErH", "page": 1,
+                "cid": 999, "url": "https://www.bilibili.com/video/BV1UhpK6RErH?p=1"}),
+    ("selected_part", True), ("selected_part", 99), ("title", None),
+])
+def test_invalid_part_worker_success_is_protocol_error(monkeypatch, bili_info, field, replacement):
+    from app.video_download import process
+    result = bilibili.parts_from_info(bili_info, 1)
+    result[field] = replacement
+    monkeypatch.setattr(process, "run_process", lambda *args, **kwargs: json.dumps(result))
+    with pytest.raises(AppError) as caught:
+        bilibili.read_parts("https://www.bilibili.com/video/BV1UhpK6RErH")
+    assert caught.value.status == 500
+    assert caught.value.details == {"stage": "bilibili_parts", "reason": "worker_protocol_invalid"}
+
+
+@pytest.mark.parametrize(("message", "reason"), [
+    (bilibili.PART_INVALID, "invalid_part"), (bilibili.PART_NOT_FOUND, "part_not_found"),
+])
+def test_worker_distinguishes_invalid_and_missing_part_without_network(monkeypatch, message, reason):
+    from app.video_download import process
+    monkeypatch.setattr(process, "run_process", lambda *args, **kwargs: json.dumps({"error": message}))
+    with pytest.raises(AppError) as caught:
+        bilibili.read_parts("https://www.bilibili.com/video/BV1UhpK6RErH")
+    assert caught.value.status == 400 and caught.value.details["reason"] == reason

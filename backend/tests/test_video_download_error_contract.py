@@ -66,3 +66,48 @@ def test_upstream_http_and_platform_codes_remain_distinct_in_api_and_task(
     assert task.status_code == 200 and task.json()["status"] == "failed"
     check(task.json()["error"])
     assert len(calls) == 2
+
+def _valid_worker_parts():
+    return bilibili.parts_from_info({"bvid": "BV1UhpK6RErH", "pages": [
+        {"page": 1, "cid": 111, "duration": 1},
+        {"page": 2, "cid": 222, "duration": 2},
+    ]}, 2)
+
+
+@pytest.mark.parametrize("damage", [
+    "empty", "source_cid_missing", "source_cid_mismatch", "source_page_mismatch",
+    "selected_missing", "selected_out_of_range", "invalid_duration",
+])
+def test_invalid_parts_success_envelope_is_worker_protocol_error(client, monkeypatch, damage):
+    data = _valid_worker_parts()
+    if damage == "empty":
+        data = {"parts": [], "source": {}}
+    elif damage == "source_cid_missing":
+        del data["source"]["cid"]
+    elif damage == "source_cid_mismatch":
+        data["source"]["cid"] = 111
+    elif damage == "source_page_mismatch":
+        data["source"]["page"] = 1
+    elif damage == "selected_missing":
+        del data["selected_part"]
+    elif damage == "selected_out_of_range":
+        data["selected_part"] = 3
+    elif damage == "invalid_duration":
+        data["parts"][1]["duration"] = False
+    monkeypatch.setattr(process, "run_process", lambda *a, **kw: json.dumps(data))
+    monkeypatch.setattr(metadata, "run_process", lambda *a, **kw: pytest.fail("无效分 P 协议不得继续抽流"))
+    response = client.post(f"{ROOT}/parse", json={"url": VIDEO})
+    assert response.status_code == 500
+    assert response.json()["error"]["stage"] == "bilibili_parts"
+    assert response.json()["error"]["reason"] == "worker_protocol_invalid"
+
+
+@pytest.mark.parametrize(("message", "reason"), [
+    (bilibili.PART_INVALID, "invalid_part"), (bilibili.PART_NOT_FOUND, "part_not_found"),
+])
+def test_part_format_and_out_of_range_remain_distinct(client, monkeypatch, message, reason):
+    monkeypatch.setattr(process, "run_process", lambda *a, **kw: json.dumps({"error": message}))
+    monkeypatch.setattr(metadata, "run_process", lambda *a, **kw: pytest.fail("无效分 P 不得继续抽流"))
+    response = client.post(f"{ROOT}/parse", json={"url": VIDEO})
+    assert response.status_code == 400
+    assert response.json()["error"]["reason"] == reason
