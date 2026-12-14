@@ -13,6 +13,12 @@ function isBilibili(url: string) {
   catch { return false; }
 }
 
+type BilibiliMode = "auto" | "anonymous";
+
+function bilibiliRequest(url: string, mode: BilibiliMode) {
+  return isBilibili(url) ? { bilibili_mode: mode } : {};
+}
+
 export type QualityOption = { height: number; ext: string | null; filesize: number | null; approximate: boolean };
 type VideoPart = { page: number; cid: number; title: string; duration: number; url: string };
 type Metadata = { url: string; title: string; thumbnail: string | null; duration: number | null; qualities: number[]; default_quality: number | null; quality_options?: QualityOption[]; parts?: VideoPart[]; selected_part?: number };
@@ -20,6 +26,7 @@ type DownloadTask = {
   id: string; url: string; quality: number; metadata: Metadata | null; path: string | null;
   status: "running" | "succeeded" | "failed" | "interrupted"; stage: string; progress: number | null;
   error: { message: string; error_id?: string; log_file?: string } | null;
+  bilibili_mode?: BilibiliMode;
 };
 const storageKey = "studybuddy.videoDownloadTaskId";
 // 在标签页中保存下载任务编号，存储受限时继续依赖当前内存状态。
@@ -39,6 +46,7 @@ export function useVideoDownload() {
   const [quality, setQuality] = useState<number | "">("");
   const [selectedPart, setSelectedPart] = useState(1);
   const [metadataReady, setMetadataReady] = useState(false);
+  const [bilibiliMode, setBilibiliMode] = useState<BilibiliMode>("auto");
   const [bilibiliSession, setBilibiliSession] = useState<BilibiliSession | null>(null);
   const [loginIntent, setLoginIntent] = useState<{ url?: string; immediate: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,6 +98,7 @@ export function useVideoDownload() {
         setPollingError(false);
         setTask(next);
         setUrl(next.url);
+        setBilibiliMode(next.bilibili_mode ?? "auto");
         if (next.metadata) { setMetadata(next.metadata); setMetadataReady(true); setQuality(next.quality); setSelectedPart(next.metadata.selected_part ?? 1); }
         if (next.status === "running") {
           freshTask.current = next.id;
@@ -108,7 +117,8 @@ export function useVideoDownload() {
   }, [identifier, pollVersion]);
 
   // 更换链接或分 P 时取消旧解析，重新确认画质后才允许下载。
-  async function loadMetadata(nextUrl: string) {
+  async function loadMetadata(nextUrl: string, mode: BilibiliMode) {
+    setBilibiliMode(mode);
     parseController.current?.abort();
     const controller = new AbortController();
     parseController.current = controller;
@@ -117,7 +127,8 @@ export function useVideoDownload() {
     setQuality("");
     try {
       const result = await requestJSON<Metadata>(apiUrl("/video-downloads/parse"), {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: nextUrl }), signal: controller.signal,
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: nextUrl, ...bilibiliRequest(nextUrl, mode) }), signal: controller.signal,
       });
       if (controller.signal.aborted) return;
       setMetadata(result);
@@ -129,14 +140,14 @@ export function useVideoDownload() {
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
-  // 解析新链接前清理旧下载引用，B 站未登录时先等待用户选择。
-  async function parse() {
+  // 普通解析沿用本轮选择；只在自动模式且未确认登录时询问用户。
+  async function parse(mode: BilibiliMode = bilibiliMode) {
     setIdentifier(null);
     storedTask(null);
     setTask(null);
     setPollingError(false);
     setMetadata(null);
-    if (bilibiliLink) {
+    if (bilibiliLink && mode === "auto") {
       sessionController.current?.abort();
       parseController.current?.abort();
       const controller = new AbortController();
@@ -159,13 +170,26 @@ export function useVideoDownload() {
         return;
       }
     }
-    await loadMetadata(url);
+    await loadMetadata(url, mode);
   }
 
-  function continueParsing() {
+  function continueParsing(mode: BilibiliMode) {
     const nextUrl = loginIntent?.url;
     setLoginIntent(null);
-    if (nextUrl) void loadMetadata(nextUrl);
+    if (nextUrl) void loadMetadata(nextUrl, mode);
+  }
+
+  function changeUrl(value: string) {
+    if (value === url) return;
+    setUrl(value);
+    setBilibiliMode("auto");
+    setMetadata(null);
+    setMetadataReady(false);
+    setQuality("");
+    setTask(null);
+    setIdentifier(null);
+    storedTask(null);
+    setPollingError(false);
   }
 
   function selectPart(page: number) {
@@ -176,7 +200,7 @@ export function useVideoDownload() {
     setTask(null);
     setIdentifier(null);
     storedTask(null);
-    void loadMetadata(part.url);
+    void loadMetadata(part.url, bilibiliMode);
   }
 
   // 只按已确认的链接与画质创建下载，并保存任务编号供刷新后读取。
@@ -185,7 +209,8 @@ export function useVideoDownload() {
     setBusy(true);
     try {
       const result = await requestJSON<DownloadTask>(apiUrl("/video-downloads"), {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: metadata.url, quality }),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: metadata.url, quality, ...bilibiliRequest(metadata.url, bilibiliMode) }),
       });
       freshTask.current = result.id;
       storedTask(result.id);
@@ -209,12 +234,11 @@ export function useVideoDownload() {
 
   return {
     input: { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
-      parse, selectPart, selectQuality: setQuality,
-      changeUrl: (value: string) => { setUrl(value); setMetadata(null); setQuality(""); setTask(null); } },
+      parse, selectPart, selectQuality: setQuality, changeUrl, bilibiliMode },
     download: { task, running, localPath, openingFolder, pollingError, start, openFolder,
       retry: () => setPollVersion(value => value + 1) },
-    login: { session: bilibiliSession, intent: loginIntent, continueParsing,
+    login: { session: bilibiliSession, intent: loginIntent, continueAnonymously: () => continueParsing("anonymous"),
       open: () => setLoginIntent({ immediate: true }), close: () => setLoginIntent(null),
-      complete: (session: BilibiliSession) => { publishBilibiliSession(session); continueParsing(); } },
+      complete: (session: BilibiliSession) => { publishBilibiliSession(session); continueParsing("auto"); } },
   };
 }

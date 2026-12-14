@@ -20,9 +20,9 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
 }) {
   const { input, download, login } = useVideoDownload();
   const { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
-    parse, selectPart, selectQuality, changeUrl } = input;
+    parse, selectPart, selectQuality, changeUrl, bilibiliMode } = input;
   const { task, running, localPath, openingFolder, pollingError, start, openFolder, retry: retryDownload } = download;
-  const { session: bilibiliSession, intent: loginIntent, continueParsing, open: openLogin, close: closeLogin, complete: completeLogin } = login;
+  const { session: bilibiliSession, intent: loginIntent, continueAnonymously, open: openLogin, close: closeLogin, complete: completeLogin } = login;
 
   return <section className="panel video-download" aria-label="视频链接下载">
     <div className="panel-header"><h2>从视频链接下载</h2><span>B 站、YouTube 等</span></div>
@@ -34,12 +34,20 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
         <button type="submit" className={metadataReady ? "secondary" : "primary"} disabled={busy || running || !url.trim()}>{busy && !task ? "正在解析…" : "解析链接"}</button>
       </div>
     </form>
+    {bilibiliLink && (bilibiliMode === "anonymous" || bilibiliSession?.state === "logged_in") && <div className="bilibili-parse-mode">
+      {bilibiliMode === "anonymous" ? <span role="status">本轮使用匿名解析和下载。</span>
+        : <span>默认使用已登录的 B 站会话。</span>}
+      {bilibiliSession?.state === "logged_in" && <button type="button" className="secondary" disabled={busy || running}
+        onClick={() => void parse(bilibiliMode === "anonymous" ? "auto" : "anonymous")}>
+        {bilibiliMode === "anonymous" ? "使用登录凭证解析" : "匿名解析"}
+      </button>}
+    </div>}
     {bilibiliLink && (bilibiliSession?.state === "logged_out" || bilibiliSession?.state === "expired") && <div className="bilibili-session" role="status">
-      <span>扫码登录B站，使用AI字幕无需本地语音转写</span>
+      <span>扫码登录 B 站，可使用登录凭证解析视频和获取平台字幕。</span>
       <button type="button" disabled={busy || running} onClick={openLogin}>扫码登录</button>
     </div>}
     {loginIntent && <BilibiliLogin immediate={loginIntent.immediate} canContinue={!!loginIntent.url}
-      session={bilibiliSession} onClose={closeLogin} onContinue={continueParsing}
+      session={bilibiliSession} onClose={closeLogin} onContinue={continueAnonymously}
       onSuccess={completeLogin} />}
     {metadata && <div className="video-link-preview">
       {metadata.thumbnail && <img src={metadata.thumbnail} alt="视频封面" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}

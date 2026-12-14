@@ -9,6 +9,7 @@ import threading
 import time
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
+from .bilibili import download_cookie_snapshot
 from .bilibili_client import BilibiliClient, BilibiliError, COOKIE_NAMES
 from ..util.private_storage import persistence_supported, protect
 
@@ -18,6 +19,20 @@ def qr_image(url):
     output = io.BytesIO()
     qrcode.make(url).save(output, format="PNG")
     return "data:image/png;base64," + base64.b64encode(output.getvalue()).decode()
+
+
+def _navigation_state(payload):
+    if not isinstance(payload, dict) or type(payload.get("code")) is not int:
+        return "unknown"
+    if payload["code"] == -101:
+        return "expired"
+    data = payload.get("data")
+    if payload["code"] != 0 or not isinstance(data, dict):
+        return "unknown"
+    logged_in = data.get("isLogin")
+    if type(logged_in) is not bool:
+        return "unknown"
+    return "logged_in" if logged_in else "expired"
 
 
 class BilibiliSessions:
@@ -32,9 +47,10 @@ class BilibiliSessions:
         self._cookies = {}
         if self.path.exists() and persistence_supported():
             try:
-                self._cookies = json.loads(protect(self.path.read_bytes(), decrypt=True))
-                if not self._cookies.get("SESSDATA"):
+                saved = json.loads(protect(self.path.read_bytes(), decrypt=True))
+                if not download_cookie_snapshot(saved):
                     raise ValueError()
+                self._cookies = saved
                 self.state, self.persistent = "unknown", True
             except Exception:
                 self.warning = "已保存的 B 站登录无法读取，请重新登录。"
@@ -42,6 +58,11 @@ class BilibiliSessions:
     def cookies(self):
         with self.lock:
             return dict(self._cookies)
+
+    def download_cookies(self):
+        with self.lock:
+            # 未确认的会话仍可用于验证，但不随下载请求发送。
+            return download_cookie_snapshot(self._cookies) if self.state == "logged_in" else {}
 
     def public(self):
         return {"state": self.state, "persistent": self.persistent,
@@ -54,9 +75,7 @@ class BilibiliSessions:
             if not cookies:
                 return self.public()
         try:
-            nav = BilibiliClient(self.proxy()).navigation(cookies)
-            state = "logged_in" if (nav.get("data") or {}).get("isLogin") else (
-                "expired" if nav.get("code") == -101 or nav.get("code") == 0 else "unknown")
+            state = _navigation_state(BilibiliClient(self.proxy()).navigation(cookies))
         except BilibiliError:
             state = "unknown"
         with self.lock:
@@ -64,6 +83,7 @@ class BilibiliSessions:
                 self.state = state
                 if state == "expired":
                     self._cookies = {}
+                    self.revision += 1
             return self.public()
 
     def _record(self, identifier):
@@ -123,16 +143,18 @@ class BilibiliSessions:
                 payload, headers = client.request(
                     "https://passport.bilibili.com/x/passport-login/web/qrcode/poll",
                     {"qrcode_key": key, "source": "main-fe-header"})
-                data = payload.get("data") or {}
-                code = data.get("code") if payload.get("code") == 0 else None
-                state = {86101: "waiting", 86090: "scanned", 86038: "expired", 0: "success"}.get(code, "unknown")
+                data = payload.get("data")
+                code = data.get("code") if payload.get("code") == 0 and isinstance(data, dict) else None
+                state = ({86101: "waiting", 86090: "scanned", 86038: "expired", 0: "success"}.get(code, "unknown")
+                         if type(code) is int else "unknown")
                 if state == "success":
                     candidate = {}
                     for header in headers:
                         parsed = SimpleCookie()
                         parsed.load(header)
                         candidate.update({name: parsed[name].value for name in COOKIE_NAMES if name in parsed})
-                    if not candidate.get("SESSDATA"):
+                    if not download_cookie_snapshot(candidate):
+                        candidate = None
                         raise BilibiliError("credentials_missing")
                     if not candidate.get("buvid3"):
                         try:
@@ -144,8 +166,10 @@ class BilibiliSessions:
                             pass
             else:
                 state = "success"
-            if state == "success" and not (client.navigation(candidate).get("data") or {}).get("isLogin"):
-                state = "failed"
+            if state == "success":
+                verified = _navigation_state(client.navigation(candidate))
+                if verified != "logged_in":
+                    state = "failed" if verified == "expired" else "unknown"
         except BilibiliError:
             state = "unknown"
         with self.lock:

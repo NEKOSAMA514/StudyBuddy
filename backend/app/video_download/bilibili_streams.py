@@ -1,0 +1,196 @@
+"""受限的 B 站登录取流子进程；登录凭据仅由 stdin 传入。"""
+from io import BytesIO
+import json
+import re
+import sys
+from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit, urlunsplit
+
+if __package__:
+    from .bilibili import _view_pool, download_cookie_snapshot
+    from .bilibili_client import COOKIE_NAMES, MAX_BYTES
+else:
+    from bilibili import _view_pool, download_cookie_snapshot
+    from bilibili_client import COOKIE_NAMES, MAX_BYTES
+
+
+API_PATHS = {"/x/player/pagelist", "/x/web-interface/nav", "/x/web-interface/wbi/view/detail",
+             "/x/player/wbi/playurl"}
+VIDEO_PATH = re.compile(r"/video/(BV[0-9A-Za-z]{10})/?")
+PART_QUERY = re.compile(r"p=([1-9][0-9]{0,8})")
+PRIVATE_NAMES = frozenset({
+    "cookie", "cookies", "cookiejar", "set_cookie", "authorization", "proxy_authorization",
+    "access_token", "refresh_token", "auth_token", "token", "auth", "api_key", "apikey",
+    "password", "session_id", "sessionid", "dedeuserid__ckmd5",
+    *(name.casefold() for name in COOKIE_NAMES),
+})
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+
+
+def _private_name(value):
+    return unquote_plus(value).strip().casefold().replace("-", "_") in PRIVATE_NAMES
+
+
+def sanitize_info(info, cookies=None, *, for_download=False):
+    """删除登录字段/查询项；普通媒体签名可留给下载，但不能进入公开结果。"""
+    credentials = download_cookie_snapshot(cookies)
+    values = {v for v in credentials.values() if v}
+    # 用户编号等短值只能按查询值精确匹配，不能全局替换正常路径、标题或清晰度。
+    secrets = {v for k, v in credentials.items() if k in {"SESSDATA", "bili_jct"} and len(v) >= 8}
+    secrets.update(unquote(v) for v in tuple(secrets))
+
+    def includes_secret(value):
+        return any(s and s in unquote(value) for s in secrets)
+
+    def clean(value):
+        if isinstance(value, dict):
+            return {key: clean(item) for key, item in value.items()
+                    if isinstance(key, str) and not _private_name(key) and not includes_secret(key)
+                    and not (for_download and key in {"webpage_url", "original_url"})}
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        if not isinstance(value, str):
+            return value
+        if value.lower().startswith(("https://", "http://", "//")):
+            try:
+                parsed = urlsplit(value)
+                if parsed.username is not None or parsed.password is not None or includes_secret(parsed.path):
+                    return ""
+            except ValueError:
+                return ""
+            # 保持正常签名参数的原始编码与顺序，不重编码媒体签名。
+            components = []
+            for part in parsed.query.split("&"):
+                name, _, item = part.partition("=")
+                if _private_name(name) or unquote_plus(item) in values or includes_secret(part):
+                    continue
+                components.append(part)
+            return urlunsplit(parsed._replace(query="&".join(components),
+                                              fragment="" if includes_secret(parsed.fragment) else parsed.fragment))
+        return "" if includes_secret(value) else value
+
+    return clean(info)
+
+
+def _https_target(url):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
+            or parsed.port not in (None, 443) or parsed.fragment):
+        raise ValueError("invalid_bilibili_target")
+    return parsed
+
+
+class StreamReadError(Exception):
+    def __init__(self, status=None):
+        self.status = status
+        super().__init__("bilibili_stream_unavailable")
+
+
+class _Quiet:
+    def debug(self, *args, **kwargs): pass
+    def warning(self, *args, **kwargs): pass
+    def error(self, *args, **kwargs): pass
+
+
+def extract_authenticated(url, proxy, cookies, *, cid=None):
+    from urllib3.util import Timeout
+    from yt_dlp import YoutubeDL
+    from yt_dlp.extractor.bilibili import BiliBiliIE
+    from yt_dlp.networking import Request, Response
+    from yt_dlp.networking.exceptions import HTTPError, RequestError
+
+    page = _https_target(url)
+    path, part = VIDEO_PATH.fullmatch(page.path), PART_QUERY.fullmatch(page.query)
+    credentials = download_cookie_snapshot(cookies)
+    if (page.hostname != "www.bilibili.com" or not path or not part or not credentials
+            or (cid is not None and (type(cid) is not int or cid <= 0))):
+        raise StreamReadError()
+    bvid, page_number = path[1], part[1]
+    # 分 P 清单的源链接可以没有尾斜杠；认证取流始终请求无需跳转的网页地址。
+    # 先验证原输入，再将提取器、Referer 和请求白名单对齐到同一个规范路径及 p。
+    page = page._replace(netloc="www.bilibili.com", path=f"/video/{bvid}/")
+    url = page.geturl()
+    cookie_header = "; ".join(f"{name}={value}" for name, value in credentials.items())
+    last_status = None
+
+    class LoggedInIE(BiliBiliIE):
+        @classmethod
+        def ie_key(cls):
+            return BiliBiliIE.ie_key()
+
+        @property
+        def is_logged_in(self):
+            # 仅影响锁定提取器选择登录流程；不把凭据放入通用 CookieJar。
+            return True
+
+        def _get_chapters(self, *args, **kwargs):
+            # 画质提取不需要读取字幕/章节，也不需要给它们扩大凭据范围。
+            return None
+
+    try:
+        with _view_pool(proxy) as pool:
+            class ScopedDownloader(YoutubeDL):
+                def urlopen(self, req):
+                    nonlocal last_status
+                    if not isinstance(req, Request) or req.method != "GET" or req.data is not None:
+                        raise RequestError("unexpected_bilibili_request")
+                    try:
+                        dest = _https_target(req.url)
+                    except ValueError:
+                        raise RequestError("unexpected_bilibili_target") from None
+                    if dest.hostname == "www.bilibili.com":
+                        allowed = dest.path == page.path and dest.query == page.query
+                    elif dest.hostname == "api.bilibili.com" and dest.path in API_PATHS:
+                        query = parse_qs(dest.query)
+                        allowed = not any(_private_name(name) for name in query)
+                        if "bvid" in query:
+                            allowed = allowed and query["bvid"] == [bvid]
+                        if dest.path == "/x/player/wbi/playurl" and cid is not None:
+                            allowed = allowed and query.get("bvid") == [bvid] and query.get("cid") == [str(cid)]
+                    else:
+                        allowed = False
+                    if not allowed:
+                        raise RequestError("unexpected_bilibili_target")
+                    # 请求一律不跟随跳转，不让提取器给 Cookie 选择发送目标。
+                    with pool.request("GET", req.url, headers={
+                        "User-Agent": USER_AGENT, "Referer": url, "Origin": "https://www.bilibili.com",
+                        "Cookie": cookie_header,
+                    }, redirect=False, retries=False, preload_content=False,
+                        timeout=Timeout(connect=10, read=10)) as response:
+                        if response.status != 200:
+                            last_status = response.status
+                            safe_url = urlunsplit(dest._replace(query=""))
+                            raise HTTPError(Response(BytesIO(), safe_url, {}, status=response.status))
+                        raw = response.read(MAX_BYTES + 1)
+                        if len(raw) > MAX_BYTES:
+                            raise RequestError("bilibili_response_too_large")
+                        headers = {"Content-Type": response.headers.get("Content-Type", "")}
+                        return Response(BytesIO(raw), req.url, headers, status=200)
+
+            with ScopedDownloader({"quiet": True, "no_warnings": True, "logger": _Quiet(),
+                                   "cachedir": False, "noplaylist": True, "skip_download": True,
+                                   "check_formats": False, "extractor_retries": 0}, auto_init=False) as downloader:
+                downloader.add_info_extractor(LoggedInIE())
+                info = downloader.extract_info(url, download=False, ie_key=BiliBiliIE.ie_key())
+                if not isinstance(info, dict) or info.get("id") != f"{bvid}_p{page_number}":
+                    raise StreamReadError()
+                return sanitize_info(downloader.sanitize_info(info, remove_private_keys=True), credentials,
+                                     for_download=True)
+    except Exception:
+        raise StreamReadError(last_status) from None
+
+
+if __name__ == "__main__":
+    try:
+        private = json.load(sys.stdin)
+        cid = private["cid"]
+        if type(cid) is not int or cid <= 0:
+            raise StreamReadError()
+        info = extract_authenticated(sys.argv[1], sys.argv[2], private["cookies"], cid=cid)
+        result = {"info": info}
+    except StreamReadError as error:
+        # 原始异常或不可信响应不能进入合流 stderr、日志或公开错误。
+        result = {"error": True, "status": error.status}
+    except Exception:
+        result = {"error": True}
+    print(json.dumps(result, ensure_ascii=False, allow_nan=False))

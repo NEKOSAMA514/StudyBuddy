@@ -13,16 +13,18 @@ from ..util.json_io import atomic_json
 from .metadata import parse_video
 from .download import download_video
 from .urls import video_url
+from .bilibili import is_bilibili
 from ..settings.network_settings import effective_proxy
 
 
 # 持有单个后台下载和磁盘状态，重启时将未完成记录明确标为中断。
 class VideoDownloads:
-    def __init__(self, directory, diagnostics, get_settings):
+    def __init__(self, directory, diagnostics, get_settings, *, get_bilibili_cookies=None):
         self.directory = Path(directory).resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.diagnostics = diagnostics
         self.get_settings = get_settings
+        self.get_bilibili_cookies = get_bilibili_cookies
         self.lock = threading.RLock()
         self.stop = threading.Event()
         self.thread = None
@@ -106,8 +108,21 @@ class VideoDownloads:
         opener(str(Path(value["path"]).parent))
         return {"opened": True}
 
+    def parse(self, url, *, bilibili_mode="auto"):
+        return self._parse(url, bilibili_mode, effective_proxy(self.get_settings()))
+
+    def _parse(self, url, bilibili_mode, proxy, source_path=None, *, capture_authenticated_info=None):
+        url = video_url(url)
+        # 只在本次 B 站操作开始时读取会话；匿名模式不读取凭据。
+        if bilibili_mode == "auto" and is_bilibili(url) and self.get_bilibili_cookies:
+            cookies = self.get_bilibili_cookies()
+            if cookies:
+                return parse_video(url, self.stop, source_path, proxy, bilibili_cookies=cookies,
+                                   capture_authenticated_info=capture_authenticated_info)
+        return parse_video(url, self.stop, source_path, proxy)
+
     # 创建任务并在启动时固定代理，后续设置保存不改变进行中的下载。
-    def start(self, url, quality):
+    def start(self, url, quality, *, bilibili_mode="auto"):
         url = video_url(url)
         with self.lock:
             if self.stop.is_set():
@@ -118,6 +133,7 @@ class VideoDownloads:
             (self.directory / identifier).mkdir()
             self.locations[identifier] = self.directory / identifier
             self.current = {"id": identifier, "url": url, "quality": quality, "metadata": None,
+                            "bilibili_mode": bilibili_mode,
                             "status": "running", "stage": "parsing", "progress": None, "error": None,
                             "path": None, "relative_path": None, "created_at": datetime.now(timezone.utc).isoformat()}
             self._save(self.current)
@@ -143,9 +159,15 @@ class VideoDownloads:
 
         try:
             source_path = directory / "source.info.json"
-            metadata = parse_video(self.current["url"], self.stop, source_path, proxy)
+            private_source = []
+            metadata = self._parse(self.current["url"], self.current["bilibili_mode"], proxy, source_path,
+                                   capture_authenticated_info=private_source.append)
             update({"metadata": metadata, "url": metadata["url"], "stage": "downloading"})
-            path = download_video(metadata["url"], self.current["quality"], directory, update, self.stop, source_path, proxy)
+            if private_source:
+                path = download_video(metadata["url"], self.current["quality"], directory, update, self.stop,
+                                      proxy=proxy, source_info=private_source.pop())
+            else:
+                path = download_video(metadata["url"], self.current["quality"], directory, update, self.stop, source_path, proxy)
             source_path.unlink(missing_ok=True)
             if self.stop.is_set():
                 raise AppError("download_interrupted", "下载已中断，请重新下载。")

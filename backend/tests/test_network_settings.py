@@ -71,10 +71,10 @@ def test_no_saved_config_is_direct(tmp_path):
 @pytest.mark.parametrize("url", ["https://www.bilibili.com/video/test", "https://www.youtube.com/watch?v=test", "https://www.tiktok.com/@test/video/1"])
 def test_parse_uses_current_proxy_for_every_platform(url, client, monkeypatch):
     calls = []
-    def parse(url, stop, proxy):
+    def parse(url, stop, source_path, proxy):
         calls.append(proxy)
         return {"url": url}
-    monkeypatch.setattr("app.video_download.api.parse_video", parse)
+    monkeypatch.setattr("app.video_download.tasks.parse_video", parse)
     route = "/api/v1/video-downloads/parse"
     assert client.post(route, json={"url": url}).status_code == 200
     assert client.put("/api/v1/settings/network", json={"enabled": True, "url": "http://localhost:7890"}).status_code == 200

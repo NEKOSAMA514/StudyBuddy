@@ -11,6 +11,8 @@ test.beforeAll(async ({ request, baseURL }) => {
 async function mockDownloads(page: Page) {
   const login = { state: "logged_in", persistent: true, poll: "waiting", statusReads: 0, polls: 0, ids: [] as string[], cancelled: [] as string[] };
   const state = { posts: [] as string[], selections: [] as unknown[], starts: 0, done: false, fail: false, failPoll: false, failImport: false, failAnalysis: false, ext: "webm", finalExt: null as string | null, stage: "downloading", progress: 50 as number | null, heights: [144, 240, 360, 480, 720, 1080], defaultQuality: 360 as number | null, thumbnail: "https://test.invalid/cover.svg" as string | null };
+  const parses: { url: string; bilibili_mode?: string }[] = [];
+  const downloads: { url: string; quality: number; bilibili_mode?: string }[] = [];
   let task: any = null;
   const video = { id: "imported-video", filename: "链接下载测试视频-360P.webm", size_bytes: 1024, duration: 125, created_at: "2026-10-12T00:00:00Z", latest_task: null as any };
   const videos: typeof video[] = [];
@@ -49,10 +51,15 @@ async function mockDownloads(page: Page) {
     }
     else if (path === "/api/v1/videos") body = videos;
     else if (path === "/api/v1/documents") body = [];
-    else if (path === "/api/v1/video-downloads/parse") body = { ...metadata(), url: route.request().postDataJSON().url };
+    else if (path === "/api/v1/video-downloads/parse") {
+      const input = route.request().postDataJSON();
+      parses.push(input);
+      body = { ...metadata(), url: input.url };
+    }
     else if (path === "/api/v1/video-downloads") {
       const input = route.request().postDataJSON();
-      task = { id: String(++state.starts).padStart(32, "0"), url: input.url, quality: input.quality,
+      downloads.push(input);
+      task = { id: String(++state.starts).padStart(32, "0"), url: input.url, quality: input.quality, bilibili_mode: input.bilibili_mode,
         metadata: metadata(), status: "running", stage: state.stage, progress: state.progress, format_id: "video-test", path: null, relative_path: null, error: null };
       body = task;
     } else if (path.endsWith("/import")) {
@@ -86,7 +93,7 @@ async function mockDownloads(page: Page) {
     else throw new Error("出现范围外接口：" + path);
     await route.fulfill({ json: body });
   });
-  return Object.assign(state, { login });
+  return Object.assign(state, { login, parses, downloads });
 }
 
 async function preview(page: Page) {
@@ -117,6 +124,7 @@ for (const [kind, shared] of [
       }
       await expect(page.getByRole("heading", { name: "链接下载测试视频", exact: true })).toBeVisible();
       expect(state.posts.filter(path => path === "/api/v1/video-downloads/parse")).toHaveLength(1);
+      expect(state.parses).toEqual([{ url: shared, bilibili_mode: loggedIn ? "auto" : "anonymous" }]);
       expect(state.starts).toBe(0);
     });
   }
@@ -433,8 +441,11 @@ function partMetadata(selected: number, count = 3) {
 
 test("多 P 默认首 P，切换更新时长画质并下载明确的 P 链接", async ({ page }) => {
   await mockDownloads(page);
+  const modes: unknown[] = [];
   await page.route("**/api/v1/video-downloads/parse", route => {
-    const input = new URL(route.request().postDataJSON().url);
+    const payload = route.request().postDataJSON();
+    const input = new URL(payload.url);
+    modes.push(payload.bilibili_mode);
     return route.fulfill({ json: partMetadata(Number(input.searchParams.get("p") || 1)) });
   });
   await page.goto("/#summary");
@@ -458,7 +469,8 @@ test("多 P 默认首 P，切换更新时长画质并下载明确的 P 链接", 
   }
   const request = page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname === "/api/v1/video-downloads");
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
-  expect((await request).postDataJSON()).toEqual({ url: partMetadata(2).url, quality: 480 });
+  expect((await request).postDataJSON()).toEqual({ url: partMetadata(2).url, quality: 480, bilibili_mode: "auto" });
+  expect(modes).toEqual(["auto", "auto"]);
 });
 
 test("指定 P 默认选中，快速切换时旧响应不会覆盖最新选择", async ({ page }) => {
@@ -534,12 +546,13 @@ async function openCredentials(page: Page) {
   return page.getByRole("region", { name: "登录凭证管理", exact: true });
 }
 
-test("未登录检测 B 站时使用指定提示文案，暂不登录继续解析", async ({ page }) => {
+test("未登录时说明凭证用途，暂不登录后同链接重试仍匿名", async ({ page }) => {
   const state = await mockDownloads(page);
   state.login.state = "logged_out";
   await requestBilibiliPreview(page);
   const dialog = page.getByRole("dialog", { name: "B 站登录", exact: true });
-  await expect(dialog.getByRole("heading", { name: "扫码登录B站，使用AI字幕无需本地语音转写", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "扫码登录 B 站", exact: true })).toBeVisible();
+  await expect(dialog).toContainText("按需解析和下载 B 站视频，以及获取平台字幕");
   if (test.info().project.name === "desktop-887") {
     await page.setViewportSize({ width: 598, height: 871 });
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -549,8 +562,11 @@ test("未登录检测 B 站时使用指定提示文案，暂不登录继续解�
   await dialog.getByRole("button", { name: "暂不登录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "链接下载测试视频", exact: true })).toBeVisible();
   expect(state.login.ids).toEqual([]);
+  await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "解析链接", exact: true }).click();
-  await expect(dialog).toBeVisible();
+  await expect(page.getByRole("heading", { name: "链接下载测试视频", exact: true })).toBeVisible();
+  expect(state.parses.map(input => input.bilibili_mode)).toEqual(["anonymous", "anonymous"]);
+  await expect(dialog).toHaveCount(0);
 });
 
 test("扫码成功自动继续原链接解析，保存状态可退出并重新提示", async ({ page }) => {
@@ -563,6 +579,7 @@ test("扫码成功自动继续原链接解析，保存状态可退出并重新�
   await expect(dialog.getByAltText("B 站登录二维码")).toBeVisible();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "链接下载测试视频", exact: true })).toBeVisible();
+  expect(state.parses).toEqual([{ url: "https://b23.tv/test", bilibili_mode: "auto" }]);
   await expect(page.locator(".bilibili-session")).toHaveCount(0);
   const credentials = await openCredentials(page);
   await expect(credentials.getByText("已登录", { exact: true })).toBeVisible();
@@ -626,24 +643,88 @@ test("非 B 站链接不查询或弹出 B 站登录", async ({ page }) => {
   await requestBilibiliPreview(page, "https://www.youtube.com/watch?v=hh73MR7j_WM");
   await expect(page.getByRole("heading", { name: "链接下载测试视频", exact: true })).toBeVisible();
   expect(state.login.statusReads).toBe(0);
+  expect(state.parses).toEqual([{ url: "https://www.youtube.com/watch?v=hh73MR7j_WM" }]);
   await expect(page.getByRole("dialog", { name: "B 站登录", exact: true })).toHaveCount(0);
 });
 
-test("暂不登录后切换分 P 不重复询问登录", async ({ page }) => {
-  const state = await mockDownloads(page);
-  state.login.state = "logged_out";
-  await page.route("**/api/v1/video-downloads/parse", route => {
-    const selected = Number(new URL(route.request().postDataJSON().url).searchParams.get("p") || 1);
-    return route.fulfill({ json: partMetadata(selected) });
+for (const session of ["logged_out", "unknown", "logged_in"]) {
+  test(session + " 可选匿名，切换分 P 和下载仍保持匿名", async ({ page }) => {
+    const state = await mockDownloads(page);
+    state.login.state = session;
+    const parses: unknown[] = [];
+    await page.route("**/api/v1/video-downloads/parse", route => {
+      const input = route.request().postDataJSON();
+      parses.push(input);
+      const selected = Number(new URL(input.url).searchParams.get("p") || 1);
+      return route.fulfill({ json: partMetadata(selected) });
+    });
+    const originalUrl = "https://b23.tv/test";
+    if (session === "logged_in") {
+      await page.goto("/#summary");
+      await page.getByLabel("视频链接", { exact: true }).fill(originalUrl);
+      await page.getByRole("button", { name: "匿名解析", exact: true }).click();
+    } else {
+      await requestBilibiliPreview(page);
+      await page.getByRole("button", { name: "暂不登录", exact: true }).click();
+    }
+    await expect(page.getByLabel("视频分 P")).toHaveValue("1");
+    await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toBeVisible();
+    const statusReads = state.login.statusReads;
+    await page.getByLabel("视频分 P").selectOption("2");
+    await expect(page.getByRole("heading", { name: "P2 第2讲", exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "B 站登录", exact: true })).toHaveCount(0);
+    expect(state.login.statusReads).toBe(statusReads);
+    expect(parses).toEqual([
+      { url: originalUrl, bilibili_mode: "anonymous" },
+      { url: partMetadata(2).url, bilibili_mode: "anonymous" },
+    ]);
+    await page.getByRole("button", { name: "下载视频", exact: true }).click();
+    await expect(page.getByRole("button", { name: "下载中…", exact: true })).toBeVisible();
+    expect(state.downloads).toEqual([{ url: partMetadata(2).url, quality: 480, bilibili_mode: "anonymous" }]);
   });
-  await requestBilibiliPreview(page);
-  await page.getByRole("button", { name: "暂不登录", exact: true }).click();
-  await expect(page.getByLabel("视频分 P")).toBeVisible();
-  const statusReads = state.login.statusReads;
-  await page.getByLabel("视频分 P").selectOption("2");
-  await expect(page.getByRole("heading", { name: "P2 第2讲", exact: true })).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "B 站登录", exact: true })).toHaveCount(0);
-  expect(state.login.statusReads).toBe(statusReads);
+}
+
+test("刷新后重试匿名下载，换链接恢复已登录默认", async ({ page }) => {
+  const state = await mockDownloads(page);
+  state.fail = true;
+  await page.goto("/#summary");
+  await page.getByLabel("视频链接", { exact: true }).fill("https://b23.tv/test");
+  await page.getByRole("button", { name: "匿名解析", exact: true }).click();
+  await page.getByRole("button", { name: "下载视频", exact: true }).click();
+  await expect(page.getByText("下载失败", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "下载视频", exact: true }).click();
+  await expect.poll(() => state.downloads.length).toBe(2);
+  await expect(page.getByText("下载失败", { exact: true })).toBeVisible();
+  expect(state.downloads.map(input => input.bilibili_mode)).toEqual(["anonymous", "anonymous"]);
+  const nextUrl = "https://www.bilibili.com/video/BV1UhpK6RErH";
+  await page.getByLabel("视频链接", { exact: true }).fill(nextUrl);
+  await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "解析链接", exact: true }).click();
+  await expect(page.getByRole("button", { name: "下载视频", exact: true })).toBeEnabled();
+  expect(state.parses).toEqual([
+    { url: "https://b23.tv/test", bilibili_mode: "anonymous" },
+    { url: nextUrl, bilibili_mode: "auto" },
+  ]);
+});
+
+test("已登录时可明确从匿名切回登录解析", async ({ page }) => {
+  const state = await mockDownloads(page);
+  const url = "https://b23.tv/test";
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/#summary");
+  await page.getByLabel("视频链接", { exact: true }).fill(url);
+  await expect(page.getByText("默认使用已登录的 B 站会话。", { exact: true })).toBeVisible();
+  const mode = page.locator(".bilibili-parse-mode");
+  expect(await mode.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "匿名解析", exact: true }).click();
+  await page.getByRole("button", { name: "使用登录凭证解析", exact: true }).click();
+  await expect(page.getByRole("button", { name: "下载视频", exact: true })).toBeEnabled();
+  expect(state.parses).toEqual([
+    { url, bilibili_mode: "anonymous" },
+    { url, bilibili_mode: "auto" },
+  ]);
 });
 
 test("扫码登录后刷新恢复后端登录状态，不重复扫码", async ({ page }) => {
@@ -713,7 +794,7 @@ for (const status of ["logged_out", "expired", "logged_in", "unknown"]) {
     await response;
     const banner = page.locator(".bilibili-session");
     if (["logged_out", "expired"].includes(status)) {
-      await expect(banner).toContainText("扫码登录B站，使用AI字幕无需本地语音转写");
+      await expect(banner).toContainText("扫码登录 B 站，可使用登录凭证解析视频和获取平台字幕。");
       await expect(banner.getByRole("button", { name: "扫码登录", exact: true })).toBeVisible();
       await expect(banner.getByRole("button", { name: "退出登录", exact: true })).toHaveCount(0);
       if (test.info().project.name === "desktop-887" && status === "logged_out") {
