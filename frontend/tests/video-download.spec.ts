@@ -991,3 +991,20 @@ test("下载任务回执交接详情，列表及首次任务读取失败不丢�
   expect(state.selections).toHaveLength(1);
   expect(state.posts.filter(path => path.endsWith("/import"))).toHaveLength(1);
 });
+
+
+test("扫码申请 DNS 失败显示原因，不显示二维码或轮询", async ({ page }) => {
+  const state = await mockDownloads(page);
+  state.login.state = "logged_out";
+  await page.route("**/api/v1/bilibili/login", async route => {
+    await route.fulfill({ json: { id: route.request().postDataJSON().id,
+      state: "failed", failure: { reason: "dns_failed" } } });
+  });
+  await page.goto("/#summary");
+  await page.getByLabel("视频链接", { exact: true }).fill("https://b23.tv/test");
+  await page.locator(".bilibili-session").getByRole("button", { name: "扫码登录", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "B 站登录", exact: true });
+  await expect(dialog.getByRole("status")).toHaveText("当前运行环境无法解析 B 站登录域名，尚未连接到 B 站。");
+  await expect(dialog.getByAltText("B 站登录二维码")).toHaveCount(0);
+  expect(state.login.polls).toBe(0);
+});
