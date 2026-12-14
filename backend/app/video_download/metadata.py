@@ -7,6 +7,7 @@ from yt_dlp import YoutubeDL
 from ..errors import AppError
 from .process import downloader_args, format_selector, network_error_hint, run_process
 from .bilibili import is_bilibili, read_parts
+from .bilibili_client import COOKIE_NAMES
 
 
 def quality_option(info, height):
@@ -31,13 +32,32 @@ def quality_option(info, height):
     return {"height": height, "ext": selected.get("ext"), "filesize": round(sum(sizes)), "approximate": approximate}
 
 
+_PRIVATE_FIELDS = frozenset({"cookie", "cookies", "set-cookie", "authorization", "proxy-authorization",
+                             "dedeuserid__ckmd5", *(name.casefold() for name in COOKIE_NAMES)})
+
+
+def _without_bilibili_credentials(value):
+    # 不接受下载器 JSON 中的登录字段，包含 formats/requested_formats 等嵌套对象。
+    if isinstance(value, dict):
+        return {key: _without_bilibili_credentials(item) for key, item in value.items()
+                if key.casefold() not in _PRIVATE_FIELDS}
+    if isinstance(value, list):
+        return [_without_bilibili_credentials(item) for item in value]
+    return value
+
+
 # 固定本次代理读取视频元信息、分 P 和画质，保留实际下载可复用的源信息。
-def parse_video(url, stop=None, source_path=None, proxy=""):
+def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=None):
     url = video_url(url)
+    bilibili = is_bilibili(url)
     try:
-        parts = read_parts(url, stop, proxy) if is_bilibili(url) else None
+        parts = None
+        if bilibili:
+            session = {"cookies": bilibili_cookies} if bilibili_cookies else {}
+            parts = read_parts(url, stop, proxy, **session)
         if parts:
             url = parts["source"]["url"]
+        # 扫码会话仅供分 P 官方接口使用，抽流与下载继续使用匿名下载器。
         raw = run_process([*downloader_args(proxy, url), "-J", "--", url], 45, stop=stop)
     except AppError as error:
         enriched = network_error_hint(url, error, proxy)
@@ -61,9 +81,11 @@ def parse_video(url, stop=None, source_path=None, proxy=""):
     if parts:
         # 下载直接读取此快照，保证文件名、时长和来源均对应已选择的 P。
         info.update(title=parts["title"], duration=parts["parts"][parts["selected_part"] - 1]["duration"])
-        raw = json.dumps(info, ensure_ascii=False)
+    if bilibili:
+        info = _without_bilibili_credentials(info)
     if source_path is not None:
-        Path(source_path).write_text(raw, encoding="utf-8")
+        payload = json.dumps(info, ensure_ascii=False) if bilibili else raw
+        Path(source_path).write_text(payload, encoding="utf-8")
     duration = info.get("duration")
     duration = duration if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0 else None
     thumbnail = info.get("thumbnail")

@@ -55,7 +55,9 @@ def create_app(settings=None, pipeline_factory=Pipeline, start_worker=True, docu
     diagnostics = Diagnostics(settings.log_dir, current_secrets)
     pipeline = pipeline_factory(current.read, sessions, diagnostics)
     downloads = ModelDownloads(settings, diagnostics)
-    video_downloads = VideoDownloads(settings.data_dir / "downloads", diagnostics, current.read)
+    bilibili_sessions = BilibiliSessions(settings.data_dir, lambda: effective_proxy(current.read()))
+    video_downloads = VideoDownloads(settings.data_dir / "downloads", diagnostics, current.read,
+                                     get_bilibili_cookies=bilibili_sessions.download_cookies)
     worker = Worker(sessions, diagnostics, {"video": (Task, pipeline)})
     current_settings = SettingsService(current, sessions, downloads, diagnostics, worker.lock, pipeline.release_recognizer)
     document_pipeline = DocumentPipeline(current.read, sessions, diagnostics, document_model_factory)
@@ -93,7 +95,6 @@ def create_app(settings=None, pipeline_factory=Pipeline, start_worker=True, docu
     app.state.playback = playback
     app.include_router(download_router(video_downloads))
 
-    bilibili_sessions = BilibiliSessions(settings.data_dir, lambda: effective_proxy(current.read()))
     pipeline.bilibili_sessions = bilibili_sessions
     app.state.bilibili_sessions = bilibili_sessions
     app.include_router(bilibili_router(bilibili_sessions))

@@ -84,8 +84,8 @@ export function BilibiliLogin({ immediate, canContinue, session, onClose, onCont
   return <dialog ref={dialog} className="settings-dialog bilibili-login-dialog" aria-label="B 站登录"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
     <button type="button" className="dialog-close" aria-label="关闭 B 站登录" onClick={onClose}>×</button>
-    <h2>扫码登录B站，使用AI字幕无需本地语音转写</h2>
-    <p>Cookie 仅用于登录验证和获取平台字幕。字幕不可用时使用本地语音转写。</p>
+    <h2>扫码登录 B 站</h2>
+    <p>登录凭证仅用于验证 B 站登录、按需解析和下载 B 站视频，以及获取平台字幕。字幕不可用时使用本地语音转写。</p>
     {session?.can_persist === false && <p>当前系统仅支持本次运行登录，重启后需重新扫码。</p>}
     {image && <img className="bilibili-login-qr" src={image} alt="B 站登录二维码" />}
     {state !== "choice" && <p role="status">{messages[state]}</p>}

@@ -494,8 +494,7 @@ def test_process_cleanup_error_does_not_replace_original_failure(monkeypatch):
 
 
 def test_api_download_does_not_register_or_analyse(monkeypatch, client, app, video_file):
-    monkeypatch.setattr("app.video_download.api.parse_video", lambda *a, **k: {"url": "https://example.com/video", **info()})
-    monkeypatch.setattr(tasks_module, "parse_video", lambda *a: {**info(), "url": a[0]})
+    monkeypatch.setattr("app.video_download.tasks.parse_video", lambda *a: {**info(), "url": a[0]})
     qualities = []
     def download(url, quality, directory, update, stop, source_path, proxy):
         qualities.append(quality)
