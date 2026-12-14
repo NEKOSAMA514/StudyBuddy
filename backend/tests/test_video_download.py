@@ -572,9 +572,12 @@ def test_real_ytdlp_dash_download_and_merge(monkeypatch, tmp_path):
         assert not any(char in path.name for char in '<>:"/\\|?*')
         assert not any(item["stage"] == "merging" for item in updates)
 
-        # 登录取流后传入安全快照的模式：真实 yt-dlp 读 stdin，真实媒体保持匿名下载。
+        # 此处只验证 stdin 传输；本机 HTTP 媒体不是登录流程的 HTTPS 签名源。
+        # 私有快照的 HTTPS 和凭据过滤另用合成 B 站元数据验证。
         from app.video_download.bilibili_streams import sanitize_info
-        private = sanitize_info(value, for_download=True)
+        private = sanitize_info(value)
+        private.pop("webpage_url", None)
+        private.pop("original_url", None)
         source.unlink()
         path = download_video(url, 360, tmp_path / "stdin-result", source_info=json.dumps(private))
         assert path.read_bytes() == complete.read_bytes()
