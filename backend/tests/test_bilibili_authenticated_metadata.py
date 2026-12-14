@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 import pytest
 
 from app.errors import AppError
-from app.video_download import bilibili, metadata, process
+from app.video_download import bilibili, bilibili_streams, metadata, process
 
 download = importlib.import_module("app.video_download.download")
 
@@ -28,6 +28,9 @@ MEDIA = (f"https://cdn.bilivideo.com/fixture.mp4?deadline=1700000000&mid=7348572
          f"&buvid=synthetic-device%2fA&upsig={SIGNATURE}%2bA&tag=a&tag=b&empty=")
 WORKER = Path(bilibili.__file__).with_name("bilibili_streams.py")
 ACCOUNT_QUERY = f"%53eSsDaTa={quote(SESSION, safe='')}&bili%5Fjct={CSRF}"
+PARTNER_HOST = "upos-hz-mirrorakam.akamaized.net"
+PARTNER_QUERY = f"upsig={SIGNATURE}%2bA&mid=734857219&tag=a&tag=b&empty="
+PARTNER_MEDIA = f"https://{PARTNER_HOST}/fixture.mp4?{PARTNER_QUERY}"
 
 
 def parts_for(url, *args, **kwargs):
@@ -260,7 +263,7 @@ def page_body(parts, selected, play_from_page):
         "bvid": VIDEO_ID, "title": "合成分 P 视频", "aid": 12345,
         "cid": selected * 111, "pages": pages,
     }}
-    media_url = f"https://media.invalid/p{selected}.mp4?upsig={SIGNATURE}"
+    media_url = f"https://{PARTNER_HOST}/p{selected}.mp4?{PARTNER_QUERY}"
     play = {"data": {
         "timelength": selected * 1000,
         "support_formats": [{"quality": 16, "new_description": "360p"}],
@@ -314,6 +317,7 @@ def assert_scoped_get(method, url, options):
     assert options["redirect"] is False
     assert options["retries"] is False
     sent = {key.casefold(): value for key, value in options["headers"].items()}
+    assert sent["user-agent"] == bilibili_streams.USER_AGENT
     assert f"SESSDATA={SESSION}" in sent.get("cookie", "")
     return parsed
 
@@ -362,6 +366,38 @@ def test_authenticated_video_page_is_canonicalized_before_network_and_retains_pa
     assert info["id"] == f"{VIDEO_ID}_p{selected}"
     assert info["duration"] == selected
     assert info["formats"][0]["height"] == 360 and info["formats"][0]["url"] == media_url
+    headers = {key.casefold(): value for key, value in info["formats"][0]["http_headers"].items()}
+    assert headers["user-agent"] == bilibili_streams.USER_AGENT
+    assert headers["referer"] == canonical
+    assert "cookie" not in headers and "authorization" not in headers
+    assert info["formats"][0]["downloader_options"]["http_chunk_size"] > 0
+
+    # 验证读回私有快照后，真实 HTTP 下载器仍使用同一 UA 和上游的分块配置。
+    if play_from_page and parts == selected == 1 and input_slash == "/":
+        from yt_dlp import YoutubeDL, parse_options
+        from yt_dlp.downloader.http import HttpFD
+
+        class Captured(Exception):
+            pass
+
+        class OfflineLoader(YoutubeDL):
+            def process_info(self, selected_format):
+                with pytest.raises(Captured):
+                    HttpFD(self, {"continuedl": False}).real_download("-", selected_format)
+
+            def urlopen(self, request):
+                assert request.url == media_url
+                assert request.headers["User-Agent"] == bilibili_streams.USER_AGENT
+                assert request.headers["Referer"] == canonical
+                assert "Cookie" not in request.headers and "Authorization" not in request.headers
+                assert request.headers["Range"].startswith("bytes=0-") and request.headers["Range"][-1].isdigit()
+                raise Captured()
+
+        cli = parse_options([*process.downloader_args("", VIDEO)[3:], "--quiet", "--format", process.format_selector(),
+                             "--load-info-json", "-"]).ydl_opts
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(info)))
+        with OfflineLoader(cli, auto_init=False) as loader:
+            assert loader.download_with_info_file("-") == 0
     paths = [urlsplit(url).path for url in calls]
     assert ("/x/player/wbi/playurl" in paths) is (not play_from_page)
 
@@ -484,10 +520,84 @@ def test_media_ids_are_scoped_to_private_cdn_transfer_and_never_allow_session_va
     url = f"https://cdn.bilivideo.com/clip?{query}"
     unsafe = f"{url}&opaque={quote(SESSION, safe='')}"
     other = f"https://cdn.bilivideo.com.example.invalid/clip?{query}"
-    info = {"formats": [{"url": url}, {"url": unsafe}, {"url": other}], "thumbnail": url}
+    shared_cdn = f"https://media.akamaized.net/clip?upsig={SIGNATURE}%2bA&tag=a&tag=b&empty="
+    info = {"formats": [{"url": url}, {"url": unsafe}, {"url": other}, {"url": shared_cdn}], "thumbnail": url}
     private = sanitize_info(info, COOKIES, for_download=True)
     assert private["formats"][0]["url"] == url
     assert private["formats"][1]["url"] == ""
-    assert query not in private["formats"][2]["url"]
+    assert private["formats"][2]["url"] == ""
+    assert private["formats"][3]["url"] == shared_cdn
     assert query not in private["thumbnail"]
     assert query not in sanitize_info(info, COOKIES)["formats"][0]["url"]
+
+
+@pytest.mark.parametrize("usable", [True, False])
+def test_authenticated_damaged_url_or_fragment_does_not_advertise_quality(private_session, monkeypatch, usable):
+    raw = worker_info()
+    valid = raw["formats"][0]
+    rejected = [
+        {**valid, "format_id": "insecure", "height": 720, "url": "http://cdn.bilivideo.com/clip"},
+        {**valid, "format_id": "relative-host", "height": 1080, "url": "//cdn.bilivideo.com/clip"},
+        {**valid, "format_id": "scope", "height": 1440,
+         "url": "https://media.akamaized.net/fixture?mid=734857219"},
+        {**valid, "format_id": "broken-fragment", "height": 2160,
+         "fragment_base_url": "https://media.akamaized.net/",
+         "fragments": [{"path": f"chunk.m4s?token={quote(SESSION, safe='')}"}]},
+    ]
+    raw["formats"] = [*([valid] if usable else []), *rejected]
+    monkeypatch.setattr(metadata, "run_process", lambda *a, **kw: json.dumps({"info": raw}))
+    captured = []
+    options = {"bilibili_cookies": COOKIES, "capture_authenticated_info": captured.append}
+    if not usable:
+        with pytest.raises(AppError) as exc:
+            metadata.parse_video(VIDEO, **options)
+        assert exc.value.details["reason"] == "no_formats"
+        assert not captured
+        return
+    assert metadata.parse_video(VIDEO, **options)["qualities"] == [360]
+    assert [fmt["url"] for fmt in json.loads(captured[0])["formats"]] == [MEDIA]
+    assert_no_secrets(captured[0], allow_signature=True)
+
+
+def test_partner_uid_survives_both_scoped_sanitizers_but_is_not_public(private_session, monkeypatch):
+    payload = worker_info()
+    payload["formats"][0]["url"] = PARTNER_MEDIA
+    assert bilibili_streams.sanitize_info(payload, COOKIES, for_download=True)["formats"][0]["url"] == ""
+    sanitized = bilibili_streams.sanitize_info(payload, COOKIES, for_download=True, _scoped_bili_source=True)
+    assert sanitized["formats"][0]["url"] == PARTNER_MEDIA
+    monkeypatch.setattr(metadata, "run_process", lambda *a, **kw: json.dumps({"info": sanitized}))
+    captured = []
+    parsed = metadata.parse_video(VIDEO, bilibili_cookies=COOKIES, capture_authenticated_info=captured.append)
+    assert parsed["qualities"] == [360]
+    fmt = json.loads(captured[0])["formats"][0]
+    assert fmt["url"] == PARTNER_MEDIA
+    assert fmt["http_headers"] == {"REFERER": VIDEO}
+    assert_no_secrets(captured[0], allow_signature=True)
+    assert_no_secrets(json.dumps(parsed))
+
+
+@pytest.mark.parametrize("url", [
+    f"https://other.akamaized.net/fixture.mp4?{PARTNER_QUERY}",
+    f"https://child.{PARTNER_HOST}/fixture.mp4?{PARTNER_QUERY}",
+    f"https://{PARTNER_HOST}.example.invalid/fixture.mp4?{PARTNER_QUERY}",
+    f"http://{PARTNER_HOST}/fixture.mp4?{PARTNER_QUERY}",
+    f"https://{PARTNER_HOST}:8443/fixture.mp4?{PARTNER_QUERY}",
+    PARTNER_MEDIA + "&buvid=synthetic-device%2fA",
+    PARTNER_MEDIA + "&other=734857219",
+    PARTNER_MEDIA + f"&opaque={quote(SESSION, safe='')}",
+    PARTNER_MEDIA + f"&{ACCOUNT_QUERY}",
+    PARTNER_MEDIA + f"&Authorization={AUTHORIZATION}",
+])
+def test_partner_scope_does_not_widen_hosts_or_credential_exceptions(url):
+    private = bilibili_streams.sanitize_info({"formats": [{"url": url}]}, COOKIES, for_download=True,
+                                             _scoped_bili_source=True)
+    assert private["formats"][0]["url"] == ""
+
+
+def test_partner_mid_requires_ascii_numeric_and_no_other_credential_collision():
+    for uid, secret in (("not-a-number", SESSION), ("734857219", "734857219")):
+        cookies = {**COOKIES, "DedeUserID": uid, "SESSDATA": secret}
+        media = f"https://{PARTNER_HOST}/fixture.mp4?mid={uid}&upsig={SIGNATURE}"
+        private = bilibili_streams.sanitize_info({"formats": [{"url": media}]}, cookies, for_download=True,
+                                                 _scoped_bili_source=True)
+        assert private["formats"][0]["url"] == ""

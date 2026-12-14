@@ -9,7 +9,7 @@ from yt_dlp import YoutubeDL
 from ..errors import AppError
 from .process import downloader_args, format_selector, run_process
 from .bilibili import is_bilibili, read_parts
-from .bilibili_streams import sanitize_info
+from .bilibili_streams import is_usable_private_format, sanitize_info
 from ..util.media_process_errors import stream_failure
 
 
@@ -47,7 +47,8 @@ def _authenticated_info(url, stop, proxy, cookies, cid):
     info = response.get("info") if isinstance(response, dict) else None
     if not isinstance(response, dict) or not isinstance(info, dict) or "error" in response:
         raise stream_failure(response if isinstance(response, dict) else {}, "stream_metadata")
-    return sanitize_info(info, cookies, for_download=True)
+    # 只信任上面固定、限制第一方 HTTPS 请求范围的 worker 回传的取流数据。
+    return sanitize_info(info, cookies, for_download=True, _scoped_bili_source=True)
 
 
 # 固定本次代理读取视频元信息、分 P 和画质，保留实际下载可复用的源信息。
@@ -90,6 +91,8 @@ def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=
     formats = info.get("formats", [])
     if not isinstance(formats, list) or any(not isinstance(item, dict) for item in formats):
         raise stream_failure({"reason": "upstream_invalid_schema"}, "stream_metadata")
+    if authenticated:
+        formats = info["formats"] = [item for item in formats if is_usable_private_format(item)]
     heights = sorted({int(item["height"]) for item in formats
                       if isinstance(item.get("height"), (int, float)) and math.isfinite(item["height"])
                       and item["height"] > 0 and item.get("vcodec") not in {None, "none"}

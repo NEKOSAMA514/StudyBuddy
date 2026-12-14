@@ -12,7 +12,7 @@ httpx>=0.28,<1
 markdown-it-py>=3,<5
 mdit-py-plugins>=0.6,<0.7
 # 官方 extras 安装匹配的 EJS 脚本和 Deno，不在应用内管理安装。
-yt-dlp[default,deno]==2026.8.19
+yt-dlp[default,deno]==2026.12.12
 faster-whisper>=1.2,<2
 huggingface-hub==2.2.0
 sherpa-onnx==1.13.8
