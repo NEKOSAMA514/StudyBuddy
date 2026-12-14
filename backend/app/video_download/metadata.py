@@ -3,11 +3,13 @@ from copy import deepcopy
 import json
 import math
 from pathlib import Path
+import sys
+from urllib.parse import urlsplit, urlunsplit
 from yt_dlp import YoutubeDL
 from ..errors import AppError
 from .process import downloader_args, format_selector, network_error_hint, run_process
 from .bilibili import is_bilibili, read_parts
-from .bilibili_client import COOKIE_NAMES
+from .bilibili_streams import sanitize_info
 
 
 def quality_option(info, height):
@@ -32,42 +34,56 @@ def quality_option(info, height):
     return {"height": height, "ext": selected.get("ext"), "filesize": round(sum(sizes)), "approximate": approximate}
 
 
-_PRIVATE_FIELDS = frozenset({"cookie", "cookies", "set-cookie", "authorization", "proxy-authorization",
-                             "dedeuserid__ckmd5", *(name.casefold() for name in COOKIE_NAMES)})
-
-
-def _without_bilibili_credentials(value):
-    # 不接受下载器 JSON 中的登录字段，包含 formats/requested_formats 等嵌套对象。
-    if isinstance(value, dict):
-        return {key: _without_bilibili_credentials(item) for key, item in value.items()
-                if key.casefold() not in _PRIVATE_FIELDS}
-    if isinstance(value, list):
-        return [_without_bilibili_credentials(item) for item in value]
-    return value
+def _authenticated_info(url, stop, proxy, cookies, cid):
+    worker = Path(__file__).with_name("bilibili_streams.py").resolve()
+    payload = json.dumps({"cookies": cookies, "cid": cid})
+    try:
+        raw = run_process([sys.executable, str(worker), url, proxy], 45, stop=stop, input_text=payload)
+        response = json.loads(raw)
+    except AppError as exc:
+        if exc.code in {"download_interrupted", "video_download_timeout"}:
+            raise
+        raise AppError("video_parse_failed", "使用 B 站登录会话读取画质失败，请查看错误报告。") from None
+    except (TypeError, ValueError, OSError):
+        raise AppError("video_parse_failed", "使用 B 站登录会话读取画质失败，请查看错误报告。") from None
+    info = response.get("info") if isinstance(response, dict) else None
+    if not isinstance(info, dict):
+        status = response.get("status") if isinstance(response, dict) else None
+        hint = f"（HTTP {status}）" if type(status) is int and 400 <= status <= 599 else ""
+        raise AppError("video_parse_failed", f"使用 B 站登录会话读取画质失败{hint}，请查看错误报告。")
+    return sanitize_info(info, cookies, for_download=True)
 
 
 # 固定本次代理读取视频元信息、分 P 和画质，保留实际下载可复用的源信息。
-def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=None):
+def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=None, capture_authenticated_info=None):
     url = video_url(url)
     bilibili = is_bilibili(url)
+    authenticated = bilibili and bool(bilibili_cookies)
     try:
         parts = None
         if bilibili:
-            session = {"cookies": bilibili_cookies} if bilibili_cookies else {}
+            session = {"cookies": bilibili_cookies} if authenticated else {}
             parts = read_parts(url, stop, proxy, **session)
+        if authenticated:
+            # 认证流程不能在清单协议异常时退回匿名取流或选择其他分 P。
+            if not isinstance(parts, dict) or not isinstance(parts.get("source"), dict):
+                raise AppError("video_parse_failed", "无法确认 B 站视频分 P，已停止画质解析。")
+            parts = sanitize_info(parts, bilibili_cookies)
         if parts:
             url = parts["source"]["url"]
-        # 扫码会话仅供分 P 官方接口使用，抽流与下载继续使用匿名下载器。
-        raw = run_process([*downloader_args(proxy, url), "-J", "--", url], 45, stop=stop)
+        if authenticated:
+            info = _authenticated_info(url, stop, proxy, bilibili_cookies, parts["source"]["cid"])
+        else:
+            raw = run_process([*downloader_args(proxy, url), "-J", "--", url], 45, stop=stop)
+            try:
+                info = json.loads(raw)
+            except ValueError as exc:
+                raise AppError("video_parse_failed", "下载器没有返回有效的视频信息。") from exc
     except AppError as error:
         enriched = network_error_hint(url, error, proxy)
         if enriched is error:
             raise
         raise enriched from error
-    try:
-        info = json.loads(raw)
-    except ValueError as exc:
-        raise AppError("video_parse_failed", "下载器没有返回有效的视频信息。") from exc
     if not isinstance(info, dict) or info.get("_type") in {"playlist", "multi_video"} or "entries" in info:
         raise AppError("video_link_invalid", "本轮仅支持单个视频链接，请选择具体视频。")
     if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming"}:
@@ -81,9 +97,13 @@ def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=
     if parts:
         # 下载直接读取此快照，保证文件名、时长和来源均对应已选择的 P。
         info.update(title=parts["title"], duration=parts["parts"][parts["selected_part"] - 1]["duration"])
-    if bilibili:
-        info = _without_bilibili_credentials(info)
-    if source_path is not None:
+    if bilibili and not authenticated:
+        info = sanitize_info(info)
+    if authenticated:
+        # 必要的媒体签名只停留在内存；后台会由 stdin 交给匿名下载器。
+        if capture_authenticated_info is not None:
+            capture_authenticated_info(json.dumps(info, ensure_ascii=False))
+    elif source_path is not None:
         payload = json.dumps(info, ensure_ascii=False) if bilibili else raw
         Path(source_path).write_text(payload, encoding="utf-8")
     duration = info.get("duration")
@@ -91,6 +111,8 @@ def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=
     thumbnail = info.get("thumbnail")
     if not isinstance(thumbnail, str) or not thumbnail.startswith(("https://", "http://")):
         thumbnail = None
+    elif authenticated:
+        thumbnail = urlunsplit(urlsplit(thumbnail)._replace(query="", fragment=""))
     return {**({key: parts[key] for key in ("parts", "selected_part", "source")} if parts else {}),
             "url": url, "title": info.get("title") or info.get("id") or "未命名视频",
             "thumbnail": thumbnail, "duration": duration, "qualities": heights,

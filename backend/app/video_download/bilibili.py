@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import ssl
 import sys
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 
 if __package__:
     from .bilibili_client import COOKIE_NAMES, MAX_BYTES
@@ -13,13 +13,21 @@ else:
     from bilibili_client import COOKIE_NAMES, MAX_BYTES
 
 VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
+SHORT_HOSTS = frozenset({"b23.tv", "www.b23.tv"})
+VIDEO_HOSTS = frozenset({"bilibili.com", "www.bilibili.com", "m.bilibili.com"})
+VIDEO_PATH = re.compile(r"/video/(BV[0-9A-Za-z]{10}|av[0-9]+)/?")
+SHORT_PATH = re.compile(r"/[0-9A-Za-z_-]{1,64}/?")
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+MAX_SHORT_HOPS = 5
+BILIBILI_HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/"}
 # RFC 6265 Cookie 值不含空白、分隔符和控制字符。不接受调用方提供自定义 Cookie 名称。
 COOKIE_VALUE = re.compile(r"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}")
 LINK_INVALID = "请使用 B 站普通视频链接。"
 PART_INVALID = "分 P 编号无效，请选择有效的 P。"
 PART_NOT_FOUND = "指定的分 P 不存在，请检查链接中的 p 参数。"
 PARTS_FAILED = "无法读取 B 站分 P 清单，请重新解析链接。"
-INPUT_ERRORS = {LINK_INVALID, PART_INVALID, PART_NOT_FOUND}
+SHORT_LINK_INVALID = "B 站短链接跳转无效，请使用普通视频链接。"
+INPUT_ERRORS = {LINK_INVALID, PART_INVALID, PART_NOT_FOUND, SHORT_LINK_INVALID}
 
 
 class PartsInputError(ValueError):
@@ -35,14 +43,13 @@ def download_cookie_snapshot(cookies):
 
 
 def is_bilibili(url):
-    return (urlsplit(url).hostname or "").lower() in {
-        "bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv", "www.b23.tv"}
+    return urlsplit(url).hostname in (VIDEO_HOSTS | SHORT_HOSTS)
 
 
 def video_identity(url):
     parsed = urlsplit(url)
-    match = re.fullmatch(r"/video/(BV[0-9A-Za-z]{10}|av[0-9]+)/?", parsed.path)
-    if not is_bilibili(url) or not match:
+    match = VIDEO_PATH.fullmatch(parsed.path)
+    if parsed.hostname not in VIDEO_HOSTS or not match:
         raise PartsInputError(LINK_INVALID)
     values = parse_qs(parsed.query, keep_blank_values=True).get("p", ["1"])
     if len(values) != 1 or not re.fullmatch(r"[1-9][0-9]*", values[0]):
@@ -101,6 +108,73 @@ def _view_pool(proxy):
                         use_forwarding_for_https=False)
 
 
+def _valid_redirect_text(value):
+    return (isinstance(value, str) and 0 < len(value) <= 4096 and "\\" not in value
+            and not any(ord(char) <= 32 or ord(char) == 127 for char in value))
+
+
+def _short_target(url, *, initial=False):
+    if not _valid_redirect_text(url):
+        raise PartsInputError(SHORT_LINK_INVALID)
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+    except ValueError:
+        raise PartsInputError(SHORT_LINK_INVALID) from None
+    allowed_hosts = SHORT_HOSTS if initial else SHORT_HOSTS | VIDEO_HOSTS
+    port = 80 if initial and parsed.scheme == "http" else 443
+    schemes = {"http", "https"} if initial else {"https"}
+    path = SHORT_PATH if host in SHORT_HOSTS else VIDEO_PATH
+    # 比较整个 authority，拒绝非默认端口、认证信息和有歧义的主机写法。
+    if (parsed.scheme not in schemes or host not in allowed_hosts
+            or parsed.netloc.lower() not in {host, f"{host}:{port}"} or not path.fullmatch(parsed.path)):
+        raise PartsInputError(SHORT_LINK_INVALID)
+    # 起始 HTTP 分享只做本地升级；之后绝不跟随 HTTPS 降级，并移除不参与请求的片段。
+    return urlunsplit(("https", host, parsed.path, parsed.query, "")), host
+
+
+def _short_redirect_url(current, location):
+    if not _valid_redirect_text(location):
+        raise PartsInputError(SHORT_LINK_INVALID)
+    try:
+        target = urlsplit(location)
+        if (target.scheme and (target.scheme != "https" or not target.netloc)
+                or location.startswith("//") and not target.netloc):
+            raise ValueError()
+        return urljoin(current, location)
+    except ValueError:
+        raise PartsInputError(SHORT_LINK_INVALID) from None
+
+
+def _resolve_short_link(url, proxy):
+    from urllib3.util import Timeout
+
+    current, _ = _short_target(url, initial=True)
+    seen = set()
+    # 不使用会自动跟随重定向的 yt-dlp 请求器；这个独立连接池不接受会话或 Cookie。
+    with _view_pool(proxy) as pool:
+        for _ in range(MAX_SHORT_HOPS):
+            if current in seen:
+                raise PartsInputError(SHORT_LINK_INVALID)
+            seen.add(current)
+            with pool.request("GET", current, headers=BILIBILI_HEADERS,
+                              redirect=False, retries=False, preload_content=False,
+                              timeout=Timeout(connect=10, read=10)) as response:
+                if response.status not in REDIRECT_STATUSES:
+                    if response.status >= 400 and response.status not in {404, 410}:
+                        raise ValueError(PARTS_FAILED)
+                    raise PartsInputError(SHORT_LINK_INVALID)
+                targets = response.headers.getlist("Location")
+                if len(targets) != 1:
+                    raise PartsInputError(SHORT_LINK_INVALID)
+                target = _short_redirect_url(current, targets[0])
+            current, host = _short_target(target)
+            if host in VIDEO_HOSTS:
+                # 不请求视频页；仅把已校验的 BV/av 与 p 交回现有分 P 流程。
+                return current
+    raise PartsInputError(SHORT_LINK_INVALID)
+
+
 def _authenticated_view(query, proxy, headers, cookies):
     from urllib3.util import Timeout
 
@@ -124,12 +198,9 @@ def _read(url, proxy, *, cookies=None):
     from yt_dlp.networking import Request
 
     options = {"proxy": proxy, "socket_timeout": 10, "cachedir": False, "quiet": True, "no_warnings": True}
-    headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.bilibili.com/"}
-    if (urlsplit(url).hostname or "").lower() in {"b23.tv", "www.b23.tv"}:
-        # 短链只用独立的匿名请求；解析后的 URL 只用来确定 BV/av 和 P。
-        with YoutubeDL(options) as downloader:
-            with downloader.urlopen(Request(url, headers=headers)) as response:
-                url = response.url
+    headers = BILIBILI_HEADERS
+    if urlsplit(url).hostname in SHORT_HOSTS:
+        url = _resolve_short_link(url, proxy)
     identifier, page = video_identity(url)
     query = {"bvid": identifier} if identifier.startswith("BV") else {"aid": identifier[2:]}
     credentials = download_cookie_snapshot(cookies)

@@ -24,7 +24,7 @@ def verify_video(path, directory, stop=None):
     return path
 
 
-def download_video(url, quality, directory, on_progress=None, stop=None, source_path=None, proxy=""):
+def download_video(url, quality, directory, on_progress=None, stop=None, source_path=None, proxy="", *, source_info=None):
     """保留源格式，允许音画无损合并；返回经过检查的绝对路径。"""
     url = video_url(url)
     if type(quality) is not int or quality <= 0:
@@ -61,14 +61,25 @@ def download_video(url, quality, directory, on_progress=None, stop=None, source_
             "--paths", str(directory), "--output", "%(title).80s-%(id)s-%(height)sP.%(ext)s", "--windows-filenames", "--progress-template", template,
             "--progress-template", "postprocess:SF_STAGE:%(progress.postprocessor)s",
             "--print", "after_move:SF_FILE:%(filepath)j"]
-    args += ["--load-info-json", str(source_path)] if source_path is not None else ["--", url]
-    try:
-        run_process(args, 1800, receive, stop)
-    except AppError as error:
-        enriched = network_error_hint(url, error, proxy)
-        if enriched is error:
-            raise
-        raise enriched from error
+    if source_info is not None:
+        # 此输入仅包含清洗后的媒体数据，不向下载/CDN 子进程传扫码会话。
+        try:
+            run_process([*args, "--load-info-json", "-"], 1800, receive, stop, input_text=source_info)
+        except AppError as error:
+            if error.code in {"download_interrupted", "video_download_timeout"}:
+                raise
+            raise AppError("video_download_failed", "未能下载或合并 B 站视频，请查看错误报告。") from None
+        except (TypeError, ValueError, OSError):
+            raise AppError("video_download_failed", "未能下载或合并 B 站视频，请查看错误报告。") from None
+    else:
+        args += ["--load-info-json", str(source_path)] if source_path is not None else ["--", url]
+        try:
+            run_process(args, 1800, receive, stop)
+        except AppError as error:
+            enriched = network_error_hint(url, error, proxy)
+            if enriched is error:
+                raise
+            raise enriched from error
     if len(paths) != 1 or not isinstance(paths[0], str):
         raise AppError("video_output_invalid", "下载器没有返回唯一的成品视频路径。")
     on_progress({"stage": "checking", "progress": None})

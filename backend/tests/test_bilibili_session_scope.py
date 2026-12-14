@@ -6,6 +6,7 @@ import threading
 import time
 
 import pytest
+from urllib3._collections import HTTPHeaderDict
 
 from app.errors import AppError
 from app.video_download import bilibili, bilibili_session, process
@@ -22,33 +23,20 @@ PARTS = {"code": 0, "data": {"bvid": "BV1UhpK6RErH", "pages": [
 
 @pytest.mark.parametrize("status", [200, 302])
 def test_only_fixed_https_view_gets_cookie_and_redirects_are_disabled(monkeypatch, status):
-    import yt_dlp
-
     short = "https://b23.tv/offline-test"
     requests = []
-
-    class Downloader:
-        def __init__(self, options):
-            assert options["proxy"] == "socks5h://proxy.test:1080"
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            pass
-
-        def urlopen(self, request):
-            requests.append(request.url)
-            assert request.url == short
-            assert not request.headers.get("Cookie")
-            response = io.BytesIO(b"")
-            response.url = VIDEO + "?p=2"
-            return response
 
     class Pool:
         def request(self, method, url, **options):
             requests.append(url)
             assert method == "GET"
+            if url == short:
+                assert not options["redirect"] and not options["retries"]
+                assert "Cookie" not in options["headers"]
+                response = io.BytesIO(b"")
+                response.status = 302
+                response.headers = HTTPHeaderDict({"Location": VIDEO + "?p=2"})
+                return response
             assert url == "https://api.bilibili.com/x/web-interface/view?bvid=BV1UhpK6RErH"
             assert options["redirect"] is False
             assert options["retries"] is False
@@ -63,7 +51,6 @@ def test_only_fixed_https_view_gets_cookie_and_redirects_are_disabled(monkeypatc
         assert proxy == "socks5h://proxy.test:1080"
         yield Pool()
 
-    monkeypatch.setattr(yt_dlp, "YoutubeDL", Downloader)
     monkeypatch.setattr(bilibili, "_view_pool", pool)
     cookies = {**COOKIES, "bili_jct": "bad\r\nX-Extra: fixture", "unknown": "not-allowed"}
     if status == 200:

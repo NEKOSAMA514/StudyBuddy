@@ -572,6 +572,14 @@ def test_real_ytdlp_dash_download_and_merge(monkeypatch, tmp_path):
         assert not any(char in path.name for char in '<>:"/\\|?*')
         assert not any(item["stage"] == "merging" for item in updates)
 
+        # 登录取流后传入安全快照的模式：真实 yt-dlp 读 stdin，真实媒体保持匿名下载。
+        from app.video_download.bilibili_streams import sanitize_info
+        private = sanitize_info(value, for_download=True)
+        source.unlink()
+        path = download_video(url, 360, tmp_path / "stdin-result", source_info=json.dumps(private))
+        assert path.read_bytes() == complete.read_bytes()
+        assert not list(path.parent.glob("*.json"))
+
         low = media / "complete240.webm"
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=s=426x240:d=1",
                         "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "libvpx-vp9", "-deadline", "realtime",

@@ -40,11 +40,18 @@ def scope(app, monkeypatch):
             part,
         )
 
-    def extract(args, timeout, *, stop):
-        calls["extract"].append(args[-1])
-        assert "-J" in args and COOKIE not in json.dumps(args)
-        assert "--cookies" not in args and "--add-header" not in args
-        return json.dumps({
+    def extract(args, timeout, *, stop, input_text=None):
+        if input_text is None:
+            assert "-J" in args
+            url = args[-1]
+        else:
+            assert Path(args[1]).name == "bilibili_streams.py" and "-J" not in args
+            url = args[-2]
+            private = json.loads(input_text)
+            assert private == {"cookies": {"SESSDATA": COOKIE}, "cid": 222 if url.endswith("?p=2") else 111}
+        calls["extract"].append(url)
+        assert COOKIE not in json.dumps(args) and "--cookies" not in args and "--add-header" not in args
+        info = {
             "id": "bili-test", "title": "原提取标题", "duration": 999,
             "cookies": UPSTREAM_HEADERS,
             "Buvid3": UPSTREAM_HEADERS,
@@ -55,7 +62,8 @@ def scope(app, monkeypatch):
                                  "Referer": "https://www.bilibili.com/"},
             }],
             "requested_formats": [{"http_headers": {"Proxy-Authorization": UPSTREAM_HEADERS}}],
-        })
+        }
+        return json.dumps({"info": info} if input_text else info)
 
     monkeypatch.setattr(app.state.video_downloads, "get_bilibili_cookies", current_cookies)
     monkeypatch.setattr(metadata, "read_parts", read_parts)
@@ -68,19 +76,25 @@ def test_bilibili_mode_survives_part_switch_and_task_parse(client, app, scope, m
                                                           mode, session_used):
     actual_process = download.run_process
 
-    def download_or_probe(args, timeout, on_line=None, stop=None):
+    def download_or_probe(args, timeout, on_line=None, stop=None, input_text=None):
         if args[0] == "ffprobe":
             scope["probe"].append(args)
             return actual_process(args, timeout, stop=stop)
-        source = Path(args[args.index("--load-info-json") + 1])
-        payload = source.read_text(encoding="utf8")
+        origin = args[args.index("--load-info-json") + 1]
+        folder = Path(args[args.index("--paths") + 1])
+        if session_used:
+            assert origin == "-" and input_text and not (folder / "source.info.json").exists()
+            payload = input_text
+        else:
+            assert origin != "-" and input_text is None
+            payload = Path(origin).read_text(encoding="utf8")
         info = json.loads(payload)
         assert COOKIE not in payload and UPSTREAM_HEADERS not in payload and COOKIE not in json.dumps(args)
         assert "cookies" not in info and info["formats"][0]["http_headers"] == {"Referer": "https://www.bilibili.com/"}
         assert info["requested_formats"][0]["http_headers"] == {}
         assert info["duration"] == 2 and info["title"].startswith("P2 ")
         assert args[args.index("--format-sort") + 1] == "res:360,hasaud"
-        artifact = source.parent / "lecture-360P.mp4"
+        artifact = folder / "lecture-360P.mp4"
         shutil.copyfile(video_file, artifact)
         scope["download"].append(info)
         on_line("SF_FILE:" + json.dumps(str(artifact)))

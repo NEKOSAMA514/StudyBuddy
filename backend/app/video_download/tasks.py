@@ -111,13 +111,14 @@ class VideoDownloads:
     def parse(self, url, *, bilibili_mode="auto"):
         return self._parse(url, bilibili_mode, effective_proxy(self.get_settings()))
 
-    def _parse(self, url, bilibili_mode, proxy, source_path=None):
+    def _parse(self, url, bilibili_mode, proxy, source_path=None, *, capture_authenticated_info=None):
         url = video_url(url)
         # 只在本次 B 站操作开始时读取会话；匿名模式不读取凭据。
         if bilibili_mode == "auto" and is_bilibili(url) and self.get_bilibili_cookies:
             cookies = self.get_bilibili_cookies()
             if cookies:
-                return parse_video(url, self.stop, source_path, proxy, bilibili_cookies=cookies)
+                return parse_video(url, self.stop, source_path, proxy, bilibili_cookies=cookies,
+                                   capture_authenticated_info=capture_authenticated_info)
         return parse_video(url, self.stop, source_path, proxy)
 
     # 创建任务并在启动时固定代理，后续设置保存不改变进行中的下载。
@@ -158,9 +159,15 @@ class VideoDownloads:
 
         try:
             source_path = directory / "source.info.json"
-            metadata = self._parse(self.current["url"], self.current["bilibili_mode"], proxy, source_path)
+            private_source = []
+            metadata = self._parse(self.current["url"], self.current["bilibili_mode"], proxy, source_path,
+                                   capture_authenticated_info=private_source.append)
             update({"metadata": metadata, "url": metadata["url"], "stage": "downloading"})
-            path = download_video(metadata["url"], self.current["quality"], directory, update, self.stop, source_path, proxy)
+            if private_source:
+                path = download_video(metadata["url"], self.current["quality"], directory, update, self.stop,
+                                      proxy=proxy, source_info=private_source.pop())
+            else:
+                path = download_video(metadata["url"], self.current["quality"], directory, update, self.stop, source_path, proxy)
             source_path.unlink(missing_ok=True)
             if self.stop.is_set():
                 raise AppError("download_interrupted", "下载已中断，请重新下载。")

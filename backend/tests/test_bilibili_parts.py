@@ -1,7 +1,9 @@
+from contextlib import contextmanager
 import io
 import json
 import threading
 import pytest
+from urllib3._collections import HTTPHeaderDict
 from app.errors import AppError
 from app.video_download import bilibili, metadata
 
@@ -61,11 +63,25 @@ def test_short_link_resolves_before_part_and_av_uses_same_bvid(monkeypatch, bili
             pass
         def urlopen(self, request):
             requests.append(request.url)
-            response = io.BytesIO(json.dumps({"code": 0, "data": bili_info}).encode())
-            response.url = "https://www.bilibili.com/video/av123?p=2&spm_id_from=tracking"
+            return io.BytesIO(json.dumps({"code": 0, "data": bili_info}).encode())
+
+    class ShortPool:
+        def request(self, method, url, **options):
+            requests.append(url)
+            assert method == "GET" and not options["redirect"]
+            assert "Cookie" not in options["headers"]
+            response = io.BytesIO(b"")
+            response.status = 302
+            response.headers = HTTPHeaderDict({"Location": "https://www.bilibili.com/video/av123?p=2&spm_id_from=tracking"})
             return response
 
+    @contextmanager
+    def short_pool(proxy):
+        assert proxy == "http://127.0.0.1:7890"
+        yield ShortPool()
+
     monkeypatch.setattr(yt_dlp, "YoutubeDL", Downloader)
+    monkeypatch.setattr(bilibili, "_view_pool", short_pool)
     result = bilibili._read("https://b23.tv/test", "http://127.0.0.1:7890")
     assert requests == ["https://b23.tv/test", "https://api.bilibili.com/x/web-interface/view?aid=123"]
     assert result["source"]["cid"] == 456 and result["source"]["page"] == 2
