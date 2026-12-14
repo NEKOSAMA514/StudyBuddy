@@ -10,6 +10,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 from ..errors import AppError
+from .failure_details import cli_failure, NETWORK_REASONS
+from .failures import stream_failure
 
 logger = logging.getLogger("studybuddy")
 
@@ -34,6 +36,11 @@ def network_error_hint(url, error, proxy):
     if error.code not in {"video_download_failed", "video_download_timeout"}:
         return error
     message = error.message
+    details = getattr(error, "details", {})
+    if details:
+        if details.get("reason") != "proxy_failed":
+            return error
+        return AppError(error.code, message + "\n请检查「设置 → 网络代理」。", error.status, **details)
     status = re.search(r"\bHTTP(?:\s*Error)?\s*:?\s*(\d{3})\b", message, re.I)
     if (status and status[1] in {"404", "410"}) or re.search(
             r"deleted|removed|(?:video|resource|media) not found|does not exist|unavailable video|invalid (?:url|link)|视频已删除|资源不存在", message, re.I):
@@ -51,7 +58,7 @@ def network_error_hint(url, error, proxy):
         hint = "请检查「设置 → 网络代理」后重试。"
     else:
         return error
-    return AppError(error.code, message + "\n" + hint, error.status)
+    return AppError(error.code, message + "\n" + hint, error.status, **getattr(error, "details", {}))
 
 
 # 按操作系统结束下载进程树，避免取消后遗留媒体子进程。
@@ -74,15 +81,51 @@ def terminate(process):
 
 
 # 独立监控超时与停止信号，持续消费进程输出并在退出时回收进程树。
-def run_process(args, timeout, on_line=None, stop=None, input_text=None):
+def run_process(args, timeout, on_line=None, stop=None, input_text=None, *, stage=None):
+    def phase():
+        return stage() if callable(stage) else stage
+
+    def fail(code, message, reason, status=400, upstream_status=None):
+        if stage is None:
+            return AppError(code, message, status)
+        return AppError(code, message, status, stage=phase(), reason=reason, upstream_status=upstream_status)
+
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     environment = {key: value for key, value in os.environ.items()
                    if key.lower() not in {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy"}}
     environment.update(PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
     if input_text is not None:
         options["stdin"] = subprocess.PIPE
-    process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, encoding="utf-8", errors="replace", env=environment, **options)
+    try:
+        process = subprocess.Popen(args, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE if stage is not None else subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace", env=environment, **options)
+    except OSError as exc:
+        if stage is None:
+            raise
+        reason = "tool_missing" if isinstance(exc, FileNotFoundError) else "process_start_failed"
+        raise fail("video_download_failed", "无法启动媒体处理程序，请检查安装。", reason, 500) from None
+    errors_tail = deque(maxlen=80)
+    output_lock = threading.Lock()
+    callback_failed = threading.Event()
+
+    def drain_stderr():
+        with process.stderr:
+            while chunk := process.stderr.readline(4096):
+                errors_tail.append(chunk)
+                # --print can route progress/postprocessor events to stderr. Only the
+                # fixed merger marker is accepted; no stderr text is sent to callers.
+                if callable(stage) and on_line is not None and chunk.rstrip("\r\n") == "SF_STAGE:Merger":
+                    with output_lock:
+                        try:
+                            on_line("SF_STAGE:Merger")
+                        except Exception:
+                            callback_failed.set()
+
+    stderr_thread = None
+    if stage is not None:
+        stderr_thread = threading.Thread(target=drain_stderr, daemon=True, name="video-download-stderr")
+        stderr_thread.start()
     finished = threading.Event()
     timed_out = threading.Event()
     deadline = time.monotonic() + timeout
@@ -111,15 +154,30 @@ def run_process(args, timeout, on_line=None, stop=None, input_text=None):
         for line in process.stdout:
             if on_line is None:
                 lines.append(line)
-            elif not on_line(line.rstrip("\r\n")):
-                lines.append(line[-2000:])
+            else:
+                with output_lock:
+                    if not on_line(line.rstrip("\r\n")):
+                        lines.append(line[-2000:])
         process.wait()
         if stop is not None and stop.is_set():
-            raise AppError("download_interrupted", "下载已中断，请重新下载。")
+            raise fail("download_interrupted", "下载已中断，请重新下载。", "cancelled")
         if timed_out.is_set():
-            raise AppError("video_download_timeout", "链接解析或视频下载超时，请稍后重试。")
+            raise fail("video_download_timeout", "链接解析或视频下载超时，请稍后重试。", "process_timeout", 503 if stage is not None else 400)
         output = "".join(lines)
+        if stderr_thread is not None:
+            stderr_thread.join(timeout=1)
+        if callback_failed.is_set():
+            raise fail("video_download_failed", "未能记录下载进度，请查看错误报告。", "internal_error", 500)
         if process.returncode:
+            if stderr_thread is not None:
+                reason, upstream_status = ("process_failed", None)
+                if phase() not in {"merge", "ffprobe"}:
+                    reason, upstream_status = cli_failure("".join(errors_tail) + "\n" + output[-12000:])
+                if reason in NETWORK_REASONS:
+                    error = stream_failure({"reason": reason, "status": upstream_status}, phase())
+                    code = "video_download_failed" if phase() == "download" else error.code
+                    raise AppError(code, error.message, error.status, **error.details)
+                raise fail("video_download_failed", "媒体处理失败，请查看错误报告。", reason, 500)
             errors = [line.strip() for line in output.splitlines() if line.startswith("ERROR:")]
             message = (errors[-1] if errors else output.strip())[-2000:] or "下载器执行失败，请查看错误报告。"
             raise AppError("video_download_failed", message)
@@ -133,6 +191,8 @@ def run_process(args, timeout, on_line=None, stop=None, input_text=None):
                 process.wait(timeout=3)
             finally:
                 process.stdout.close()
+                if stderr_thread is not None:
+                    stderr_thread.join(timeout=1)
                 if input_text is not None and not process.stdin.closed:
                     process.stdin.close()
         except (OSError, subprocess.TimeoutExpired):

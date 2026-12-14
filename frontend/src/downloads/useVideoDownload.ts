@@ -1,7 +1,7 @@
 import { notifyError } from "../notifications";
 import { readBilibiliSession, publishBilibiliSession, subscribeBilibiliSession } from "./bilibiliSession";
 import { useEffect, useRef, useState } from "react";
-import { apiUrl, errorText, isAbortError, ReportedError, requestJSON } from "../api";
+import { apiUrl, errorText, isAbortError, ReportedError, requestJSON, type ErrorReference } from "../api";
 import type { BilibiliSession } from "../types";
 
 // 识别 BV 号或单个 B 站分享链接，决定是否先展示登录衔接。
@@ -25,7 +25,7 @@ type Metadata = { url: string; title: string; thumbnail: string | null; duration
 type DownloadTask = {
   id: string; url: string; quality: number; metadata: Metadata | null; path: string | null;
   status: "running" | "succeeded" | "failed" | "interrupted"; stage: string; progress: number | null;
-  error: { message: string; error_id?: string; log_file?: string } | null;
+  error: ErrorReference | null;
   bilibili_mode?: BilibiliMode;
 };
 const storageKey = "studybuddy.videoDownloadTaskId";

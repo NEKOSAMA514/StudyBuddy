@@ -157,38 +157,77 @@ def test_network_hint_preserves_raw_error(message):
         assert result.message == error.message + "\n请检查「设置 → 网络代理」后重试。"
 
 
-def test_parse_and_download_use_same_proxy_and_keep_cause(tmp_path, monkeypatch):
+def test_parse_and_download_use_same_proxy_and_keep_structured_error(tmp_path, monkeypatch):
     from app.video_download import parse_video, download_video
     monkeypatch.setattr("app.video_download.metadata.read_parts", lambda *a: None)
     args_seen = []
-    original = AppError("video_download_failed", "ERROR: HTTP Error 412: Precondition Failed")
+
     def fail(args, *a, **kw):
         args_seen.append(args)
-        raise original
+        phase = kw["stage"]
+        raise AppError("video_parse_failed", "视频平台拒绝了请求。", 502,
+                       stage=phase() if callable(phase) else phase,
+                       reason="upstream_rejected", upstream_status=412)
+
     for module in ("app.video_download.metadata", "app.video_download.download"):
         monkeypatch.setattr(importlib.import_module(module), "run_process", fail)
-    for call in (lambda: parse_video("https://www.bilibili.com/video/x", proxy="https://proxy:443"),
-                 lambda: download_video("https://www.bilibili.com/video/x", 360, tmp_path, proxy="https://proxy:443")):
+    for call, stage in (
+        (lambda: parse_video("https://www.bilibili.com/video/x", proxy="https://proxy:443"), "stream_metadata"),
+        (lambda: download_video("https://www.bilibili.com/video/x", 360, tmp_path, proxy="https://proxy:443"), "download"),
+    ):
         with pytest.raises(AppError) as caught:
             call()
-        assert caught.value.__cause__ is original
-        assert "分流规则" in caught.value.message
+        assert caught.value.details == {"stage": stage, "reason": "upstream_rejected", "upstream_status": 412}
     assert all(args[args.index("--proxy") + 1] == "https://proxy:443" for args in args_seen)
 
 
-@pytest.mark.parametrize("enabled,message,routing", [(True, "HTTP Error 412: Precondition Failed", True),
-    (False, "HTTP Error 412: Precondition Failed", False), (True, "HTTP Error 404: Not Found", False),
-    (True, "Connection refused", True), (False, "Connection refused", False)])
-def test_api_error_and_report_keep_original(client, app, monkeypatch, enabled, message, routing):
+@pytest.mark.parametrize("message,reason,status", [
+    ("HTTP Error 412: Precondition Failed", "upstream_rejected", 502),
+    ("HTTP Error 404: Not Found", "resource_missing", 502),
+    ("Connection refused", "transport_failed", 502),
+    ("lossless audio conversion failed", "process_failed", 500),
+])
+def test_api_error_and_report_only_keep_safe_diagnostics(client, app, monkeypatch, message, reason, status):
+    import sys
+    sentinel = "https://example.invalid/video?w_rid=PRIVATE_FIXTURE"
+    script = f"import sys; print({('ERROR: ' + message + ' ' + sentinel)!r}, file=sys.stderr); sys.exit(1)"
     monkeypatch.setattr("app.video_download.metadata.read_parts", lambda *a: None)
-    client.put("/api/v1/settings/network", json={"enabled": enabled, "url": "http://localhost:7890"})
-    def fail(*a, **kw):
-        raise AppError("video_download_failed", "ERROR: " + message)
-    monkeypatch.setattr(importlib.import_module("app.video_download.metadata"), "run_process", fail)
+    monkeypatch.setattr("app.video_download.metadata.downloader_args", lambda *a: [sys.executable, "-c", script])
     response = client.post("/api/v1/video-downloads/parse", json={"url": "https://www.bilibili.com/video/test"})
-    assert response.status_code == 400
+    assert response.status_code == status
     error = response.json()["error"]
-    assert error["code"] == "video_download_failed" and error["message"].startswith("ERROR: " + message)
-    assert ("分流规则" in error["message"]) is routing
+    assert error["reason"] == reason and error["stage"] == "stream_metadata"
+    assert sentinel not in response.text and "分流规则" not in error["message"]
     report = (app.state.pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
-    assert message in report and "AppError" in report and error["error_id"] in report
+    assert sentinel not in report and error["error_id"] in report and reason in report
+
+
+@pytest.mark.parametrize(("reason", "http", "public_reason"), [
+    ("dns", 502, "dns_failed"), ("tls", 502, "tls_handshake"), ("proxy", 502, "proxy_failed"),
+    ("timeout", 504, "upstream_timeout"), ("upstream_response", 502, "upstream_invalid_schema"),
+    ("internal_error", 500, "unexpected"),
+])
+def test_typed_worker_reasons_are_not_exposed_as_link_errors(reason, http, public_reason):
+    from app.video_download.failures import stream_failure
+    error = stream_failure({"reason": reason, "debug": "untrusted fixture"}, "bilibili_parts")
+    assert error.status == http and error.code != "video_link_invalid"
+    assert error.details == {"stage": "bilibili_parts", "reason": public_reason}
+    assert "untrusted fixture" not in error.message
+
+
+def test_protocol_stdout_is_separate_and_local_timeout_has_its_own_reason():
+    import sys
+    script = 'import sys; print("a downloader warning", file=sys.stderr); print("{}")'
+    assert run_process([sys.executable, "-c", script], 5, stage="bilibili_parts").strip() == "{}"
+    with pytest.raises(AppError) as raised:
+        run_process([sys.executable, "-c", "import time; time.sleep(5)"], .15, stage="ffprobe")
+    assert raised.value.status == 503
+    assert raised.value.details == {"stage": "ffprobe", "reason": "process_timeout"}
+
+
+def test_certificate_error_is_distinct_from_tls_handshake():
+    import ssl
+    from app.video_download.failure_details import cli_failure, transport_failure
+    assert transport_failure(ssl.SSLCertVerificationError("fixture")) == ("tls_certificate", None)
+    assert transport_failure(ssl.SSLError("fixture")) == ("tls_handshake", None)
+    assert cli_failure("ERROR: SSL CERTIFICATE_VERIFY_FAILED") == ("tls_certificate", None)

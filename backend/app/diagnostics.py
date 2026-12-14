@@ -145,7 +145,9 @@ class Diagnostics:
                 except RuntimeError:
                     pass  # 未绑定请求的测试异常也能生成报告。
         summary = self.redact(error_summary(code, message, causes), secrets)
-        reference = {"code": code, "message": summary, "error_id": error_id}
+        details = exc.details if isinstance(exc, AppError) else {}
+        context.update(details)
+        reference = {"code": code, "message": summary, "error_id": error_id, **details}
         if summary != message:
             context = {"operation": message, **context}
         def redact_value(value):

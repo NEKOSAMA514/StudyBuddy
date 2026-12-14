@@ -85,7 +85,7 @@ def test_authenticated_quality_and_download_use_separate_stdin_payloads(
     extractions, downloads = [], []
     ffprobe = download.run_process
 
-    def extract(args, timeout, *, stop, input_text=None):
+    def extract(args, timeout, *, stop, input_text=None, **kwargs):
         assert any(Path(item).name == WORKER.name for item in args)
         assert "-J" not in args and "--cookies" not in args and "--add-header" not in args
         assert_no_secrets(json.dumps(args))
@@ -93,7 +93,7 @@ def test_authenticated_quality_and_download_use_separate_stdin_payloads(
         extractions.append(args)
         return json.dumps({"info": worker_info()})
 
-    def stream(args, timeout, on_line=None, stop=None, input_text=None):
+    def stream(args, timeout, on_line=None, stop=None, input_text=None, **kwargs):
         if args[0] == "ffprobe":
             return ffprobe(args, timeout, stop=stop)
         assert args[args.index("--load-info-json") + 1] == "-"
@@ -143,7 +143,7 @@ def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
         client, app, private_session, monkeypatch, failure, status):
     calls = []
 
-    def reject(args, timeout, *, stop, input_text=None):
+    def reject(args, timeout, *, stop, input_text=None, **kwargs):
         assert any(Path(item).name == WORKER.name for item in args)
         assert json.loads(input_text) == {"cookies": COOKIES, "cid": 222}
         calls.append(args)
@@ -198,7 +198,7 @@ def test_signed_media_url_never_appears_in_download_error_or_task_logs(
 
     calls = []
 
-    def reject(args, timeout, on_line=None, stop=None, input_text=None):
+    def reject(args, timeout, on_line=None, stop=None, input_text=None, **kwargs):
         assert input_text and SIGNATURE in input_text
         assert_no_secrets(input_text, allow_signature=True)
         calls.append(args)
@@ -223,7 +223,7 @@ def test_explicit_anonymous_never_uses_authenticated_quality_worker(
         client, app, private_session, monkeypatch):
     calls = []
 
-    def reject(args, timeout, *, stop, input_text=None):
+    def reject(args, timeout, *, stop, input_text=None, **kwargs):
         assert "-J" in args and not input_text
         assert all(Path(item).name != WORKER.name for item in args)
         assert_no_secrets(json.dumps(args))
@@ -390,7 +390,7 @@ def test_authenticated_video_page_does_not_follow_location_or_expose_it(
 
     out, stderr = run_real_worker_with_fake_pool(monkeypatch, capsys, VIDEO, 222, Pool())
     assert calls == [canonical]
-    assert json.loads(out) == {"error": True, "status": status}
+    assert json.loads(out) == {"error": True, "status": status, "reason": "upstream_http"}
     assert_no_secrets(out)
     assert_no_secrets(stderr)
     assert "synthetic_location" not in out + stderr

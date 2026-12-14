@@ -92,9 +92,10 @@ def test_part_reader_uses_cancelable_process_and_reports_errors(monkeypatch):
     from app.video_download import process
     stopped = threading.Event()
     calls = []
-    def run(args, timeout, stop):
+    def run(args, timeout, stop, *, stage):
+        assert stage == "bilibili_parts"
         calls.append((args, timeout, stop))
-        return '{"error":"指定的分 P 不存在"}'
+        return '{"error":"指定的分 P 不存在，请检查链接中的 p 参数。"}'
     monkeypatch.setattr(process, "run_process", run)
     with pytest.raises(AppError, match="不存在"):
         bilibili.read_parts("https://b23.tv/test", stopped, "http://proxy.test")
@@ -126,7 +127,7 @@ def test_selected_part_drives_snapshot_quality_and_source(monkeypatch, bili_info
 
 def test_list_failure_does_not_start_stream_extraction(monkeypatch):
     def fail(*args):
-        raise AppError("video_parse_failed", "分 P 清单读取失败")
+        raise AppError("video_parse_failed", "分 P 清单读取失败", stage="bilibili_parts", reason="upstream_invalid_schema")
     monkeypatch.setattr(metadata, "read_parts", fail)
     monkeypatch.setattr(metadata, "run_process", lambda *a, **k: pytest.fail("不得下载 P1"))
     with pytest.raises(AppError, match="清单读取失败"):

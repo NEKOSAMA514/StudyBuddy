@@ -8,9 +8,11 @@ from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit, urlunsplit
 if __package__:
     from .bilibili import _view_pool, download_cookie_snapshot
     from .bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from .failure_details import transport_failure
 else:
     from bilibili import _view_pool, download_cookie_snapshot
     from bilibili_client import COOKIE_NAMES, MAX_BYTES
+    from failure_details import transport_failure
 
 
 API_PATHS = {"/x/player/pagelist", "/x/web-interface/nav", "/x/web-interface/wbi/view/detail",
@@ -81,8 +83,9 @@ def _https_target(url):
 
 
 class StreamReadError(Exception):
-    def __init__(self, status=None):
+    def __init__(self, status=None, *, reason="internal_error"):
         self.status = status
+        self.reason = reason
         super().__init__("bilibili_stream_unavailable")
 
 
@@ -176,8 +179,11 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
                     raise StreamReadError()
                 return sanitize_info(downloader.sanitize_info(info, remove_private_keys=True), credentials,
                                      for_download=True)
-    except Exception:
-        raise StreamReadError(last_status) from None
+    except Exception as exc:
+        reason, status = transport_failure(exc)
+        if last_status is not None:
+            reason, status = "upstream_http", last_status
+        raise StreamReadError(status, reason=reason) from None
 
 
 if __name__ == "__main__":
@@ -190,7 +196,7 @@ if __name__ == "__main__":
         result = {"info": info}
     except StreamReadError as error:
         # 原始异常或不可信响应不能进入合流 stderr、日志或公开错误。
-        result = {"error": True, "status": error.status}
+        result = {"error": True, "status": error.status, "reason": error.reason}
     except Exception:
-        result = {"error": True}
+        result = {"error": True, "reason": "internal_error"}
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))

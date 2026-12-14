@@ -24,7 +24,12 @@ def model_error_message(raw):
 
 # 携带稳定业务错误码、用户提示和 HTTP 状态，由统一请求边界转换为响应。
 class AppError(Exception):
-    def __init__(self, code: str, message: str, status: int = 400):
+    def __init__(self, code: str, message: str, status: int = 400, *,
+                 stage=None, reason=None, upstream_status=None, provider_code=None):
+        self.details = {key: value for key, value in {
+            "stage": stage, "reason": reason, "upstream_status": upstream_status,
+            "provider_code": provider_code,
+        }.items() if value is not None}
         self.code = code
         self.message = message
         self.status = status

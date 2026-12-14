@@ -129,7 +129,7 @@ def test_metadata_snapshot_is_the_input_to_download(monkeypatch, tmp_path):
     path = tmp_path / "测试视频-240P.mp4"
     path.write_bytes(b"video")
     calls = []
-    def run(args, timeout, on_line=None, stop=None):
+    def run(args, timeout, on_line=None, stop=None, **kwargs):
         calls.append(args)
         if args[0] == "ffprobe":
             return json.dumps({"streams": [{"codec_type": "video", "height": 240}], "format": {"duration": 2}})
@@ -159,7 +159,7 @@ def test_bilibili_parse_and_download_keep_verified_user_agent(monkeypatch, tmp_p
     assert calls[0][-1] == url
     path = tmp_path / "test-360P.mp4"
     path.write_bytes(b"video")
-    def download(args, timeout, on_line=None, stop=None):
+    def download(args, timeout, on_line=None, stop=None, **kwargs):
         calls.append(args)
         assert args[args.index("--user-agent") + 1] == agent
         on_line("SF_FILE:" + json.dumps(str(path)))
@@ -219,7 +219,7 @@ def test_download_uses_final_path_and_does_not_transcode(monkeypatch, tmp_path):
     path = tmp_path / "video.webm"
     path.write_bytes(b"video")
     updates, calls = [], []
-    def run(args, timeout, on_line=None, stop=None):
+    def run(args, timeout, on_line=None, stop=None, **kwargs):
         calls.append(args)
         if args[0] == "ffprobe":
             return json.dumps({"streams": [{"codec_type": "video", "codec_name": "vp9", "height": 360}], "format": {"duration": "2"}})
