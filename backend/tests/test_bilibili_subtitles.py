@@ -73,7 +73,8 @@ def test_failed_track_tries_next_and_cdn_gets_no_cookie(monkeypatch):
 def test_cookies_are_stdin_only_and_process_can_read_them(monkeypatch, tmp_path):
     from app.video_download import process
     calls = []
-    def run(args, timeout, stop, input_text):
+    def run(args, timeout, stop, input_text, *, stage):
+        assert stage == "platform_subtitles"
         calls.append((args, input_text))
         return '{"speech":[],"reason":"unavailable"}'
     monkeypatch.setattr(process, "run_process", run)
@@ -124,3 +125,42 @@ def test_network_exception_suppresses_sensitive_transport_context(monkeypatch):
     with pytest.raises(BilibiliError) as error:
         BilibiliClient().request("https://api.bilibili.com/test")
     assert "unit-secret" not in str(error.value) and error.value.__suppress_context__
+
+
+@pytest.mark.parametrize("raw,reason", [(b"not-json", "invalid_response"), (b"[]", "invalid_response"),
+                                        (None, "unexpected")])
+def test_bad_subtitle_response_is_not_mislabeled_as_network_failure(monkeypatch, raw, reason):
+    from yt_dlp import YoutubeDL
+    from yt_dlp.networking import Response
+    def read(self, request):
+        if raw is None:
+            raise RuntimeError("signed-private-url")
+        return Response(io.BytesIO(raw), request.url, {}, status=200)
+    monkeypatch.setattr(YoutubeDL, "urlopen", read)
+    result = subtitles._download_bilibili(SOURCE, "zh", 2, "", {"SESSDATA": "unit-secret"})
+    assert result == {"speech": [], "reason": reason}
+
+
+def test_all_failed_tracks_retain_safe_cause_and_do_not_send_cookies(monkeypatch):
+    tracks = [{"url": f"https://aisubtitle.hdslb.com/{n}?sign=private"} for n in range(2)]
+    monkeypatch.setattr(BilibiliClient, "subtitles", lambda *args: (tracks, "unavailable"))
+    seen = []
+    def fail(self, url, params=None, cookies=None):
+        seen.append((url, cookies))
+        raise BilibiliError("upstream_http", upstream_status=503)
+    monkeypatch.setattr(BilibiliClient, "request", fail)
+    result = subtitles._download_bilibili(SOURCE, "zh", 2, "", {"SESSDATA": "unit-secret"})
+    assert seen == [(t["url"], None) for t in tracks]
+    assert result == {"speech": [], "reason": "upstream_http", "upstream_status": 503}
+
+
+@pytest.mark.parametrize("raw,reason", [
+    ("not-json private", "worker_protocol_invalid"),
+    ('{"speech":[]}', "worker_protocol_invalid"),
+    ('{"speech":[],"reason":"private","provider_code":true,"upstream_status":"private"}', "unexpected"),
+    ('{"speech":[],"reason":"unreadable","failures":[{"url":"private"}]}', "unreadable"),
+])
+def test_subtitle_worker_failure_is_allowlisted(monkeypatch, tmp_path, raw, reason):
+    monkeypatch.setattr("app.video_download.process.run_process", lambda *a, **k: raw)
+    result = subtitles.fetch_subtitles(SOURCE, "zh", 2, tmp_path)
+    assert result == {"speech": [], "reason": reason}

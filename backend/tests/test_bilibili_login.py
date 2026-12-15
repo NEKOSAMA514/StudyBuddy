@@ -285,3 +285,34 @@ def test_qr_application_endpoint_reports_safe_failure_or_renders_code(case, expe
     for log in app.state.diagnostics.directory.glob("*.log"):
         assert private not in log.read_text(encoding="utf-8")
     client.delete(f"{route}/{IDENTIFIER}")
+
+
+def test_ambiguous_login_reports_safe_reason_without_discarding_session(login, monkeypatch):
+    sessions, state = login
+    sessions.start(IDENTIFIER)
+    state["code"] = 0
+    sessions.poll(IDENTIFIER)
+    def nav(*args):
+        return {"code": -412, "message": "signed-private-url"}
+    monkeypatch.setattr(module.BilibiliClient, "navigation", nav)
+    result = sessions.status()
+    assert result["state"] == "unknown"
+    assert result["failure"] == {"reason": "provider_rejected", "provider_code": -412}
+    assert "signed-private-url" not in json.dumps(result) and SECRET not in json.dumps(result)
+    assert sessions.cookies()["SESSDATA"] == SECRET
+    monkeypatch.setattr(module.BilibiliClient, "navigation", lambda *a: {"code": 0, "data": {"isLogin": "false"}})
+    assert sessions.status()["failure"] == {"reason": "invalid_response"}
+    assert sessions.cookies()["SESSDATA"] == SECRET
+
+
+def test_poll_unknown_does_not_publish_or_leak_an_unverified_candidate(login, monkeypatch):
+    sessions, state = login
+    sessions.start(IDENTIFIER)
+    state["code"] = 0
+    def nav(*args):
+        raise BilibiliError("upstream_http", upstream_status=412, provider_code=True)
+    monkeypatch.setattr(module.BilibiliClient, "navigation", nav)
+    result = sessions.poll(IDENTIFIER)
+    assert result == {"id": IDENTIFIER, "state": "unknown",
+                      "failure": {"reason": "upstream_http", "upstream_status": 412}}
+    assert not sessions.cookies() and not sessions.path.exists()

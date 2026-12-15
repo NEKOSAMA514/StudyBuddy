@@ -13,6 +13,32 @@ DOCUMENT_PROBLEMS = {
     "file_missing": "找不到文档所需的文件，请检查原件是否仍在本机。",
     "file_io": "文档读写失败，请检查文件和保存目录。",
 }
+SUBTITLE_PROBLEMS = {
+    "unavailable": "平台没有可用字幕",
+    "credentials_missing": "未登录 B 站，平台字幕不可用",
+    "credentials_expired": "B 站登录已失效，平台字幕不可用",
+    "invalid_response": "平台返回的字幕数据无法读取或不完整",
+    "response_too_large": "平台字幕数据过大",
+    "wbi_unavailable": "无法读取 B 站字幕所需的校验信息",
+    "unreadable": "平台字幕轨道无法读取",
+    "provider_rejected": "平台未能提供字幕",
+    "upstream_http": "字幕服务未能提供数据",
+    "upstream_timeout": "等待平台字幕响应超时",
+    "dns_failed": "无法解析字幕服务域名",
+    "proxy_failed": "无法连接字幕请求使用的代理",
+    "tls_certificate": "字幕服务证书校验失败",
+    "tls_handshake": "与字幕服务建立安全连接失败",
+    "transport_failed": "无法连接字幕服务",
+    "network_failed": "平台字幕网络读取失败",
+    "process_timeout": "本机字幕读取程序超时",
+    "worker_protocol_invalid": "本机字幕读取程序未返回有效结果",
+}
+
+
+def subtitle_message(reason):
+    return SUBTITLE_PROBLEMS.get(reason, "平台字幕读取失败") + "，本次已改用语音识别。"
+
+
 VALIDATION_ACTIONS = {
     "repair_once": "输出校验未通过，正在修正未完成部分。",
     "discard_extra": "已忽略不属于本次请求的章节。",

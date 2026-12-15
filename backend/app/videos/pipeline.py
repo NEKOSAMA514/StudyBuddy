@@ -11,6 +11,7 @@ from pathlib import Path
 from sqlalchemy import select, update as sql_update
 from ..db import Evidence, Task, Video, now
 from ..errors import AppError, TaskInterrupted, TaskPaused
+from ..error_codes import subtitle_message
 from .model import ModelClient
 from .versions import check_generation
 from .detailed import DetailedVideoGeneration
@@ -27,7 +28,7 @@ from ..recognition.extraction import (extraction_config, extraction_signature, f
 from .video_reader import extract_audio, extract_frame, source_path, UniformFrameReader
 from .transcripts import save_transcript, with_ocr_speech
 from ..diagnostics import error_log_location
-from ..video_download.subtitles import fetch_subtitles, subtitle_cache, content_digest, SUBTITLE_KINDS
+from ..video_download.subtitles import fetch_subtitles, subtitle_cache, content_digest, SUBTITLE_KINDS, subtitle_failure
 from ..settings.network_settings import effective_proxy
 
 logger = logging.getLogger("studybuddy")
@@ -132,7 +133,7 @@ class Pipeline:
             if config.get("subtitle_policy") and not source:
                 config["transcript_source"] = {"kind": "asr", "language": settings.asr_language, "automatic": True}
             if source.get("fallback_reason"):
-                warnings.append("平台字幕不可用，本次已改用语音识别。")
+                warnings.append(subtitle_message(source["fallback_reason"]))
             return None
         stopped = threading.Event()
         with self.control_lock:
@@ -148,22 +149,27 @@ class Pipeline:
                                          folder, effective_proxy(settings), stopped, **options)
             except Exception as exc:
                 self.checkpoint(task_id)
-                self.diagnostics.record("subtitle_fetch_failed", "平台字幕获取失败，改用语音识别。", exc, task_id=task_id)
-                result = {"speech": [], "reason": "fetch_failed"}
+                details = exc.details if isinstance(exc, AppError) else {}
+                result = {"speech": [], **subtitle_failure(details)}
             self.checkpoint(task_id)
             if result["speech"]:
                 atomic_json(subtitle_cache(folder, result["source"]), result["speech"])
                 config["transcript_source"] = result["source"]
                 activity("saved", message="平台字幕已获取并保存")
                 return result["speech"]
+            details = subtitle_failure(result)
+            reason = details["reason"]
             config["transcript_source"] = {"kind": "asr", "language": settings.asr_language,
-                                           "automatic": True, "fallback_reason": result["reason"]}
-            reasons = {"credentials_missing": "未登录 B 站，平台字幕不可用",
-                       "credentials_expired": "B 站登录已失效，平台字幕不可用",
-                       "network_failed": "平台字幕网络读取失败"}
-            warnings.append(reasons.get(result["reason"], "平台字幕不可用") + "，本次已改用语音识别。")
-            activity("preparing", message=warnings[-1], level="warning")
-            logger.info("task=%s subtitle_fallback reason=%s formats=%s", task_id, result["reason"], result.get("failures", []))
+                                           "automatic": True, "fallback_reason": reason}
+            message = subtitle_message(reason)
+            reference = None
+            if reason not in {"unavailable", "credentials_missing"}:
+                reference = self.diagnostics.record("subtitle_fetch_failed", message, task_id=task_id,
+                                                    stage="platform_subtitles", **details)
+                message = reference["message"]
+            warnings.append(message + (error_log_location(reference) if reference else ""))
+            activity("preparing", message=message, level="warning", error=reference)
+            logger.info("task=%s subtitle_fallback reason=%s", task_id, reason)
             return None
         finally:
             with self.control_lock:
