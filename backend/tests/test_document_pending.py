@@ -281,3 +281,35 @@ def test_cloud_import_keeps_http_status_but_not_signed_url_or_response(client, a
     text = (imports.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
     assert "HTTPStatusError" in text and error["message"] in text
     assert "private-signature" not in text and "private-body" not in text
+
+
+@pytest.mark.parametrize("options,stage", [({}, "document_cloud"), ({"parser": "local"}, "document_extract")])
+def test_truncated_pdf_is_a_format_error_before_any_cloud_submission(client, app, monkeypatch, options, stage):
+    from app.documents.mineru import MinerUClient
+    monkeypatch.setattr(MinerUClient, "parse", lambda *args: pytest.fail("损坏的 PDF 不得向云端提交"))
+    pending = import_file(client, "pdf", b"%PDF-1.7\ntruncated")
+    path = f"/api/v1/documents/{pending['id']}"
+    assert client.post(path + "/extract", json=options).status_code == 202
+    app.state.document_imports.executor.submit(lambda: None).result(timeout=10)
+    status = client.get(path + "/extraction").json()
+    error = status["error"]
+    assert status["status"] == "failed" and error["code"] == "invalid_document"
+    assert error["reason"] == "invalid_format" and error["stage"] == stage
+    report = app.state.pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]
+    assert f"简要说明：{error['message']}" in report.read_text(encoding="utf-8")
+
+
+def test_disk_full_after_extraction_is_a_save_error(client, app, monkeypatch):
+    from pathlib import Path
+    pending = import_file(client)
+    write = Path.write_text
+    def full(path, *args, **kwargs):
+        if path.name == "content.json":
+            raise OSError(errno.ENOSPC, "test-only-disk-error")
+        return write(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "write_text", full)
+    status = finish(client, app, pending["id"])
+    error = status["error"]
+    assert status["status"] == "failed" and error["reason"] == "disk_full"
+    assert error["stage"] == "document_save" and "空间不足" in error["message"]
+    assert "test-only-disk-error" not in str(status)

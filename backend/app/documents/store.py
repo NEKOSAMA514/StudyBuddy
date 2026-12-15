@@ -11,7 +11,7 @@ from ..errors import AppError
 from ..note_marks import clear_marks
 from ..util.file_ingest import save_stream
 from ..util.file_contracts import FileEdit
-from .extraction import DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES, extract
+from .extraction import DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES, document_io_error, extract
 from .task_rules import latest_task
 from .image_text import ImageText
 from .schemas import public_document
@@ -88,7 +88,13 @@ class DocumentStore:
                     content["character_count"] = sum(len(unit["text"]) for unit in content["units"])
                 if extension in {"pdf", "docx", "pptx"}:
                     content["ocr_option"] = settings.ocr_engine
-                (folder / "content.json").write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+                try:
+                    (folder / "content.json").write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
+                except OSError as exc:
+                    failure = document_io_error(exc, stage="document_save")
+                    if failure:
+                        raise failure from exc
+                    raise
             with self.lock:
                 with self.sessions.begin() as session:
                     existing = session.scalar(select(Document).where(Document.fingerprint == saved["fingerprint"]))

@@ -111,7 +111,7 @@ def _slides(data, start, end, max_slides):
 
 def _page_text(data, objects, slide, check, notes=False):
     reference, _, first, stop = slide
-    _, _, _, start, end = _record(data, objects[reference], expected=1008 if notes else 1006)
+    _, _, _, start, end = _record(data, objects.get(reference, -1), expected=1008 if notes else 1006)
     outline = _texts(data, first, stop, check, notes)
     shapes = _texts(data, start, end, check, notes)
     # 正文可通过 OutlineTextRefAtom 在形状中引用，避免重复输出同一份文字。
@@ -136,7 +136,7 @@ def presentation_units(path, check, max_slides):
             raise InvalidPresentation("invalid PPT current user token")
         data = source.openstream("PowerPoint Document").read()
     objects, document = _objects(data, offset, check)
-    _, _, _, start, end = _record(data, objects[document], expected=1000)
+    _, _, _, start, end = _record(data, objects.get(document, -1), expected=1000)
     lists = {}
     for kind, instance, _, first, stop in _records(data, start, end):
         if kind == 4080 and instance in {0, 2}:

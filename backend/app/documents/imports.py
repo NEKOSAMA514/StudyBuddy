@@ -199,6 +199,7 @@ class DocumentImports:
                 else:
                     prepared = self.documents.prepare(identifier, state["ocr"]["ocr_engine"], _settings=settings,
                         _content=content if not existing else {"units": [], "warnings": [], "character_count": 0}, _identity=identity, check_stop=self.check)
+                stage = "document_save"
                 with self.lock:
                     state = self.state(identifier)
                     state["document_id"] = prepared["id"]
@@ -223,10 +224,14 @@ class DocumentImports:
                 self.write(identifier, state)
         except Exception as exc:
             failure = exc if isinstance(exc, AppError) else document_io_error(exc)
-            if not failure and stage == "document_cloud" and isinstance(exc, httpx.HTTPError):
-                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-                reason = "upstream_http" if status else "upstream_timeout" if isinstance(exc, httpx.TimeoutException) else "transport_failed"
-                failure = AppError("mineru_failed", "MinerU 云端解析请求失败。", reason=reason, upstream_status=status)
+            if not failure and stage == "document_cloud":
+                if isinstance(exc, httpx.HTTPError):
+                    status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                    reason = "upstream_http" if status else "upstream_timeout" if isinstance(exc, httpx.TimeoutException) else "transport_failed"
+                    failure = AppError("mineru_failed", "MinerU 云端解析请求失败。", reason=reason, upstream_status=status)
+                elif state["extension"] == "pdf" and format_error(exc, "pdf"):
+                    # 云端提交前也会在本机读取 PDF 页；不要将结果包异常算作原件损坏。
+                    failure = AppError("invalid_document", "PDF 无法解析。", reason="invalid_format")
             code = failure.code if failure else "internal_error"
             message = failure.message if failure else "文档提取或笔记提交失败。"
             details = {"stage": stage, **(failure.details if failure else {"reason": "unexpected"})}
