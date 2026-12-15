@@ -224,3 +224,64 @@ def test_native_qr_generation_is_png():
     image = module.qr_image("https://passport.bilibili.com/test")
     import base64
     assert base64.b64decode(image.split(",")[1]).startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize(("case", "expected"), [
+    ("dns", {"reason": "dns_failed"}),
+    ("http", {"reason": "upstream_http", "upstream_status": 503}),
+    ("business", {"reason": "provider_rejected", "provider_code": -412}),
+    ("json", {"reason": "invalid_response"}),
+    ("shape", {"reason": "invalid_response"}),
+    ("renderer", {"reason": "qr_render_failed"}),
+    ("success", None),
+])
+def test_qr_application_endpoint_reports_safe_failure_or_renders_code(case, expected, client, app, monkeypatch):
+    import io
+    import socket
+    from yt_dlp import YoutubeDL
+    from yt_dlp.networking import Response
+    from yt_dlp.networking.exceptions import HTTPError
+
+    private = "synthetic-private-qr-key"
+    calls = []
+
+    def public_request(self, request):
+        calls.append(request.url.partition("?")[0])
+        assert "Cookie" not in request.headers
+        if case == "dns":
+            raise socket.gaierror(-3, private)
+        if case == "http":
+            raise HTTPError(Response(io.BytesIO(), request.url, {}, status=503, reason=private))
+        if case == "json":
+            raw = private.encode()
+        else:
+            value = {"code": 0, "data": {"url": "https://passport.bilibili.com/test?k=" + private,
+                                         "qrcode_key": private}}
+            if case == "business":
+                value = {"code": -412, "message": private}
+            if case == "shape":
+                del value["data"]["qrcode_key"]
+            raw = json.dumps(value).encode()
+        return Response(io.BytesIO(raw), request.url, {"Set-Cookie": "SESSDATA=" + private}, status=200)
+
+    monkeypatch.setattr(YoutubeDL, "urlopen", public_request)
+    if case == "renderer":
+        def fail_render(*args):
+            raise RuntimeError(private)
+        monkeypatch.setattr(module, "qr_image", fail_render)
+    route = "/api/v1/bilibili/login"
+    response = client.post(route, json={"id": IDENTIFIER})
+    assert response.status_code == 200 and private not in response.text
+    result = response.json()
+    assert calls == ["https://passport.bilibili.com/x/passport-login/web/qrcode/generate"]
+    if expected:
+        assert result == {"id": IDENTIFIER, "state": "failed", "failure": expected}
+        assert client.post(route, json={"id": IDENTIFIER}).json() == result
+        assert len(calls) == 1
+    else:
+        assert result["state"] == "waiting" and result["image"].startswith("data:image/png;base64,")
+        assert "failure" not in result
+    assert not app.state.bilibili_sessions.path.exists()
+    for log in app.state.diagnostics.directory.glob("*.log"):
+        assert private not in log.read_text(encoding="utf-8")
+    client.delete(f"{route}/{IDENTIFIER}")

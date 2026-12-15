@@ -35,6 +35,24 @@ def _navigation_state(payload):
     return "logged_in" if logged_in else "expired"
 
 
+# 失败只携带已知分类和公开整数，不包含上游文案、地址、图像或登录凭据。
+_QR_REASONS = {"dns_failed", "proxy_failed", "tls_certificate", "tls_handshake",
+               "transport_failed", "upstream_timeout", "upstream_http", "network_failed",
+               "provider_rejected", "invalid_response", "response_too_large", "qr_render_failed"}
+
+
+def _qr_failure(error):
+    if not isinstance(error, BilibiliError):
+        return {"reason": "unexpected"}
+    reason = error.diagnosis
+    failure = {"reason": reason if isinstance(reason, str) and reason in _QR_REASONS else "unexpected"}
+    if type(error.upstream_status) is int and 300 <= error.upstream_status <= 599:
+        failure["upstream_status"] = error.upstream_status
+    if type(error.provider_code) is int and -(2**31) <= error.provider_code < 2**31:
+        failure["provider_code"] = error.provider_code
+    return failure
+
+
 class BilibiliSessions:
     def __init__(self, data_dir, proxy=lambda: ""):
         self.path = data_dir / "_private" / "bilibili-session.bin"
@@ -102,7 +120,11 @@ class BilibiliSessions:
             now = time.monotonic()
             self.records = {key: value for key, value in self.records.items() if value["expires"] > now}
             if identifier in self.records:
-                return {"id": identifier, "state": self._record(identifier)["state"]}
+                existing = self._record(identifier)
+                result = {"id": identifier, "state": existing["state"]}
+                if existing["state"] == "failed" and "failure" in existing:
+                    result["failure"] = existing["failure"]
+                return result
             for old in self.records.values():
                 old["state"] = "cancelled"
                 old.pop("cookies", None)
@@ -114,15 +136,27 @@ class BilibiliSessions:
             response = BilibiliClient(self.proxy()).request(
                 "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
                 {"source": "main-fe-header"})[0]
-            data = response.get("data") or {}
-            if response.get("code") != 0 or not data.get("qrcode_key") or not data.get("url"):
-                raise BilibiliError("qr_unavailable")
-            image = qr_image(data["url"])
-        except Exception:
+            code = response.get("code")
+            if type(code) is not int:
+                raise BilibiliError("invalid_response")
+            if code != 0:
+                raise BilibiliError("provider_rejected", provider_code=code)
+            data = response.get("data")
+            if not isinstance(data, dict) or any(
+                    not isinstance(data.get(key), str) or not data[key].strip() for key in ("qrcode_key", "url")):
+                raise BilibiliError("invalid_response")
+            try:
+                image = qr_image(data["url"])
+            except Exception:
+                raise BilibiliError("qr_render_failed") from None
+        except Exception as error:
             with self.lock:
                 if record["state"] == "creating":
-                    record["state"] = "failed"
-            return {"id": identifier, "state": record["state"]}
+                    record.update(state="failed", failure=_qr_failure(error))
+                result = {"id": identifier, "state": record["state"]}
+                if record["state"] == "failed":
+                    result["failure"] = record["failure"]
+                return result
         with self.lock:
             if self._record(identifier) is not record or record["state"] != "creating":
                 return {"id": identifier, "state": "cancelled"}

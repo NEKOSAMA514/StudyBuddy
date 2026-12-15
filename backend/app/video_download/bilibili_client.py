@@ -7,6 +7,12 @@ import re
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+if __package__:
+    from .failure_details import transport_failure
+else:
+    from failure_details import transport_failure
+
+
 MAX_BYTES = 10 * 1024 * 1024
 COOKIE_NAMES = ("SESSDATA", "bili_jct", "DedeUserID", "buvid3")
 MIXIN_ORDER = (46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
@@ -16,8 +22,11 @@ MIXIN_ORDER = (46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
 
 
 class BilibiliError(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason, *, diagnosis=None, upstream_status=None, provider_code=None):
         self.reason = reason
+        self.diagnosis = diagnosis or reason
+        self.upstream_status = upstream_status
+        self.provider_code = provider_code
         super().__init__(reason)
 
 
@@ -73,8 +82,11 @@ class BilibiliClient:
                     return value, response.headers.get_all("Set-Cookie") or []
         except BilibiliError:
             raise
-        except Exception:
-            raise BilibiliError("network_failed") from None
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+            raise BilibiliError("network_failed", diagnosis="invalid_response") from None
+        except Exception as exc:
+            reason, status = transport_failure(exc)
+            raise BilibiliError("network_failed", diagnosis=reason, upstream_status=status) from None
 
     def navigation(self, cookies=None):
         return self.request("https://api.bilibili.com/x/web-interface/nav", cookies=cookies)[0]
