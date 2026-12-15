@@ -214,3 +214,11 @@ def test_restart_between_material_commit_and_import_mapping(client, app, monkeyp
         assert (material/'content.json').read_bytes() == saved
     finally:
         reopened.close()
+
+
+def test_unsupported_cloud_parser_has_actionable_error(client):
+    pending = import_file(client)
+    response = client.post(f"/api/v1/documents/{pending['id']}/extract", json={"parser": "mineru_agent"})
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert error["reason"] == "parser_unsupported" and "PDF、PPT 和 PPTX" in error["message"]

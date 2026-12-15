@@ -1,4 +1,17 @@
 """业务错误分类；请求重试策略保留在调用边界。"""
+# 必须有确定的业务原因才可替换通用 422 提示；不接收请求中的自定义文案。
+INPUT_PROBLEMS = {
+    "profile_missing": ("model_profiles", 404, "这组 API 配置已不存在，请刷新设置。"),
+    "profile_active": ("model_profiles", 409, "请先启用另一组配置，再删除当前配置。"),
+    "profile_limit": ("model_profiles", 422, "最多保存 50 组 API 配置。"),
+    "mark_target_missing": ("note_marks", 400, "重点标记的章节或小标题不存在，请刷新笔记后重新选择。"),
+    "parser_unsupported": ("document_import", 400, "目前只有 PDF、PPT 和 PPTX 支持 MinerU 云端解析。"),
+}
+VALIDATION_ACTIONS = {
+    "repair_once": "输出校验未通过，正在修正未完成部分。",
+    "discard_extra": "已忽略不属于本次请求的章节。",
+}
+
 # 模型错误保留供应商返回的有效原因，未知程序错误使用统一预设摘要。
 MODEL_ERRORS = {"model_access_denied", "model_unavailable", "model_request_rejected",
                    "model_response_invalid", "model_stream_error", "model_output_filtered", "model_list_failed"}

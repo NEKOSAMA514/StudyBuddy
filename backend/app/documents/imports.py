@@ -10,7 +10,7 @@ from dataclasses import replace
 from sqlalchemy import select
 
 from ..db import Document, DocumentTask
-from ..errors import AppError, TaskInterrupted
+from ..errors import AppError, TaskInterrupted, invalid_input
 from ..settings.model_profiles import for_profile, find, task_model_config, execution_settings
 from ..util.json_io import atomic_json
 from .extraction import EXTRACTION_VERSION, MAX_TEXT, MAX_UNITS, validate_archive
@@ -100,7 +100,7 @@ class DocumentImports:
             if previous and previous.get("document_id") and previous["parser"] != mode:
                 raise AppError("document_not_prepared", "材料已经提取，请重新导入原文件以更换解析方式。", 409)
             if extension not in CLOUD_FORMATS and mode != "local":
-                raise AppError("invalid_input", "目前只有 PDF、PPT 和 PPTX 支持 MinerU 云端解析。")
+                raise invalid_input("parser_unsupported")
             if mode == "mineru_vlm" and not current.mineru_token:
                 raise AppError("mineru_token_missing", "请先在 API 设置中填写 MinerU Token。")
             engine = previous["ocr"]["ocr_engine"] if previous else value.ocr_option or current.ocr_engine

@@ -5,7 +5,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import delete, select
 from .db import Task, DocumentTask, Video, Document, NoteMark
-from .errors import AppError
+from .errors import invalid_input
 from .analysis.markdown import normalize_math, text_parser, inline_text, markdown_text
 from .note_versions import NOTE_VERSION_LIMIT, is_complete_note, retained_note
 
@@ -111,7 +111,7 @@ def mark_router(sessions):
             concise = result.get("note_style") == "concise"
             if chapter is None or not chapter.get("markdown", "").strip() or (not concise and value.heading_index != 0) or (
                     concise and not 1 <= value.heading_index <= heading_count(chapter["markdown"])):
-                raise AppError("invalid_input", "重点标记的章节或小标题不存在。", 400)
+                raise invalid_input("mark_target_missing")
             mark = session.get(NoteMark, (kind, task_id, value.chapter_id, value.heading_index))
             if value.marked and mark is None:
                 session.add(NoteMark(kind=kind, task_id=task_id, chapter_id=value.chapter_id, heading_index=value.heading_index))

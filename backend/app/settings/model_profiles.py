@@ -3,7 +3,7 @@ import uuid
 from dataclasses import replace
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from ..errors import AppError
+from ..errors import AppError, invalid_input
 from .model_settings import InputTextLimit, ModelSettingsInput, OutputTokensInput, candidate, public_note_style, public_settings
 from .model_defaults import MODELSCOPE_BASE_URL
 from ..analysis.budgets import DEFAULT_INPUT_TEXT_LIMIT, task_budgets, restore_task_budgets
@@ -84,7 +84,7 @@ def find(settings, identifier):
     for profile in profiles(settings):
         if profile["id"] == identifier:
             return profile
-    raise AppError("invalid_input", "这组 API 配置已不存在，请刷新设置。", 404)
+    raise invalid_input("profile_missing")
 
 
 def for_profile(settings, profile):
@@ -116,7 +116,7 @@ def public_profiles(settings):
 def edit(settings, value, identifier=None):
     saved = profiles(settings)
     if identifier is None and len(saved) >= 50:
-        raise AppError("invalid_input", "最多保存 50 组 API 配置。", 422)
+        raise invalid_input("profile_limit")
     updated = preview(settings, value, identifier)
     identifier = identifier or uuid.uuid4().hex
     entry = record(updated, identifier, value.name)
@@ -135,7 +135,7 @@ def activate(settings, identifier):
 def remove(settings, identifier):
     find(settings, identifier)
     if identifier == active_id(settings):
-        raise AppError("invalid_input", "请先启用另一组配置，再删除当前配置。", 409)
+        raise invalid_input("profile_active")
     return replace(settings, llm_profile_id=active_id(settings),
                    llm_profiles=tuple(p for p in profiles(settings) if p["id"] != identifier))
 
