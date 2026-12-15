@@ -17,7 +17,7 @@ from .detailed import DetailedVideoGeneration
 from .notes import retain_two_notes
 from ..note_versions import is_complete_note
 from ..analysis.checkpoints import CheckpointCleanup
-from ..analysis.activity import TaskActivity, in_session, merge_config
+from ..analysis.activity import TaskActivity, fail_preflight, in_session, merge_config
 from ..util.json_io import atomic_json
 from ..settings.model_profiles import execution_settings
 from ..recognition.media import Recognizer
@@ -205,7 +205,7 @@ class Pipeline:
                 try:
                     check_generation(task.config)
                 except AppError as exc:
-                    task.status, task.error, task.updated_at = "failed", {"code": exc.code, "message": exc.message}, now()
+                    fail_preflight(session, task, self.diagnostics, exc)
                     return
                 claimed = session.execute(sql_update(Task).where(Task.id == task_id, Task.status == "queued")
                     .values(status="running", error=None, updated_at=now())).rowcount
@@ -264,7 +264,7 @@ class Pipeline:
                         logger.warning("task=%s stage=transcribing failed; OCR continues", task_id)
                         speech = []
                         log_message = error_log_location(reference)
-                        warnings.append(f"语音识别未完成，当前只使用画面文字。{log_message}重试时会再次尝试识别。")
+                        warnings.append(f"{reference['message']}{log_message}重试时会再次尝试识别。")
             elif speech is None:
                 speech = []
                 warnings.append("视频没有音轨，本次仅依据抽样画面文字。")
@@ -306,8 +306,8 @@ class Pipeline:
                         self.checkpoint(task_id)
                         reference = self.diagnostics.record("ocr_failed", "画面文字识别失败。", exc,
                                                             task_id=task_id, stage=stage)
-                        warnings.append(f"画面文字识别未能完成。{error_log_location(reference)}")
-                        activity("preparing", message=warnings[-1], level="warning", error=reference)
+                        warnings.append(reference["message"] + error_log_location(reference))
+                        activity("preparing", message=reference["message"], level="warning", error=reference)
                     else:
                         frames = line_ocr_evidence(rows, video.id, signature, recognition_signature)
                         clipped_lines = {
@@ -508,14 +508,13 @@ class Pipeline:
                 stopping = session.get(Task, task_id).status == "stopping"
             if stopping:
                 reference = self.diagnostics.record("stopped_operation_failed", "停止前的当前操作未能完成，继续时会重做。", exc, task_id=task_id, stage=stage)
-                message = "停止前的当前操作未能完成，继续时会重做。"
-                message += f"详细日志：{reference['log_file']}（错误编号 {reference['error_id']}）。" if reference.get("log_file") else "日志未能写入，请检查 log 文件夹权限。"
+                message = reference["message"] + error_log_location(reference)
                 self.update(task_id, status="paused", error=None, warnings=[*warnings, message], timings=timings)
                 return
             error = exc if isinstance(exc, AppError) else AppError("processing_failed", "处理失败；已保存的证据不会删除，请检查环境后重试。")
             reference = self.diagnostics.record(error.code, error.message, exc, task_id=task_id, stage=stage,
                                                 asr_engine=settings.asr_engine, ocr_engine=settings.ocr_engine, llm_model=settings.llm_model)
-            self.update(task_id, status="failed", error={"code": error.code, "message": error.message, **reference}, warnings=warnings, timings=timings)
+            self.update(task_id, status="failed", error=reference, warnings=warnings, timings=timings)
             logger.warning("task=%s status=failed stage=%s code=%s", task_id, stage, error.code)
         finally:
             if claimed:
