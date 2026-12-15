@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { readBilibiliSession, logoutBilibiliSession, publishBilibiliSession } from "../downloads/bilibiliSession";
 import type { BilibiliSession } from "../types";
-import { BilibiliLogin } from "../BilibiliLogin";
+import { BilibiliLogin, loginFailureText } from "../BilibiliLogin";
 
 // 登录是未登录卡片的主操作，退出和重读为次操作；复用右侧操作区、主题颜色及原扫码弹窗。
 // 管理 B 站会话读取、扫码与退出，状态同步通过明确的会话模块发布。
@@ -52,6 +52,7 @@ export function CredentialSettings() {
         <p>{!session ? failed ? "登录状态读取失败" : "正在读取登录状态…" :
           session.state === "logged_in" ? "已登录" : session.state === "expired" ? "登录已失效" :
           session.state === "unknown" ? "暂时无法确认登录状态" : "未登录"}</p>
+        {session?.state === "unknown" && session.failure && <small>{loginFailureText(session.failure)}</small>}
         {session?.state === "logged_in" && <small>{session.persistent ? "登录凭证已加密保存到本机" : "登录凭证仅本次运行有效"}</small>}
         {session?.warning && <p>{session.warning}</p>}
       </div>

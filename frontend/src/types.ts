@@ -273,10 +273,12 @@ export type DocumentImportSelection = {
   llm_profile_id: string; note_style: NoteStyle; ocr_option: string;
   parser?: "local" | "mineru_agent" | "mineru_vlm"; generate_notes?: boolean;
 };
-// 登录公开状态只说明会话与本机保存能力，不包含 Cookie 内容。
+// 登录失败只读取公开分类和状态码，不显示原始响应。
+export type LoginFailure = { reason: string; upstream_status?: number; provider_code?: number };
 export type BilibiliSession = {
   state: "logged_out" | "logged_in" | "expired" | "unknown";
   persistent: boolean;
   can_persist: boolean;
   warning: string;
+  failure?: LoginFailure;
 };
