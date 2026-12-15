@@ -146,6 +146,11 @@ test("准备失败不阻止开始分析，轮询不重复弹窗，手动重试�
   const toast = page.getByRole("alert").filter({ hasText: "播放副本测试失败" });
   await expect(toast).toBeVisible();
   await expect(toast).toHaveCount(1);
+  await page.reload();
+  const status = page.locator(".playback-status");
+  await expect(status).toContainText("播放副本测试失败");
+  await expect(status).toContainText("playback-test-error");
+  await expect(toast).toHaveCount(0);
   await expect(page.getByRole("button", { name: "重试播放" })).toBeVisible();
   expect(posts).toBe(1);
   retry = true;

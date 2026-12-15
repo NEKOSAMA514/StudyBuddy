@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { apiUrl, ReportedError, isAbortError, requestJSON, type ErrorReference } from "./api";
+import { apiUrl, errorText, ReportedError, isAbortError, requestJSON, type ErrorReference } from "./api";
 
 type Playback = {
   status: "unprepared" | "queued" | "preparing" | "ready" | "failed";
@@ -103,6 +103,7 @@ export function VideoPlayer({ id, playerRef, seek, onError }: {
       <p className="playback-status" role="status">正在准备播放视频</p>}
     {(requestFailed || !source && state?.status === "failed") && <div className="playback-status">
       <span>播放视频暂不可用，可继续开始处理。</span>
+      {!requestFailed && !source && state?.status === "failed" && state.error && <small>{errorText(state.error)}</small>}
       <button className="secondary" onClick={() => request.current?.(!requestFailed || state?.status === "ready")}>重试播放</button>
     </div>}
   </>;
