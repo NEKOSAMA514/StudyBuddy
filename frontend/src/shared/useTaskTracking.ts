@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, ReportedError } from "../api";
+import { ReportedError, type ErrorReference } from "../api";
 import type { TaskReceipt } from "../types";
 import { terminal, type TaskStatus } from "./taskStatus";
 
-type TrackedTask = { id: string; status: TaskStatus; error: { message?: string; error_id?: string; log_file?: string } | null };
+type TrackedTask = { id: string; status: TaskStatus; error: ErrorReference | null };
 
 // 统一管理任务回执、串行读取及重连，业务 Hook 只提供请求和状态回调。
 export function useTaskTracking<T extends TrackedTask>({ initial, read, onChanged, refresh, onError, onBusyChange }: {
@@ -80,8 +80,10 @@ export function useTaskTracking<T extends TrackedTask>({ initial, read, onChange
         setTask(latest);
         setReconnecting(false);
         disconnected = false;
-        if (latest.error && (!before || before.id !== latest.id || !terminal.has(before.status)))
-          callbacks.current.onError(new ReportedError(errorText(latest.error)));
+        if (latest.error && terminal.has(latest.status) && (!before || before.id !== latest.id ||
+            (latest.error.error_id ? latest.error.error_id !== before.error?.error_id : !terminal.has(before.status)))) {
+          callbacks.current.onError(ReportedError.fromReference(latest.error));
+        }
         if (confirming || terminal.has(latest.status)) {
           void callbacks.current.refresh().catch(error => { if (valid()) callbacks.current.onError(error); });
         }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, ReportedError, type RequestErrorPolicy } from "../api";
+import { api, ReportedError, type ErrorReference, type RequestErrorPolicy } from "../api";
 import type { DocumentExtraction, DocumentFile, DocumentTask, Health, LibraryFile, Task, TaskReceipt, Video } from "../types";
 import { terminal } from "../shared/taskStatus";
 import { FileEditDialog, type FileAction } from "./FileActions";
@@ -209,12 +209,12 @@ export function useFiles({
     try {
       if (action === "delete") {
         const removed = await api<{
-          warning?: { message: string; error_id?: string; log_file?: string };
+          warning?: ErrorReference;
         }>(endpoint, { method: "DELETE", errorPolicy: "caller" });
         await refresh();
         onDeleted(file.id);
         if (removed.warning)
-          onError(new ReportedError(errorText(removed.warning)));
+          onError(ReportedError.fromReference(removed.warning));
       } else {
         await api<LibraryFile>(endpoint, {
           method: "PATCH", errorPolicy: "caller",
