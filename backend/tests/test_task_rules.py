@@ -79,7 +79,7 @@ def test_recognition_log_location_keeps_saved_and_unsaved_text(saved):
     reference = {"log_saved": saved, "error_id": "test-error"}
     if saved:
         reference["log_file"] = "log/test-error.log"
-    expected = "详细日志：log/test-error.log（错误编号 test-error）。" if saved else "错误日志未能写入，请检查 log 文件夹权限和磁盘空间。"
+    expected = "详细日志：log/test-error.log（错误编号 test-error）。" if saved else "错误日志未能写入，请检查 log 文件夹权限和磁盘空间（错误编号 test-error）。"
     assert error_log_location(reference) == expected
 
 

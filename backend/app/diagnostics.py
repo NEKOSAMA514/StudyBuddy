@@ -14,11 +14,16 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import Literal
 from .errors import AppError, model_error_message
-from .error_codes import MODEL_ERRORS, KNOWN_ERRORS
+from .error_codes import INPUT_PROBLEMS, VALIDATION_ACTIONS, MODEL_ERRORS, KNOWN_ERRORS
 
 
 def error_log_location(reference):
-    return f"详细日志：{reference['log_file']}（错误编号 {reference['error_id']}）。" if reference.get("log_file") else "错误日志未能写入，请检查 log 文件夹权限和磁盘空间。"
+    identifier = f"（错误编号 {reference['error_id']}）" if reference.get("error_id") else ""
+    if reference.get("log_saved") is False:
+        return f"错误日志未能写入，请检查 log 文件夹权限和磁盘空间{identifier}。"
+    if reference.get("log_file"):
+        return f"详细日志：{reference['log_file']}{identifier}。"
+    return identifier
 
 
 # 遍历异常原因和异常组并去重，保留真正失败来源以生成统一摘要。
@@ -37,8 +42,14 @@ def exception_chain(exc):
             pending.append(following)
 
 
-def error_summary(code, message, causes):
-    """真实网络异常使用预设说明；模型接口返回的报错保留原文。"""
+def error_summary(code, message, causes, *, reason=None):
+    """优先采用已登记的业务原因；网络异常按类型判断，不匹配供应商文案。"""
+    if code == "invalid_input":
+        if reason in INPUT_PROBLEMS:
+            return INPUT_PROBLEMS[reason][2]
+        return "输入格式错误，请检查填写内容，详情见错误报告。"
+    if code == "model_output_validation":
+        return VALIDATION_ACTIONS.get(reason, "模型输出的结构或引用校验未通过。")
     if any(isinstance(cause, ssl.SSLCertVerificationError) or
            isinstance(cause, httpx.TransportError) and "CERTIFICATE_VERIFY_FAILED" in str(cause) for cause in causes):
         return "SSL/TLS 证书校验失败，请查看错误报告。"
@@ -80,10 +91,6 @@ def error_summary(code, message, causes):
         return "本地文件读写失败，请查看错误报告。"
     if any(isinstance(cause, subprocess.CalledProcessError) for cause in causes):
         return "外部处理程序执行失败，请查看错误报告。"
-    if code == "invalid_input":
-        return "输入格式错误，请检查填写内容，详情见错误报告。"
-    if code == "model_output_validation":
-        return "模型输出的结构或引用校验未通过，正在自动修正一次。"
     if any(isinstance(cause, (ValidationError, RequestValidationError, json.JSONDecodeError)) for cause in causes):
         return "数据格式或校验错误，请查看错误报告。"
     # 这些业务错误已有明确的预设提示，保留操作方法；未知程序异常不推测原因。
@@ -93,6 +100,7 @@ def error_summary(code, message, causes):
     if code in KNOWN_ERRORS:
         return message
     return {
+        "model_download_failed": "模型下载失败，请在模型设置中重试或查看错误报告。",
         "frontend_error": "页面出现错误，请查看错误报告。",
         "request_network_error": "无法连接本地服务，请检查服务是否运行，详情见错误报告。",
         "response_format_error": "服务返回的数据格式异常，请查看错误报告。",
@@ -134,7 +142,8 @@ class Diagnostics:
         now = datetime.now(timezone(timedelta(hours=8)))
         filename = f"{now:%Y-%m-%d_%H-%M-%S}_{error_id}.log"
         stack = context.pop("stack", "")
-        causes = list(exception_chain(exc))
+        # 请求校验的原始上下文和额外字段名可能包含用户输入。
+        causes = [exc] if isinstance(exc, RequestValidationError) else list(exception_chain(exc))
         secrets = []
         for cause in causes:
             if isinstance(cause, (httpx.RequestError, httpx.HTTPStatusError)):
@@ -144,9 +153,15 @@ class Diagnostics:
                         secrets.append(authorization.split(" ", 1)[-1])
                 except RuntimeError:
                     pass  # 未绑定请求的测试异常也能生成报告。
-        summary = self.redact(error_summary(code, message, causes), secrets)
-        details = exc.details if isinstance(exc, AppError) else {}
-        context.update(details)
+        if isinstance(exc, AppError):
+            context.update(exc.details)
+        # 不把整份诊断上下文返回给调用方。只发布稳定标识和范围明确的数值。
+        details = {key: context[key] for key in ("stage", "reason")
+                   if isinstance(context.get(key), str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", context[key])}
+        for key, lower, upper in (("upstream_status", 100, 599), ("provider_code", -(2**31), 2**31 - 1)):
+            if type(context.get(key)) is int and lower <= context[key] <= upper:
+                details[key] = context[key]
+        summary = self.redact(error_summary(code, message, causes, reason=details.get("reason")), secrets)
         reference = {"code": code, "message": summary, "error_id": error_id, **details}
         if summary != message:
             context = {"operation": message, **context}
@@ -165,7 +180,10 @@ class Diagnostics:
         if exc is not None:
             traces = []
             for cause in causes:
-                description = json.dumps([{"field": item["loc"], "type": item["type"]} for item in cause.errors()], ensure_ascii=False, indent=2) if isinstance(cause, (ValidationError, RequestValidationError)) else str(cause)
+                if isinstance(cause, (ValidationError, RequestValidationError)):
+                    description = json.dumps([{"type": item["type"]} for item in cause.errors()], indent=2)
+                else:
+                    description = str(cause)
                 traces.append("".join(traceback.format_tb(cause.__traceback__)) + f"{type(cause).__name__}: {description}\n")
                 if isinstance(cause, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
                     for name, value in (("标准输出", cause.stdout), ("标准错误", cause.stderr)):

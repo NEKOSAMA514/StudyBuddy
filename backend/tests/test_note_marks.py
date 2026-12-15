@@ -81,7 +81,10 @@ def test_concise_target_order_duplicate_titles_and_bounds(app, client, kind):
 def test_invalid_or_expired_targets_never_create_marks(app, client, kind):
     stored_note(app, kind)
     assert write(client, kind, heading=1).status_code == 400
-    assert write(client, kind, chapter="missing").status_code == 400
+    missing = write(client, kind, chapter="missing")
+    assert missing.status_code == 400
+    assert missing.json()["error"]["reason"] == "mark_target_missing"
+    assert "刷新笔记" in missing.json()["error"]["message"]
     assert write(client, kind, heading=-1).status_code == 422
     assert write(client, kind, marked="true").status_code == 422
     model = Task if kind == "video" else DocumentTask

@@ -192,3 +192,58 @@ def test_corrupt_download_state_keeps_parse_error(app):
     logs = list(app.state.pipeline.get_settings().log_dir.glob("*.log"))
     assert len(logs) == 1
     assert "JSONDecodeError" in logs[0].read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("identifier,status,reason,advice", [
+    ("default", 409, "profile_active", "先启用另一组配置"),
+    ("missing", 404, "profile_missing", "刷新设置"),
+])
+def test_profile_conflict_is_not_a_schema_failure(client, app, identifier, status, reason, advice):
+    response = client.delete(f"/api/v1/settings/model/profiles/{identifier}")
+    assert response.status_code == status
+    error = response.json()["error"]
+    assert (error["code"], error["stage"], error["reason"]) == ("invalid_input", "model_profiles", reason)
+    assert advice in error["message"]
+    text = log_text(app.state.pipeline.get_settings().log_dir, error)
+    assert f"简要说明：{error['message']}" in text and error["error_id"] in text
+
+
+def test_profile_limit_and_invalid_request_are_distinct_422s(client, app, monkeypatch):
+    from app.settings import model_profiles
+    monkeypatch.setattr(model_profiles, "profiles", lambda settings: ({},) * 50)
+    url = "/api/v1/settings/model/profiles"
+    response = client.post(url, json={"name": "API", "model": "example"})
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["reason"] == "profile_limit" and "50 组" in error["message"]
+    invalid = client.post(url, json={"name": ["private-input"], "extra-private-key": "private-value"})
+    assert invalid.status_code == 422
+    error = invalid.json()["error"]
+    assert "reason" not in error and "输入格式错误" in error["message"]
+    text = invalid.text + log_text(app.state.pipeline.get_settings().log_dir, error)
+    assert not any(value in text for value in ("private-input", "extra-private-key", "private-value"))
+
+
+def test_model_download_fallback_message_does_not_echo_unknown_errors(tmp_path):
+    error = Diagnostics(tmp_path).record("model_download_failed", "untrusted", RuntimeError("private"),
+                                         stage="model_download")
+    assert error["stage"] == "model_download" and "模型下载失败" in error["message"]
+    assert "private" not in error["message"] and "untrusted" not in error["message"]
+
+
+@pytest.mark.parametrize("repair,reason,action", [(True, "repair_once", "正在修正"), (False, "discard_extra", "已忽略")])
+def test_validation_warning_reports_the_actual_action(tmp_path, repair, reason, action):
+    model = ModelClient(Settings())
+    model.diagnostics = Diagnostics(tmp_path)
+    events = []
+    model.activity = lambda state, **details: events.append((state, details))
+    model.validation_diagnostic("chapters", {}, ValueError("invalid chapter"), repair=repair)
+    [(state, event)] = events
+    error = event["error"]
+    assert state == ("repair" if repair else "validating")
+    assert error["reason"] == reason and error["stage"] == "chapters"
+    assert event["message"] == error["message"] and action in event["message"]
+    text = log_text(tmp_path, error)
+    assert f"简要说明：{error['message']}" in text
+    if not repair:
+        assert "修正" not in error["message"] and model.calls == 0

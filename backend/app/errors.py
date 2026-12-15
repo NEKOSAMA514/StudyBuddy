@@ -1,4 +1,5 @@
 import json
+from .error_codes import INPUT_PROBLEMS
 
 
 class TaskInterrupted(Exception):
@@ -34,6 +35,11 @@ class AppError(Exception):
         self.message = message
         self.status = status
         super().__init__(message)
+
+
+def invalid_input(reason):
+    stage, status, message = INPUT_PROBLEMS[reason]
+    return AppError("invalid_input", message, status, stage=stage, reason=reason)
 
 
 # 表示视频任务主动停止，和服务退出造成的中断分别处理。

@@ -1,4 +1,4 @@
-from ..error_codes import REQUEST_RETRY_ERRORS
+from ..error_codes import REQUEST_RETRY_ERRORS, VALIDATION_ACTIONS
 import asyncio
 from .callbacks import ChapterCallbacks
 import json
@@ -401,12 +401,13 @@ class ModelClient:
 
     def validation_diagnostic(self, operation, payload, exc, *, repair=True):
         reference = None
+        action = "repair_once" if repair else "discard_extra"
+        message = VALIDATION_ACTIONS[action]
         if self.diagnostics:
-            reference = self.diagnostics.record("model_output_validation", "模型结构有误，将仅修正未完成部分。", exc,
+            reference = self.diagnostics.record("model_output_validation", message, exc, stage=operation, reason=action,
                                     operation=operation, model=self.settings.llm_model,
                                     chapter_ids=[item["chapter_id"] for item in payload.get("chapters", [])])
-        self.notify("repair" if repair else "validating", level="warning",
-                    message="输出校验未通过，正在修正未完成部分。" if repair else "已忽略不属于本次请求的章节。", error=reference)
+        self.notify("repair" if repair else "validating", level="warning", message=message, error=reference)
 
     # 逐章校验并等待保存确认，修正时仅请求缺失或无效章节。
     async def generate_chapters(self, payload, validate: ChapterCallbacks):
