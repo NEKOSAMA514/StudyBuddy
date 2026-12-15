@@ -313,3 +313,20 @@ def test_disk_full_after_extraction_is_a_save_error(client, app, monkeypatch):
     assert status["status"] == "failed" and error["reason"] == "disk_full"
     assert error["stage"] == "document_save" and "空间不足" in error["message"]
     assert "test-only-disk-error" not in str(status)
+
+
+@pytest.mark.parametrize("extension,member", [
+    ("docx", "word/document.xml"), ("pptx", "ppt/presentation.xml"), ("xlsx", "xl/workbook.xml")
+])
+def test_missing_office_manifest_is_a_confirmed_format_failure(client, app, extension, member):
+    import io
+    import zipfile
+    original = io.BytesIO()
+    with zipfile.ZipFile(original, "w") as archive:
+        archive.writestr(member, "<document/>")
+    pending = import_file(client, extension, original.getvalue())
+    status = finish(client, app, pending["id"])
+    assert status["status"] == "failed"
+    error = status["error"]
+    assert (error["code"], error["reason"]) == ("invalid_document", "invalid_format")
+    assert "文档无法解析" in error["message"] and error["stage"] == "document_extract"
