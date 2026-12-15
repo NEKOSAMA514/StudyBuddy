@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { logWriteFailed } from "../api";
 import type { ActivityError, TaskActivityData } from "../types";
 import { taskStatusLabels, type TaskStatus } from "./taskStatus";
 
@@ -25,8 +26,8 @@ function ErrorReference({ error, context = "" }: { error?: ActivityError | null;
   if (!error) return null;
   return <div className="activity-error-reference">
     {error.message && !context.includes(error.message) && <span>{error.message}</span>}
-    {error.error_id && <span>错误编号：{error.error_id}</span>}
-    {error.log_file && <details><summary>详细日志</summary><p>项目文件夹中的 <code>{error.log_file}</code></p></details>}
+    {error.error_id && !context.includes(error.error_id) && <span>错误编号：{error.error_id}</span>}
+    {error.log_saved === false ? <span>{logWriteFailed}</span> : error.log_file && <details><summary>详细日志</summary><p>项目文件夹中的 <code>{error.log_file}</code></p></details>}
   </div>;
 }
 
@@ -62,7 +63,8 @@ export function TaskActivity({ activity, status, stage, reconnecting, error, war
   }
   const history = activity?.history || [];
   const finalError = error || activity?.final_error;
-  const finalInHistory = finalError?.error_id && history.some(event => event.error?.error_id === finalError.error_id);
+  // 旧动态可能没有保存 log_saved；同编号时以本次任务的最终引用补齐。
+  const finalInHistory = finalError?.error_id && history.find(event => event.error?.error_id === finalError.error_id);
   const visibleWarnings = warnings.filter(message => !history.some(event => event.message === message ||
     event.error?.error_id && message.includes(event.error.error_id)));
   return <section className="task-activity" aria-label="任务动态">
@@ -81,10 +83,10 @@ export function TaskActivity({ activity, status, stage, reconnecting, error, war
       {!!activity?.dropped && <p className="activity-muted">较早的 {activity.dropped} 条动态已省略。</p>}
       <ol>{history.map(event => <li key={event.id} className={`activity-event ${event.level}`}>
         <time dateTime={event.at}>{new Date(event.at).toLocaleTimeString("zh-CN", { hour12: false })}</time>
-        <div><span>{event.level === "warning" ? "注意：" : event.level === "error" ? "错误：" : ""}{event.message}</span><ErrorReference error={event.error} context={event.message} /></div>
+        <div><span>{event.level === "warning" ? "注意：" : event.level === "error" ? "错误：" : ""}{event.message}</span><ErrorReference error={event === finalInHistory ? { ...event.error, ...finalError } : event.error} context={event.message} /></div>
       </li>)}</ol>
       {!history.length && <p className="activity-muted">{stage}</p>}
-      {finalError && !finalInHistory && <div className="activity-event error"><div><span>{finalError.message || "任务未能完成，请查看错误日志。"}</span><ErrorReference error={finalError} context={finalError.message} /></div></div>}
+      {finalError && !finalInHistory && <div className="activity-event error"><div><span>{finalError.message || "任务未能完成。"}</span><ErrorReference error={finalError} context={finalError.message} /></div></div>}
       {groupWarnings(visibleWarnings).map(group => group.locations.length > 1
         ? <details className="activity-warning" key={group.message}>
           <summary>注意：{group.reason}（共 {group.locations.length} 处）</summary>

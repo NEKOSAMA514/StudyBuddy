@@ -515,39 +515,77 @@ for (const status of ["running", "failed"]) {
     await page.clock.runFor(6000);
     await expect(activity).toContainText("有 1 张画面");
     if (status === "failed") await expect(activity).toContainText("任务接口错误");
-    if (status === "failed") await expect(page.locator(".timings")).toContainText("1.3s");
-    else await expect(page.getByRole("button", { name: "停止处理", exact: true })).toBeVisible();
+    if (status === "failed") {
+      await expect(page.locator(".timings")).toContainText("1.3s");
+      await expect(activity).toContainText("task-error");
+      await expect(activity.locator("details")).toContainText("log/task.log");
+    } else await expect(page.getByRole("button", { name: "停止处理", exact: true })).toBeVisible();
     expect(await page.evaluate(() => (window as any).errorNotifications)).toEqual([]);
     if (status === "running") {
       task.status = "failed";
-      task.error = { message: "任务接口错误", error_id: "new-task-error", log_file: "log/new-task.log" };
+      task.error = { message: "任务接口错误", error_id: "new-task-error", log_saved: false, reason: "file_missing" };
+      task.activity = { sequence: 1, attempt: 1, current: null, requests: [], dropped: 0, final_error: task.error,
+        history: [{ id: 1, at: task.created_at, attempt: 1, state: "failed", level: "error", message: task.error.message!,
+          error: { error_id: task.error.error_id, log_file: "log/stale.log" } }] };
       await expect(page.locator(".error-notification")).toContainText("任务接口错误");
       await expect(activity).toContainText("任务接口错误");
-      await expect(activity).toContainText("new-task-error");
+      await expect(activity.getByText("错误编号：new-task-error", { exact: true })).toHaveCount(1);
+      await expect(activity).toContainText("日志写入失败");
+      await expect(activity).not.toContainText("log/stale.log");
       await expect(page.getByRole("alert")).toHaveCount(1);
+      await expect(page.getByRole("alert")).toContainText("new-task-error");
+      await expect(page.getByRole("alert")).toContainText("日志写入失败");
+      await page.clock.runFor(6000);
+      expect(await page.evaluate(() => (window as any).errorNotifications)).toHaveLength(1);
+      expect(mock.reports).toHaveLength(0);
     }
   });
 }
 
-test("区分应用 HTTP 状态和上游 HTTP 状态，保留结构化错误而不再次上报", async ({ page }) => {
-  const mock = await mockAPI(page);
-  const reference = {
-    code: "video_parse_failed", message: "B 站拒绝了请求。", error_id: "video-upstream",
-    stage: "stream_metadata", reason: "upstream_rejected", upstream_status: 412, log_saved: false,
-  };
-  await page.route("**/api/v1/probe", route =>
-    route.fulfill({ status: 502, json: { error: reference } }));
-  const reported = await page.evaluate(async () => {
-    const { requestJSON, ReportedError, reportClientError } = await import("/src/api.ts");
-    try { await requestJSON("/api/v1/probe"); }
-    catch (error) {
-      if (!(error instanceof ReportedError)) throw error;
-      await reportClientError(error);
-      return { status: error.status, reference: error.reference, message: error.message };
-    }
+for (const status of [502, 503, 504]) {
+  test(`应用 HTTP ${status} 保留上游 HTTP 状态、错误编号和摘要，不再次上报`, async ({ page }) => {
+    const mock = await mockAPI(page);
+    const reference = {
+      code: "video_parse_failed", message: "B 站拒绝了请求。", error_id: "video-upstream",
+      stage: "stream_metadata", reason: "upstream_rejected", upstream_status: 412, provider_code: 0, log_saved: false,
+    };
+    await page.route("**/api/v1/probe", route =>
+      route.fulfill({ status, json: { error: reference } }));
+    const reported = await page.evaluate(async () => {
+      const { requestJSON, ReportedError, reportClientError } = await import("/src/api.ts");
+      try { await requestJSON("/api/v1/probe"); }
+      catch (error) {
+        if (!(error instanceof ReportedError)) throw error;
+        await reportClientError(error);
+        return { status: error.status, reference: error.reference, message: error.message };
+      }
+    });
+    expect(reported).toMatchObject({ status, reference });
+    expect(reported?.message).toContain("日志写入失败");
+    expect(reported?.message).toContain(reference.message);
+    expect(reported?.message).toContain(reference.error_id);
+    expect(await page.evaluate(() => (window as any).errorNotifications)).toEqual([reported?.message]);
+    expect(mock.reports).toHaveLength(0);
+    await expect(page.getByRole("alert")).toHaveCount(1);
   });
-  expect(reported).toMatchObject({ status: 502, reference });
-  expect(reported?.message).toContain("日志写入失败");
+}
+
+test("旧记录保留编号和摘要，未写入日志不承诺保存路径", async ({ page }) => {
+  const mock = await mockAPI(page);
+  const result = await page.evaluate(async () => {
+    const { errorText, ReportedError, reportClientError } = await import("/src/api.ts");
+    const ref = { message: "文档读取失败", error_id: "doc-123", log_saved: false, log_file: "log/stale.log",
+      stage: "document_local", reason: "file_missing" };
+    const error = ReportedError.fromReference(ref);
+    return { old: errorText({ message: "旧错误", error_id: "old-id" }), noId: errorText({ message: "无编号", log_file: "log/old.log" }),
+      same: error.reference === ref, unsaved: await reportClientError(error) };
+  });
+  expect(result.old).toBe("旧错误（错误编号：old-id）");
+  expect(result.noId).toContain("log/old.log");
+  expect(result.noId).not.toContain("undefined");
+  expect(result.same).toBe(true);
+  expect(result.unsaved).toContain("日志写入失败");
+  expect(result.unsaved).toContain("doc-123");
+  expect(result.unsaved).not.toContain("log/stale.log");
   expect(mock.reports).toHaveLength(0);
-  await expect(page.getByRole("alert")).toHaveCount(1);
 });

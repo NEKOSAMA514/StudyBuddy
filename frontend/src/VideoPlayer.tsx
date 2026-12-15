@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { apiUrl, ReportedError, errorText, isAbortError, requestJSON } from "./api";
+import { apiUrl, ReportedError, isAbortError, requestJSON, type ErrorReference } from "./api";
 
 type Playback = {
   status: "unprepared" | "queued" | "preparing" | "ready" | "failed";
@@ -7,7 +7,7 @@ type Playback = {
   mime_type: string;
   direct: boolean;
   url: string | null;
-  error: { message: string; error_id?: string; log_file?: string } | null;
+  error: ErrorReference | null;
 };
 
 // 先尝试原件播放，按后端状态准备兼容副本，并在元数据就绪后定位时间。
@@ -56,7 +56,7 @@ export function VideoPlayer({ id, playerRef, seek, onError }: {
         } else if (next.status === "failed") {
           const failure = next.error?.error_id || next.error?.message || "failed";
           if (!firstRead && failure !== knownFailure && next.error) {
-            latestError.current(new ReportedError(errorText(next.error)));
+            latestError.current(ReportedError.fromReference(next.error));
           }
           knownFailure = failure;
         }

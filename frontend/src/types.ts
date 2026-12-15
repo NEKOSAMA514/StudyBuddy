@@ -1,8 +1,9 @@
+import type { ErrorReference } from "./api";
 import type { TaskStatus } from "./shared/taskStatus";
 export type NoteStyle = "concise" | "detailed";
 // 回执只确认操作已接受，不能替代随后读取的完整任务状态。
 export type TaskReceipt = { task_id: string; status: TaskStatus; reused?: boolean };
-export type ActivityError = { code?: string; message?: string; error_id?: string; log_file?: string };
+export type ActivityError = ErrorReference;
 // 后端已记录的动态快照与有限历史，和生成配置、笔记正文分别读取。
 export type TaskActivityData = {
   attempt: number;
@@ -112,12 +113,7 @@ export type Task = {
   notes_revision: number;
   segment_progress?: SegmentProgress | null;
   stage: string;
-  error: {
-    code: string;
-    message: string;
-    error_id?: string;
-    log_file?: string;
-  } | null;
+  error: ErrorReference | null;
   warnings: string[];
   timings: Record<string, number>;
 };
@@ -163,7 +159,7 @@ export type DocumentExtraction = {
   status: "queued" | "running" | "failed" | "interrupted" | "done";
   parser: "local" | "mineru_agent" | "mineru_vlm";
   progress: Record<string, { stage: string; message: string }>;
-  error: { message?: string; error_id?: string; log_file?: string } | null;
+  error: ErrorReference | null;
   document_id: string | null;
   task_id: string;
 };
@@ -204,7 +200,7 @@ export type DocumentTask = {
   updated_at: string;
   completed_at: string | null;
   config: { outline_preview?: string; total_segments?: number };
-  error: { message?: string; error_id?: string; log_file?: string } | null;
+  error: ErrorReference | null;
   warnings: string[];
   timings: Record<string, number>;
   notes_state: "none" | "partial" | "ready";
@@ -266,7 +262,7 @@ export type RecognitionModel = {
     message: string;
     downloaded_bytes: number;
     total_bytes: number | null;
-    error?: ActivityError & { log_saved?: boolean };
+    error?: ErrorReference;
   };
 };
 export type RecognitionCatalog = { settings: RecognitionSelection; models: RecognitionModel[]; active_download: string | null };

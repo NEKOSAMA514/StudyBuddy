@@ -15,11 +15,17 @@ export type ErrorReference = {
 };
 export class ReportedError extends Error {
   constructor(message: string, readonly status?: number, readonly reference?: ErrorReference) { super(message); }
+
+  static fromReference(reference: ErrorReference) {
+    return new ReportedError(errorText(reference), undefined, reference);
+  }
 }
 
 export function isAbortError(error: unknown) {
   return error instanceof Error && error.name === "AbortError";
 }
+
+export const logWriteFailed = "详细日志写入失败，请检查项目 log 文件夹的权限和磁盘空间。";
 
 // 将后端错误和日志引用组合为可展示文案，不暴露原始响应对象。
 export function errorText(
@@ -27,11 +33,11 @@ export function errorText(
   fallback = "出现了未知错误，请查看错误报告。",
 ) {
   const message = error.message || fallback;
-  if (error.log_saved === false)
-    return `${message}\n详细日志写入失败，请检查项目 log 文件夹的权限和磁盘空间。错误编号：${error.error_id}。`;
+  const id = error.error_id ? `（错误编号：${error.error_id}）` : "";
+  if (error.log_saved === false) return `${message}\n${logWriteFailed}${id}`;
   return error.log_file
-    ? `${message}\n详细日志已保存到项目文件夹中的 ${error.log_file}（错误编号：${error.error_id}）。`
-    : message;
+    ? `${message}\n详细日志已保存到项目文件夹中的 ${error.log_file}${id}。`
+    : message + id;
 }
 
 type RequestContext = {
