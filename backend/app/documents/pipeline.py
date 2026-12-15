@@ -178,8 +178,9 @@ class DocumentPipeline:
                 if task and task.status in {"running", "stopping"}:
                     stopping = task.status == "stopping"
                     task.status = "paused" if stopping else "failed"
-                    task.error = None if stopping else self.diagnostics.record(
+                    report = self.diagnostics.record(
                         code, message, exc, task_id=identifier, stage=task.stage.split(":", 1)[0])
+                    task.error = None if stopping else report
                     task.timings = {**timings, "total": round(time.monotonic() - start, 3)}
                     task.updated_at = now()
                     in_session(session, task, self.diagnostics)

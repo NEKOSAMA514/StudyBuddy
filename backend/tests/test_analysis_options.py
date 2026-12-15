@@ -130,6 +130,12 @@ def test_missing_task_model_after_submission_reports_asr_failure_and_continues_o
     assert pipeline.recognizer.ocr_calls == 2
     assert task["status"] == "succeeded" and task["error"] is None
     assert any("语音识别未完成" in warning and "画面文字" in warning for warning in task["warnings"])
+    [event] = [item for item in task["activity"]["history"] if (item.get("error") or {}).get("code") == "asr_failed"]
+    error = event["error"]
+    assert event["message"] == error["message"] and "下载 faster-whisper" in error["message"]
+    assert any(error["message"] in warning and error["error_id"] in warning for warning in task["warnings"])
+    report = (settings.log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
+    assert error["message"] in report and error["error_id"] in report
     assert not list(folder.glob("speech-*.json"))
     notes = client.get(f"/api/v1/analyses/{task_id}").json()
     sources = client.get(f'/api/v1/videos/{video["id"]}/evidence?task_id={task_id}').json()

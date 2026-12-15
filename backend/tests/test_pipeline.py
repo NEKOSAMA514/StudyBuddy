@@ -165,6 +165,10 @@ def test_partial_ocr_failure_preserves_audio(client, app, video_file):
     result = client.get(f"/api/v1/analyses/{task_id}").json()
     assert result["basis"] == ["speech"]
     assert result["warnings"]
+    task = client.get(f"/api/v1/tasks/{task_id}").json()
+    [error] = [item["error"] for item in task["activity"]["history"]
+               if (item.get("error") or {}).get("code") == "ocr_failed"]
+    assert any(error["message"] in warning and error["error_id"] in warning for warning in result["warnings"])
 
 
 def test_grounding_rejects_cross_video_and_out_of_range():

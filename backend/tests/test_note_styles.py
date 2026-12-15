@@ -418,7 +418,11 @@ def test_video_effective_config_and_version_rejection_before_recognition(client,
     pipeline.run(identifier)
     with app.state.sessions() as session:
         task = session.get(Task, identifier)
-        assert task.status == "failed" and task.config == old
+        assert task.status == "failed" and task.error["code"] == "generation_changed"
+        current = task.config["task_activity"]
+        assert current["final_error"] == current["history"][-1]["error"] == task.error
+        assert current["history"][:-1] == old["task_activity"]["history"]
+        assert task.config == {**old, "task_activity": current}
 
 
 def test_video_concise_api_reads_sources_and_exports_after_queue_settings_change(client, app, video_file, concise_calls):
