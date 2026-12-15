@@ -1,10 +1,12 @@
 """提取可读正文与稳定来源位置，不调用生成模型。"""
 import csv
+import errno
 import io
 import re
 import zipfile
 from pathlib import Path
 
+from ..error_codes import DOCUMENT_PROBLEMS
 from ..errors import AppError, TaskInterrupted
 from .formatting import literal, table
 
@@ -13,6 +15,39 @@ MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 MAX_TEXT = 5_000_000
 MAX_UNITS = 10_000
 EXTRACTION_VERSION = 2
+
+
+def document_io_error(exc, *, stage=None):
+    if isinstance(exc, PermissionError):
+        reason = "permission_denied"
+    elif isinstance(exc, FileNotFoundError):
+        reason = "file_missing"
+    elif isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        reason = "disk_full"
+    elif type(exc) is OSError:
+        reason = "file_io"
+    else:
+        return None
+    return AppError("document_import_failed", DOCUMENT_PROBLEMS[reason], 500, reason=reason, stage=stage)
+
+
+def format_error(exc, extension):
+    # 只处理解析器确认的格式异常，不将普通 ValueError 或程序故障归咎于文档。
+    if isinstance(exc, (csv.Error, zipfile.BadZipFile)):
+        return True
+    if extension == "ppt":
+        from olefile.olefile import OleFileError
+        from .legacy_ppt import InvalidPresentation
+        return isinstance(exc, (InvalidPresentation, OleFileError))
+    if extension == "pdf":
+        from pypdf.errors import PdfReadError
+        from pypdfium2 import PdfiumError
+        return isinstance(exc, (PdfReadError, PdfiumError))
+    if extension in {"docx", "pptx", "xlsx"}:
+        from lxml.etree import XMLSyntaxError
+        from xml.etree.ElementTree import ParseError
+        return isinstance(exc, (XMLSyntaxError, ParseError))
+    return False
 
 
 def decode_text(path):
@@ -145,4 +180,10 @@ def extract(path: Path, extension: str, images=None):
     except ImportError as exc:
         raise AppError("document_dependency", "文档解析依赖未安装，请安装 backend/requirements.txt 后重试。", 503) from exc
     except Exception as exc:
-        raise AppError("invalid_document", "文档无法解析，可能已损坏、加密或与扩展名不符。") from exc
+        if format_error(exc, extension):
+            raise AppError("invalid_document", "文档无法解析，可能已损坏、加密或与扩展名不符。",
+                           reason="invalid_format", stage="document_extract") from exc
+        failure = document_io_error(exc, stage="document_extract")
+        if failure:
+            raise failure from exc
+        raise

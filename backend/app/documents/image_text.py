@@ -4,6 +4,7 @@ import io
 import tempfile
 from pathlib import Path
 
+from ..diagnostics import error_log_location
 from ..errors import AppError, TaskInterrupted
 
 MAX_IMAGES = 200
@@ -69,10 +70,7 @@ class ImageText:
         except Exception as exc:
             problem = "本地 OCR 读取失败，不能据此判断原图是否包含文字。"
             if self.diagnostics is not None:
-                reference = self.diagnostics.record("document_ocr_failed", problem, exc, ocr_engine=self.settings.ocr_engine)
-                problem += f" 错误编号：{reference['error_id']}。"
-                if reference.get("log_file"):
-                    problem += f" 详细日志：{reference['log_file']}。"
-                elif reference.get("log_saved") is False:
-                    problem += " 详细日志写入失败，请检查日志目录权限和磁盘空间。"
+                reference = self.diagnostics.record("document_ocr_failed", problem, exc, stage="document_ocr",
+                                                    ocr_engine=self.settings.ocr_engine)
+                problem = reference["message"] + error_log_location(reference)
             return "", problem

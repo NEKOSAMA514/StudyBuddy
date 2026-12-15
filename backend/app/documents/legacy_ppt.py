@@ -10,14 +10,18 @@ import olefile
 from ..errors import AppError
 
 
+class InvalidPresentation(ValueError):
+    """PPT 记录的结构校验未通过。"""
+
+
 def _record(data, offset, limit=None, expected=None):
     limit = len(data) if limit is None else limit
     if offset < 0 or offset + 8 > limit:
-        raise ValueError("truncated PPT record")
+        raise InvalidPresentation("truncated PPT record")
     options, kind, size = struct.unpack_from("<HHI", data, offset)
     start, end = offset + 8, offset + 8 + size
     if end > limit or expected is not None and kind != expected:
-        raise ValueError("invalid PPT record")
+        raise InvalidPresentation("invalid PPT record")
     return kind, options >> 4, options & 15, start, end
 
 
@@ -34,11 +38,11 @@ def _objects(data, offset, check):
     while offset:
         check()
         if offset in visited:
-            raise ValueError("cyclic PPT edit chain")
+            raise InvalidPresentation("cyclic PPT edit chain")
         visited.add(offset)
         _, _, _, start, end = _record(data, offset, expected=4085)
         if end - start not in {28, 32}:
-            raise ValueError("invalid PPT edit")
+            raise InvalidPresentation("invalid PPT edit")
         previous, directory, reference = struct.unpack_from("<III", data, start + 8)
         if end - start == 32 and struct.unpack_from("<I", data, start + 28)[0]:
             raise AppError("invalid_document", "PPT 已加密，请解除密码保护后重新上传。")
@@ -46,15 +50,15 @@ def _objects(data, offset, check):
             document = reference
         kind, _, _, position, stop = _record(data, directory)
         if kind not in {6001, 6002}:
-            raise ValueError("invalid PPT persist directory")
+            raise InvalidPresentation("invalid PPT persist directory")
         while position < stop:
             if position + 4 > stop:
-                raise ValueError("truncated PPT persist entry")
+                raise InvalidPresentation("truncated PPT persist entry")
             entry = struct.unpack_from("<I", data, position)[0]
             first, count = entry & 0xFFFFF, entry >> 20
             position += 4
             if not first or not count or position + count * 4 > stop:
-                raise ValueError("invalid PPT persist entry")
+                raise InvalidPresentation("invalid PPT persist entry")
             for index in range(count):
                 target = struct.unpack_from("<I", data, position + index * 4)[0]
                 objects.setdefault(first + index, target)
@@ -73,7 +77,7 @@ def _texts(data, start, end, check, notes=False, depth=0):
         check()
         if kind == 3999:  # TextHeaderAtom
             if stop - first != 4:
-                raise ValueError("invalid PPT text header")
+                raise InvalidPresentation("invalid PPT text header")
             text_kind = struct.unpack_from("<I", data, first)[0]
         elif kind in {4000, 4008} and (not notes or text_kind == 2):
             encoding = "utf-16-le" if kind == 4000 else "latin-1"
@@ -92,7 +96,7 @@ def _slides(data, start, end, max_slides):
         if kind != 1011:
             continue
         if stop - first != 20:
-            raise ValueError("invalid PPT slide reference")
+            raise InvalidPresentation("invalid PPT slide reference")
         if current:
             slides.append((*current, first - 8))
         reference = struct.unpack_from("<I", data, first)[0]
@@ -118,18 +122,18 @@ def _page_text(data, objects, slide, check, notes=False):
 def presentation_units(path, check, max_slides):
     with olefile.OleFileIO(path) as source:
         if not source.exists("Current User") or not source.exists("PowerPoint Document"):
-            raise ValueError("not a PowerPoint 97-2003 document")
+            raise InvalidPresentation("not a PowerPoint 97-2003 document")
         if any(source.get_size(name) > 128 * 1024 * 1024 for name in ("Current User", "PowerPoint Document")):
             raise AppError("document_limit", "旧版 PPT 数据流过大，当前最多解析 128 MB 内容。")
         current = source.openstream("Current User").read()
         _record(current, 0, expected=4086)
         if len(current) < 20:
-            raise ValueError("invalid PPT current user")
+            raise InvalidPresentation("invalid PPT current user")
         token, offset = struct.unpack_from("<II", current, 12)
         if token == 0xF3D1C4DF:
             raise AppError("invalid_document", "PPT 已加密，请解除密码保护后重新上传。")
         if token != 0xE391C05F:
-            raise ValueError("invalid PPT current user token")
+            raise InvalidPresentation("invalid PPT current user token")
         data = source.openstream("PowerPoint Document").read()
     objects, document = _objects(data, offset, check)
     _, _, _, start, end = _record(data, objects[document], expected=1000)
@@ -137,7 +141,7 @@ def presentation_units(path, check, max_slides):
     for kind, instance, _, first, stop in _records(data, start, end):
         if kind == 4080 and instance in {0, 2}:
             if instance in lists:
-                raise ValueError("duplicate PPT slide list")
+                raise InvalidPresentation("duplicate PPT slide list")
             lists[instance] = _slides(data, first, stop, max_slides)
     notes = {slide[1]: slide for slide in lists.get(2, [])}
     for number, slide in enumerate(lists.get(0, []), 1):

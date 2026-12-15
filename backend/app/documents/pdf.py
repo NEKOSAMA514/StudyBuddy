@@ -345,7 +345,7 @@ class PdfDocument:
         self.check()
         self.raw = path.read_bytes()
         if not self.raw.startswith(b"%PDF-"):
-            raise ValueError("not a PDF")
+            raise AppError("invalid_document", "文件内容与 PDF 格式不符，请上传正确的文档。")
         self.reader = PdfReader(io.BytesIO(self.raw))
         if self.reader.is_encrypted:
             self.reader.close()

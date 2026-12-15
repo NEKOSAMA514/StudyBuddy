@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import Literal
 from .errors import AppError, model_error_message
-from .error_codes import INPUT_PROBLEMS, VALIDATION_ACTIONS, MODEL_ERRORS, KNOWN_ERRORS
+from .error_codes import DOCUMENT_PROBLEMS, INPUT_PROBLEMS, VALIDATION_ACTIONS, MODEL_ERRORS, KNOWN_ERRORS
 
 
 def error_log_location(reference):
@@ -48,6 +48,11 @@ def error_summary(code, message, causes, *, reason=None):
         if reason in INPUT_PROBLEMS:
             return INPUT_PROBLEMS[reason][2]
         return "输入格式错误，请检查填写内容，详情见错误报告。"
+    if code == "document_import_failed" and reason in DOCUMENT_PROBLEMS:
+        return DOCUMENT_PROBLEMS[reason]
+    if code == "invalid_document" and reason == "invalid_format":
+        # OleFileError 等已确认为格式问题的解析异常也是 OSError 的子类。
+        return "文档无法解析，可能已损坏、加密或与扩展名不符。"
     if code == "model_output_validation":
         return VALIDATION_ACTIONS.get(reason, "模型输出的结构或引用校验未通过。")
     if any(isinstance(cause, ssl.SSLCertVerificationError) or
@@ -100,6 +105,7 @@ def error_summary(code, message, causes, *, reason=None):
     if code in KNOWN_ERRORS:
         return message
     return {
+        "document_ocr_failed": "本地 OCR 读取失败，不能据此判断原图是否包含文字。",
         "model_download_failed": "模型下载失败，请在模型设置中重试或查看错误报告。",
         "frontend_error": "页面出现错误，请查看错误报告。",
         "request_network_error": "无法连接本地服务，请检查服务是否运行，详情见错误报告。",
@@ -180,6 +186,10 @@ class Diagnostics:
         if exc is not None:
             traces = []
             for cause in causes:
+                if details.get("stage") == "document_cloud":
+                    # 云端上传和下载地址含临时签名，不保留响应正文和异常文本。
+                    traces.append(type(cause).__name__)
+                    continue
                 if isinstance(cause, (ValidationError, RequestValidationError)):
                     description = json.dumps([{"type": item["type"]} for item in cause.errors()], indent=2)
                 else:

@@ -1,6 +1,8 @@
 from dataclasses import replace
 from threading import Event
 
+import errno
+import httpx
 import pytest
 
 from .document_samples import sample
@@ -222,3 +224,60 @@ def test_unsupported_cloud_parser_has_actionable_error(client):
     assert response.status_code == 400
     error = response.json()["error"]
     assert error["reason"] == "parser_unsupported" and "PDF、PPT 和 PPTX" in error["message"]
+
+
+@pytest.mark.parametrize("exc,code,reason,advice", [
+    (PermissionError("private text"), "document_import_failed", "permission_denied", "访问权限"),
+    (OSError(errno.ENOSPC, "private text"), "document_import_failed", "disk_full", "磁盘空间不足"),
+    (FileNotFoundError("private text"), "document_import_failed", "file_missing", "找不到"),
+    (RuntimeError("private text"), "internal_error", "unexpected", "未知错误"),
+    (ValueError("private text"), "internal_error", "unexpected", "未知错误"),
+])
+def test_import_does_not_rewrite_the_logged_error(client, app, monkeypatch, exc, code, reason, advice):
+    pending = import_file(client)
+    def fail(path):
+        raise exc
+    monkeypatch.setattr("app.documents.extraction.decode_text", fail)
+    result = finish(client, app, pending["id"])
+    error = result["error"]
+    assert result["status"] == "failed" and error["stage"] == "document_extract"
+    assert (error["code"], error["reason"]) == (code, reason)
+    assert advice in error["message"] and "损坏" not in error["message"] and "private text" not in str(error)
+    path = app.state.pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]
+    text = path.read_text(encoding="utf-8")
+    assert f"简要说明：{error['message']}" in text and error["error_id"] in text and reason in text
+    assert client.get("/api/v1/documents").json()[0]["extraction"]["error"] == error
+
+
+def test_invalid_document_and_submit_failure_keep_original_codes(client, app, monkeypatch):
+    from app.errors import AppError
+    pending = import_file(client, "docx", b"broken office archive")
+    error = finish(client, app, pending["id"])["error"]
+    assert error["code"] == "invalid_document" and error["reason"] == "invalid_format"
+    assert "文档无法解析" in error["message"]
+
+    def fail(*args, **kwargs):
+        raise AppError("model_not_configured", "请先填写 API 配置。")
+    monkeypatch.setattr(app.state.document_imports.analyses, "create", fail)
+    pending = import_file(client)
+    error = finish(client, app, pending["id"])["error"]
+    assert (error["code"], error["stage"]) == ("model_not_configured", "document_submit")
+    assert error["message"] == "请先填写 API 配置。"
+
+
+def test_cloud_import_keeps_http_status_but_not_signed_url_or_response(client, app, monkeypatch):
+    imports = app.state.document_imports
+    pending = import_file(client, "pdf")
+    def fail(*args):
+        request = httpx.Request("GET", "https://example.invalid/document?sig=private-signature")
+        httpx.Response(503, text="private-body", request=request).raise_for_status()
+    monkeypatch.setattr(imports, "cloud", fail)
+    path = f"/api/v1/documents/{pending['id']}"
+    assert client.post(path + "/extract", json={"parser": "mineru_agent"}).status_code == 202
+    imports.executor.submit(lambda: None).result(timeout=10)
+    error = client.get(path + "/extraction").json()["error"]
+    assert error["code"] == "mineru_failed" and error["stage"] == "document_cloud"
+    assert error["reason"] == "upstream_http" and error["upstream_status"] == 503
+    text = (imports.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
+    assert "HTTPStatusError" in text and error["message"] in text
+    assert "private-signature" not in text and "private-body" not in text

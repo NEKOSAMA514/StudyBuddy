@@ -7,6 +7,12 @@ INPUT_PROBLEMS = {
     "mark_target_missing": ("note_marks", 400, "重点标记的章节或小标题不存在，请刷新笔记后重新选择。"),
     "parser_unsupported": ("document_import", 400, "目前只有 PDF、PPT 和 PPTX 支持 MinerU 云端解析。"),
 }
+DOCUMENT_PROBLEMS = {
+    "permission_denied": "无法访问文档或保存目录，请检查文件访问权限。",
+    "disk_full": "本地磁盘空间不足，请清理空间后重试。",
+    "file_missing": "找不到文档所需的文件，请检查原件是否仍在本机。",
+    "file_io": "文档读写失败，请检查文件和保存目录。",
+}
 VALIDATION_ACTIONS = {
     "repair_once": "输出校验未通过，正在修正未完成部分。",
     "discard_extra": "已忽略不属于本次请求的章节。",
