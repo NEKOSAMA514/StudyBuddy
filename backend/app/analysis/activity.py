@@ -4,6 +4,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from ..db import now
+from ..diagnostics import public_details
 
 logger = logging.getLogger("studybuddy")
 RUNTIME_KEY = "task_activity"
@@ -54,6 +55,21 @@ def clean(text, diagnostics):
     return text[:300]
 
 
+def activity_error(reference, diagnostics=None):
+    if not isinstance(reference, dict):
+        return None
+    error = public_details(reference)
+    if type(reference.get("log_saved")) is bool:
+        error["log_saved"] = reference["log_saved"]
+    for key in ("code", "message", "error_id", "log_file"):
+        value = reference.get(key)
+        if key == "log_file" and error.get("log_saved") is False:
+            continue
+        if isinstance(value, str) and value:
+            error[key] = diagnostics.redact(value) if diagnostics else value
+    return error
+
+
 def apply(task, state, diagnostics=None, **details):
     runtime = copy.deepcopy(task.config.get(RUNTIME_KEY) or {})
     epoch = task.attempts
@@ -75,8 +91,7 @@ def apply(task, state, diagnostics=None, **details):
         entry.update({key: details[key] for key in ("request_id", "operation", "network_attempt", "repair", "chapter_ids") if key in details})
     reference = details.get("error")
     if reference:
-        entry["error"] = {key: clean(reference[key], diagnostics) for key in
-                          ("code", "message", "error_id", "log_file") if reference.get(key)}
+        entry["error"] = activity_error(reference, diagnostics)
         if state in {"failed", "interrupted"}:
             entry["level"] = "error"
             entry["message"] = clean(f"{STATES[state]}：{reference.get('message', '请查看错误日志。')}", diagnostics)
@@ -120,6 +135,13 @@ def in_session(session, task, diagnostics, state=None, **details):
         report_failure(diagnostics, exc)
 
 
+def fail_preflight(session, task, diagnostics, exc):
+    task.status, task.updated_at = "failed", now()
+    task.error = diagnostics.record(exc.code, exc.message, exc, task_id=task.id,
+                                    stage="generation_preflight", reason="generation_changed")
+    in_session(session, task, diagnostics)
+
+
 # 只向当前尝试且仍在运行的任务写入动态，旧请求不能覆盖恢复后的状态。
 class TaskActivity:
     def __init__(self, sessions, table, identifier, attempt, diagnostics):
@@ -146,8 +168,11 @@ def public_activity(task):
     if not runtime:
         return None
     def event(value):
-        return {k: value[k] for k in ("id", "at", "state", "message", "level", "attempt", "error",
+        item = {k: value[k] for k in ("id", "at", "state", "message", "level", "attempt",
                                      "request_id", "operation", "network_attempt", "repair", "chapter_ids") if k in value}
+        if value.get("error"):
+            item["error"] = activity_error(value["error"])
+        return item
     active = task.status == "running" and runtime.get("attempt") == task.attempts
     requests = []
     for request in runtime.get("requests", {}).values() if active else []:
@@ -159,4 +184,4 @@ def public_activity(task):
     return {"attempt": runtime["attempt"], "sequence": runtime.get("sequence", 0),
             "history": [event(e) for e in runtime.get("history", [])], "dropped": runtime.get("dropped", 0),
             "current": event(runtime["current"]) if runtime.get("current") else None,
-            "requests": requests, "final_error": runtime.get("final_error")}
+            "requests": requests, "final_error": activity_error(runtime.get("final_error"))}

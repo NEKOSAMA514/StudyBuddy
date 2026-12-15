@@ -313,3 +313,28 @@ def test_cancel_at_request_phase_clears_only_that_request(tmp_path, monkeypatch,
     asyncio.run(scenario())
     assert states[-1] == "request_done" and "saved" not in states
     assert model.calls == (0 if phase == "pacing" else 1)
+
+
+def test_reference_survives_log_failure_history_and_public_polling(app, client, stored, tmp_path):
+    table, report, read = stored
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory", encoding="utf-8")
+    log = Diagnostics(blocked)
+    error = log.record("video_parse_failed", "平台未返回结果。", stage="stream_metadata",
+                       reason="provider_rejected", upstream_status=502, provider_code=0)
+    assert error["log_saved"] is False and "log_file" not in error
+    report("retry_wait", error={**error, "private": "not public", "log_file": "log/stale.log"})
+    with app.state.sessions.begin() as session:
+        task = session.get(table, "job")
+        task.status, task.error = "failed", error
+        in_session(session, task, log)
+    path = "/api/v1/tasks/job" if table is Task else "/api/v1/document-tasks/job"
+    response = client.get(path)
+    assert response.status_code == 200
+    body = response.json()
+    snapshot = body["activity"]
+    assert body["error"] == snapshot["final_error"] == snapshot["current"]["error"] == error
+    assert all(event["error"] == error for event in snapshot["history"])
+    assert type(error["provider_code"]) is int and type(error["upstream_status"]) is int
+    assert "not public" not in response.text and "stale.log" not in response.text
+    assert public_activity(read()) == snapshot

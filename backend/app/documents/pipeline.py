@@ -6,7 +6,7 @@ from sqlalchemy import update
 from ..db import DocumentTask, now
 from ..errors import AppError, TaskInterrupted, DocumentStopped
 from ..analysis.checkpoints import CheckpointCleanup
-from ..analysis.activity import TaskActivity, in_session
+from ..analysis.activity import TaskActivity, fail_preflight, in_session
 from .detailed import DetailedDocumentGeneration
 from .material import load_material, verify_snapshot
 from .model import DocumentModelClient
@@ -134,7 +134,7 @@ class DocumentPipeline:
             try:
                 check_generation(task.config)
             except AppError as exc:
-                task.status, task.error, task.updated_at = "failed", {"code": exc.code, "message": exc.message}, now()
+                fail_preflight(session, task, self.diagnostics, exc)
                 return
             if not session.execute(update(DocumentTask).where(DocumentTask.id == identifier, DocumentTask.status == "queued")
                                    .values(status="running", stage="checking", updated_at=now())).rowcount:
@@ -172,14 +172,14 @@ class DocumentPipeline:
         except Exception as exc:
             code = exc.code if isinstance(exc, AppError) else "document_generation_failed"
             message = exc.message if isinstance(exc, AppError) else "文档笔记生成失败，已保留成功检查点。"
-            report = self.diagnostics.record(code, message, exc, task_id=identifier)
             with self.sessions.begin() as session:
                 session.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 task = session.get(DocumentTask, identifier)
                 if task and task.status in {"running", "stopping"}:
                     stopping = task.status == "stopping"
                     task.status = "paused" if stopping else "failed"
-                    task.error = None if stopping else {"code": code, **report}
+                    task.error = None if stopping else self.diagnostics.record(
+                        code, message, exc, task_id=identifier, stage=task.stage.split(":", 1)[0])
                     task.timings = {**timings, "total": round(time.monotonic() - start, 3)}
                     task.updated_at = now()
                     in_session(session, task, self.diagnostics)

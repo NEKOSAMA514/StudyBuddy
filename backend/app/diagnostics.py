@@ -105,6 +105,10 @@ def error_summary(code, message, causes, *, reason=None):
     if code in KNOWN_ERRORS:
         return message
     return {
+        "asr_failed": "语音识别未完成，继续使用画面文字。",
+        "ocr_failed": "画面文字识别未能完成。",
+        "stopped_operation_failed": "停止前的当前操作未能完成，继续时会重做。",
+        "document_generation_failed": "文档笔记生成失败，已保留成功检查点。",
         "document_ocr_failed": "本地 OCR 读取失败，不能据此判断原图是否包含文字。",
         "model_download_failed": "模型下载失败，请在模型设置中重试或查看错误报告。",
         "frontend_error": "页面出现错误，请查看错误报告。",
@@ -112,6 +116,16 @@ def error_summary(code, message, causes, *, reason=None):
         "response_format_error": "服务返回的数据格式异常，请查看错误报告。",
         "http_error": "请求未能完成，请查看错误报告。",
     }.get(code, "出现了未知错误，请查看错误报告。")
+
+
+def public_details(context):
+    """只发布稳定标识和范围明确的数字；不能直接复制诊断上下文。"""
+    details = {key: context[key] for key in ("stage", "reason")
+               if isinstance(context.get(key), str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", context[key])}
+    for key, lower, upper in (("upstream_status", 100, 599), ("provider_code", -(2**31), 2**31 - 1)):
+        if type(context.get(key)) is int and lower <= context[key] <= upper:
+            details[key] = context[key]
+    return details
 
 
 class ClientErrorInput(BaseModel):
@@ -161,12 +175,7 @@ class Diagnostics:
                     pass  # 未绑定请求的测试异常也能生成报告。
         if isinstance(exc, AppError):
             context.update(exc.details)
-        # 不把整份诊断上下文返回给调用方。只发布稳定标识和范围明确的数值。
-        details = {key: context[key] for key in ("stage", "reason")
-                   if isinstance(context.get(key), str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", context[key])}
-        for key, lower, upper in (("upstream_status", 100, 599), ("provider_code", -(2**31), 2**31 - 1)):
-            if type(context.get(key)) is int and lower <= context[key] <= upper:
-                details[key] = context[key]
+        details = public_details(context)
         summary = self.redact(error_summary(code, message, causes, reason=details.get("reason")), secrets)
         reference = {"code": code, "message": summary, "error_id": error_id, **details}
         if summary != message:

@@ -923,8 +923,13 @@ def test_old_paused_task_is_rejected_without_upgrading_or_touching_cache(client,
     task = client.get(f"/api/v1/tasks/{task_id}").json()
     assert task["status"] == "failed" and task["error"]["code"] == "generation_changed"
     assert calls == [] and recognizer.ocr_calls == 2
+    error = task["error"]
+    assert error["stage"] == "generation_preflight" and error["error_id"]
+    assert task["activity"]["final_error"] == task["activity"]["history"][-1]["error"] == error
     with app.state.sessions() as session:
-        assert session.get(Task, task_id).config == config
+        after = session.get(Task, task_id).config
+        assert {k: v for k, v in after.items() if k != "task_activity"} == {
+            k: v for k, v in config.items() if k != "task_activity"}
     assert legacy_cache.read_text(encoding="utf-8") == "旧生成缓存不得读取"
 
 

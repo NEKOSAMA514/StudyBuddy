@@ -347,6 +347,11 @@ def test_queued_unknown_flow_fails_before_model_and_successful_history_remains_r
     status = client.get(f"/api/v1/document-tasks/{identifier}").json()
     assert status["status"] == "failed" and status["error"]["code"] == "document_generation_changed"
     assert not document_models and status["request_count"] == 0
+    error = status["error"]
+    assert error["stage"] == "generation_preflight" and error["log_saved"]
+    assert status["activity"]["final_error"] == status["activity"]["history"][-1]["error"] == error
+    path = app.state.document_pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]
+    assert f"简要说明：{error['message']}" in path.read_text(encoding="utf-8")
     from app.documents.material import load_material
     from app.documents.versions import FORMAT_VERSION
     unit = load_material(app.state.document_pipeline.get_settings().data_dir / "documents" / doc["id"])["units"][0]
