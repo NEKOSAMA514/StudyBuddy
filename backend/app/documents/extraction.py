@@ -33,8 +33,8 @@ def document_io_error(exc, *, stage=None):
 
 def format_error(exc, extension):
     # 只处理解析器确认的格式异常，不将普通 ValueError 或程序故障归咎于文档。
-    if isinstance(exc, (csv.Error, zipfile.BadZipFile)):
-        return True
+    if extension == "csv":
+        return isinstance(exc, csv.Error)
     if extension == "ppt":
         from olefile.olefile import OleFileError
         from .legacy_ppt import InvalidPresentation
@@ -46,7 +46,7 @@ def format_error(exc, extension):
     if extension in {"docx", "pptx", "xlsx"}:
         from lxml.etree import XMLSyntaxError
         from xml.etree.ElementTree import ParseError
-        return isinstance(exc, (XMLSyntaxError, ParseError))
+        return isinstance(exc, (zipfile.BadZipFile, XMLSyntaxError, ParseError))
     return False
 
 
