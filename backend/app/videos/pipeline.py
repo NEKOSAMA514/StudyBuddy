@@ -266,7 +266,7 @@ class Pipeline:
                     except Exception as exc:
                         self.checkpoint(task_id)
                         reference = self.diagnostics.record("asr_failed", "语音识别失败，继续 OCR。", exc, task_id=task_id, stage=stage)
-                        activity("preparing", message="语音识别失败，继续使用画面文字", level="warning", error=reference)
+                        activity("preparing", message=reference["message"], level="warning", error=reference)
                         logger.warning("task=%s stage=transcribing failed; OCR continues", task_id)
                         speech = []
                         log_message = error_log_location(reference)
@@ -374,9 +374,9 @@ class Pipeline:
                         raise
                     self.diagnostics.record("transcript_save_failed", "停止或失败时保存转录未完成，识别缓存已保留。", exc, task_id=task_id)
             if failures:
-                log_message = error_log_location(ocr_log)
-                warnings.append(f"有 {failures} 张画面未能完成识别，其余结果已保留。{log_message}")
-                activity("preparing", message=f"有 {failures} 张画面识别失败，其余结果已保留", level="warning", error=ocr_log)
+                message = f"有 {failures} 张画面未能完成识别，其余结果已保留。"
+                warnings.append(message + ocr_log["message"] + error_log_location(ocr_log))
+                activity("preparing", message=message, level="warning", error=ocr_log)
             if cache_hits:
                 activity("cached", message=f"复用 {cache_hits} 张画面的文字识别结果")
             evidence.sort(key=lambda e: (e["start_seconds"], e["kind"]))

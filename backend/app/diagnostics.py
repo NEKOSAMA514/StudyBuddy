@@ -43,6 +43,9 @@ def exception_chain(exc):
             pending.append(following)
 
 
+ASR_FALLBACK = "语音识别未完成，继续使用画面文字。"
+
+
 def error_summary(code, message, causes, *, reason=None):
     """优先采用已登记的业务原因；网络异常按类型判断，不匹配供应商文案。"""
     if code == "invalid_input":
@@ -108,7 +111,7 @@ def error_summary(code, message, causes, *, reason=None):
     if code in KNOWN_ERRORS:
         return message
     return {
-        "asr_failed": "语音识别未完成，继续使用画面文字。",
+        "asr_failed": ASR_FALLBACK,
         "ocr_failed": "画面文字识别未能完成。",
         "stopped_operation_failed": "停止前的当前操作未能完成，继续时会重做。",
         "document_generation_failed": "文档笔记生成失败，已保留成功检查点。",
@@ -180,6 +183,9 @@ class Diagnostics:
             context.update(exc.details)
         details = public_details(context)
         summary = self.redact(error_summary(code, message, causes, reason=details.get("reason")), secrets)
+        if code == "asr_failed" and summary != ASR_FALLBACK:
+            # 保留可操作的根因，而不是让它覆盖本次降级的说明。
+            summary = ASR_FALLBACK + summary
         reference = {"code": code, "message": summary, "error_id": error_id, **details}
         if summary != message:
             context = {"operation": message, **context}
@@ -203,7 +209,15 @@ class Diagnostics:
                     traces.append(type(cause).__name__)
                     continue
                 if isinstance(cause, (ValidationError, RequestValidationError)):
-                    description = json.dumps([{"type": item["type"]} for item in cause.errors()], indent=2)
+                    issues = []
+                    for item in cause.errors():
+                        issue = {"type": item["type"]}
+                        # 启动时保留本地配置的已知字段，HTTP 请求和任意额外字段不记位置或输入。
+                        if (code == "settings_load_failed" and isinstance(cause, ValidationError)
+                                and item["type"] != "extra_forbidden" and item.get("loc")):
+                            issue["field"] = item["loc"][0]
+                        issues.append(issue)
+                    description = json.dumps(issues, indent=2)
                 else:
                     description = str(cause)
                 traces.append("".join(traceback.format_tb(cause.__traceback__)) + f"{type(cause).__name__}: {description}\n")

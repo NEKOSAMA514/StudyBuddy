@@ -75,7 +75,7 @@ def test_bad_recognition_file_stops_startup_without_overwriting_settings(client,
     assert reports
     logged = "\n".join(report.read_text(encoding="utf-8") for report in reports)
     assert "asr_option" in logged and "ValidationError" in logged
-    assert "fake-preserved" not in logged
+    assert "fake-preserved" not in logged and '"input"' not in logged
 
 
 def test_optional_prompt_defaults_edit_preserve_clear_and_persist(client, app, tmp_path):
