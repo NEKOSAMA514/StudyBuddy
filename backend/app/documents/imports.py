@@ -7,13 +7,14 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
+import httpx
 from sqlalchemy import select
 
 from ..db import Document, DocumentTask
 from ..errors import AppError, TaskInterrupted, invalid_input
 from ..settings.model_profiles import for_profile, find, task_model_config, execution_settings
 from ..util.json_io import atomic_json
-from .extraction import EXTRACTION_VERSION, MAX_TEXT, MAX_UNITS, validate_archive
+from .extraction import EXTRACTION_VERSION, MAX_TEXT, MAX_UNITS, document_io_error, format_error, validate_archive
 from .pdf import PdfDocument, page_images, image_entries
 from .image_text import ImageText
 from .mineru import MinerUClient, MODES, CLOUD_FORMATS, page_markdown, supplement, read_json
@@ -160,6 +161,7 @@ class DocumentImports:
 
     # 按持久化状态接续提取、保存材料和提交笔记，交接窗口中断也不重复建任务。
     def run(self, identifier):
+        stage = "document_import"
         try:
             self.check()
             state = self.state(identifier)
@@ -187,8 +189,10 @@ class DocumentImports:
                     existing = session.scalar(select(Document.id).where(Document.fingerprint == fingerprint))
                     pending_exists = session.get(Document, identifier) is not None
                 if mode in MODES and not existing:
+                    stage = "document_cloud"
                     content = self.cloud(identifier, state, settings)
                 self.check()
+                stage = "document_save" if content is not None or existing else "document_extract"
                 self.report(identifier, "merge", "保存材料", "正在保存完整提取内容")
                 if not pending_exists and existing:
                     prepared = {"id": existing}
@@ -202,6 +206,7 @@ class DocumentImports:
                 self.report(identifier, "merge", "材料已保存", "完整提取内容已保存到本机")
             self.check()
             if state["model"] is not None:
+                stage = "document_submit"
                 settings = execution_settings(settings, state["model"])
                 self.report(identifier, "notes", "检查并生成笔记", "材料已就绪，正在执行现有预检")
                 result = self.analyses.create(state["document_id"], None, task_id=task_id, settings=settings)
@@ -217,10 +222,15 @@ class DocumentImports:
                 state["status"] = "interrupted"
                 self.write(identifier, state)
         except Exception as exc:
-            reference = self.diagnostics.record("document_import_failed", "文档提取或笔记提交失败。", exc,
-                                                         document_id=identifier)
-            if isinstance(exc, AppError):
-                reference["message"] = self.diagnostics.redact(exc.message)
+            failure = exc if isinstance(exc, AppError) else document_io_error(exc)
+            if not failure and stage == "document_cloud" and isinstance(exc, httpx.HTTPError):
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                reason = "upstream_http" if status else "upstream_timeout" if isinstance(exc, httpx.TimeoutException) else "transport_failed"
+                failure = AppError("mineru_failed", "MinerU 云端解析请求失败。", reason=reason, upstream_status=status)
+            code = failure.code if failure else "internal_error"
+            message = failure.message if failure else "文档提取或笔记提交失败。"
+            details = {"stage": stage, **(failure.details if failure else {"reason": "unexpected"})}
+            reference = self.diagnostics.record(code, message, exc, document_id=identifier, **details)
             with self.lock:
                 state = self.state(identifier)
                 state.update(status="failed", error=reference)
@@ -285,7 +295,10 @@ class DocumentImports:
         except (AppError, TaskInterrupted):
             raise
         except Exception as exc:
-            raise AppError("invalid_document", "无法读取演示文稿页数，请检查文件是否损坏或已加密。") from exc
+            if not format_error(exc, extension):
+                raise
+            raise AppError("invalid_document", "无法读取演示文稿页数，请检查文件是否损坏或已加密。",
+                           reason="invalid_format") from exc
         if not 0 < pages <= page_limit:
             raise AppError("document_limit", f"当前 MinerU 接口每份演示文稿最多 {page_limit} 页，请更换解析方式或拆分文件。")
         self.check()
