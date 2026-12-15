@@ -181,13 +181,20 @@ class Diagnostics:
                     pass  # 未绑定请求的测试异常也能生成报告。
         if isinstance(exc, AppError):
             context.update(exc.details)
+        if context.get("stage") == "model_download":
+            for cause in causes:
+                if isinstance(cause, httpx.HTTPStatusError):
+                    context.setdefault("upstream_status", cause.response.status_code)
+                    context.setdefault("reason", "upstream_http")
+                    break
         details = public_details(context)
+        signed_source = details.get("stage") in {"document_cloud", "platform_subtitles", "model_download"}
         summary = self.redact(error_summary(code, message, causes, reason=details.get("reason")), secrets)
         if code == "asr_failed" and summary != ASR_FALLBACK:
             # 保留可操作的根因，而不是让它覆盖本次降级的说明。
             summary = ASR_FALLBACK + summary
         reference = {"code": code, "message": summary, "error_id": error_id, **details}
-        if summary != message:
+        if summary != message and not signed_source:
             context = {"operation": message, **context}
         def redact_value(value):
             if isinstance(value, str):
@@ -204,8 +211,8 @@ class Diagnostics:
         if exc is not None:
             traces = []
             for cause in causes:
-                if details.get("stage") in {"document_cloud", "platform_subtitles"}:
-                    # 云端和字幕地址含临时签名，不保留响应正文和异常文本。
+                if signed_source:
+                    # 云端、字幕和模型下载地址可能包含临时签名，只记录异常类型和已分类信息。
                     traces.append(type(cause).__name__)
                     continue
                 if isinstance(cause, (ValidationError, RequestValidationError)):

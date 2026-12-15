@@ -353,10 +353,10 @@ class ModelClient:
             except (ValidationError, ValueError) as exc:
                 if repair:
                     raise AppError("invalid_model_output", "模型结构无效，修正一次后仍失败。") from exc
-                self.validation_diagnostic(operation, payload, exc)
                 messages = self._repair_messages(operation, payload, messages, content, exc)
                 if message_characters(messages) > limit:
                     raise AppError("model_input_budget", "结构修正请求超过输入预算，成功检查点已保留。") from exc
+                self.validation_diagnostic(operation, payload, exc)
 
     def _repair_messages(self, operation, payload, messages, content, error):
         prefix, description = "上次输出未通过校验：", str(error)
@@ -429,6 +429,7 @@ class ModelClient:
                 messages.append({"role": "user", "content": instruction})
                 if message_characters(messages) > limit:
                     raise AppError("model_input_budget", "章节修正请求超过输入预算，已保存成功章节。")
+                self.validation_diagnostic("chapters", current, ValueError(json.dumps(problems, ensure_ascii=False)))
             elif limit < self.settings.llm_input_text_limit and message_characters(messages) > limit:
                 raise AppError("model_input_budget", "正文生成请求超过输入预算，已保存成功章节。")
             content = await self.stage_request("chapters", messages)
@@ -459,4 +460,3 @@ class ModelClient:
                 problems.append({"error": str(exc)})
             if repair:
                 raise AppError("invalid_model_output", "未完成章节修正一次后仍无效；成功章节已保存。")
-            self.validation_diagnostic("chapters", current, ValueError(json.dumps(problems, ensure_ascii=False)))
