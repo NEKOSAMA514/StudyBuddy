@@ -277,3 +277,38 @@ def test_platform_failure_is_one_safe_warning_then_local_asr(client, app, video_
     text = (pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
     assert error["message"] in text and error["error_id"] in text
     assert "signed-private-url" not in text + str(status) and "synthetic-cookie" not in text + str(status)
+
+
+@pytest.mark.parametrize("defect", ["missing_source", "wrong_digest", "bad_cue", "wrong_platform"])
+def test_unusable_worker_success_warns_and_uses_local_speech(client, app, video_file, monkeypatch, defect):
+    video, pipeline, recognizer, result = subtitle_pipeline(client, app, video_file, monkeypatch, "bilibili")
+    if defect == "missing_source":
+        result.pop("source")
+    elif defect == "wrong_digest":
+        result["source"]["digest"] = "0123456789abcdef"
+    elif defect == "bad_cue":
+        result["speech"][0]["start_seconds"] = True
+        result["source"]["digest"] = content_digest(result["speech"])
+    else:
+        result["source"]["kind"] = "youtube_subtitle"
+    monkeypatch.setattr("app.videos.pipeline.fetch_subtitles", fetch_subtitles)
+    monkeypatch.setattr("app.video_download.process.run_process", lambda *a, **kw: json.dumps(result))
+    monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda a, b, media_info=None: b.write_bytes(b"audio"))
+    task_id = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
+    pipeline.run(task_id)
+    task = client.get(f"/api/v1/tasks/{task_id}").json()
+    assert task["status"] == "succeeded" and task["error"] is None and recognizer.asr_calls == 1
+    [warning] = [item["error"] for item in task["activity"]["history"]
+                 if (item.get("error") or {}).get("code") == "subtitle_fetch_failed"]
+    assert warning["reason"] == "worker_protocol_invalid" and warning["error_id"]
+
+
+def test_worker_success_projects_only_verified_subtitle_fields(monkeypatch, tmp_path):
+    speech = [{"start_seconds": 0, "end_seconds": 1.5, "text": "语音内容"}]
+    source = {"kind": "bilibili_subtitle", "language": "zh-Hans", "automatic": False,
+              "track_id": "42", "digest": content_digest(speech)}
+    raw = json.dumps({"speech": [{**speech[0], "url": "private-url"}], "source": {**source, "extra": "private"},
+                      "cookies": "private-cookie"})
+    monkeypatch.setattr("app.video_download.process.run_process", lambda *args, **kwargs: raw)
+    result = fetch_subtitles({"platform": "bilibili", "url": "https://example.invalid"}, "zh", 2, tmp_path)
+    assert result == {"speech": speech, "source": source}

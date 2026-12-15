@@ -230,6 +230,31 @@ def _download_bilibili(source, language, duration, proxy, cookies):
     return {"speech": [], **(failures[0] if failures else safe_failure(reason, extra=SUBTITLE_FAILURES))}
 
 
+def verified_subtitles(result, platform, duration):
+    """校验子进程声称成功的字幕，缓存和任务快照不接受报文的额外字段。"""
+    source = result.get("source")
+    if (platform not in ("youtube", "bilibili") or not isinstance(source, dict) or source.get("kind") != f"{platform}_subtitle"
+            or not isinstance(source.get("language"), str) or not re.fullmatch(r"[\w-]{1,64}", source["language"], re.ASCII)
+            or type(source.get("automatic")) is not bool):
+        return None
+    speech = []
+    for cue in result["speech"]:
+        if not isinstance(cue, dict):
+            return None
+        start, end, text = cue.get("start_seconds"), cue.get("end_seconds"), cue.get("text")
+        if (type(start) not in (int, float) or type(end) not in (int, float)
+                or not 0 <= start < end <= duration or not isinstance(text, str) or not text.strip()):
+            return None
+        speech.append({"start_seconds": start, "end_seconds": end, "text": text})
+    if source.get("digest") != content_digest(speech):
+        return None
+    metadata = {key: source[key] for key in ("kind", "language", "automatic", "digest")}
+    track = source.get("track_id")
+    if platform == "bilibili" and isinstance(track, str) and re.fullmatch(r"[\w.-]{1,128}", track, re.ASCII):
+        metadata["track_id"] = track
+    return {"speech": speech, "source": metadata}
+
+
 # 按已确认平台尝试读取字幕并固定来源摘要，不可用时返回明确回退原因。
 def fetch_subtitles(source, language, duration, folder, proxy="", stop=None, cookies=None):
     from .process import run_process
@@ -251,7 +276,8 @@ def fetch_subtitles(source, language, duration, folder, proxy="", stop=None, coo
             if not isinstance(result.get("reason"), str):
                 return {"speech": [], "reason": "worker_protocol_invalid"}
             return {"speech": [], **subtitle_failure(result)}
-        return result
+        return verified_subtitles(result, source.get("platform"), duration) or {
+            "speech": [], "reason": "worker_protocol_invalid"}
 
 
 if __name__ == "__main__":
