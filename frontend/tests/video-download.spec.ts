@@ -1008,3 +1008,38 @@ test("扫码申请 DNS 失败显示原因，不显示二维码或轮询", async 
   await expect(dialog.getByAltText("B 站登录二维码")).toHaveCount(0);
   expect(state.login.polls).toBe(0);
 });
+
+test("登录状态未知时保留会话与安全原因，不展示上游内容", async ({ page }) => {
+  await mockDownloads(page);
+  await page.route("**/api/v1/bilibili/session", route => route.fulfill({ json: {
+    state: "unknown", persistent: true, can_persist: true, warning: "",
+    failure: { reason: "provider_rejected", provider_code: -412, message: "private-response" },
+  } }));
+  await page.goto("/#summary");
+  const credentials = await openCredentials(page);
+  await expect(credentials).toContainText("暂时无法确认登录状态");
+  await expect(credentials).toContainText("业务码 -412");
+  await expect(credentials).not.toContainText("private-response");
+  await expect(credentials.getByRole("button", { name: "重新读取" })).toBeEnabled();
+  await expect(credentials.getByRole("button", { name: "扫码登录" })).toHaveCount(0);
+});
+
+test("轮询失败只显示安全原因，恢复后不残留原因或重复通知", async ({ page }) => {
+  const state = await mockDownloads(page);
+  state.login.state = "logged_out";
+  await page.clock.install();
+  let polls = 0;
+  await page.route("**/api/v1/bilibili/login/*/poll", route => route.fulfill({ json: ++polls === 1
+    ? { id: state.login.ids.at(-1), state: "unknown", failure: { reason: "upstream_http", upstream_status: 503, url: "private-link" } }
+    : { id: state.login.ids.at(-1), state: "scanned" } }));
+  await requestBilibiliPreview(page);
+  const dialog = page.getByRole("dialog", { name: "B 站登录", exact: true });
+  await dialog.getByRole("button", { name: "扫码登录", exact: true }).click();
+  await expect(dialog.getByAltText("B 站登录二维码")).toBeVisible();
+  await page.clock.fastForward(1100);
+  await expect(dialog.getByRole("status")).toContainText("HTTP 503");
+  await expect(dialog).not.toContainText("private-link");
+  await page.clock.fastForward(2100);
+  await expect(dialog.getByRole("status")).toHaveText("已扫码，请在手机上确认");
+  expect(await page.evaluate(() => (window as any).downloadNotifications)).toEqual([]);
+});
