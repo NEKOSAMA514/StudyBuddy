@@ -10,6 +10,20 @@ import tempfile
 from urllib.parse import parse_qs, urlsplit
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .bilibili_client import BilibiliClient, BilibiliError, public_failure, safe_failure
+else:
+    from bilibili_client import BilibiliClient, BilibiliError, public_failure, safe_failure
+
+SUBTITLE_FAILURES = {"unavailable", "unreadable", "credentials_missing", "credentials_expired",
+                     "wbi_unavailable", "process_timeout", "worker_protocol_invalid", "fetch_failed"}
+
+
+def subtitle_failure(payload):
+    return safe_failure(payload.get("reason"), extra=SUBTITLE_FAILURES,
+                        upstream_status=payload.get("upstream_status"), provider_code=payload.get("provider_code"))
+
+
 FORMATS = ("json3", "vtt", "srv3", "srv2", "srv1", "ttml", "srt")
 MAX_BYTES = 10 * 1024 * 1024
 SUBTITLE_KINDS = {"youtube_subtitle", "bilibili_subtitle"}
@@ -196,25 +210,24 @@ def _download(url, language, duration, proxy, folder):
 
 
 def _download_bilibili(source, language, duration, proxy, cookies):
-    # 脚本入口不依赖 app 包路径；同目录模块只包含网络协议，不含本机凭据。
-    try:
-        from .bilibili_client import BilibiliClient
-    except ImportError:
-        from bilibili_client import BilibiliClient
     client = BilibiliClient(proxy)
-    tracks, reason = client.subtitles(source, language, cookies)
+    try:
+        tracks, reason = client.subtitles(source, language, cookies)
+    except Exception as exc:
+        return {"speech": [], **public_failure(exc, extra=SUBTITLE_FAILURES)}
     failures = []
     for track in tracks:
         try:
             payload = client.request(track["url"])[0]
             speech = parse_subtitle(json.dumps(payload), "bcc", duration)
             if not speech:
-                raise ValueError("subtitle_empty")
+                raise BilibiliError("unreadable")
             return {"speech": speech, "source": {"kind": "bilibili_subtitle", "language": track["language"],
                     "automatic": track["automatic"], "track_id": track["track_id"], "digest": content_digest(speech)}}
-        except Exception:
-            failures.append({"error": "subtitle_unreadable"})
-    return {"speech": [], "reason": "unreadable" if failures else reason, "failures": failures}
+        except Exception as exc:
+            failures.append(public_failure(exc, extra=SUBTITLE_FAILURES))
+    # 按顺序试完所有轨道，仅携带首个失败的安全分类，不返回地址或异常文本。
+    return {"speech": [], **(failures[0] if failures else safe_failure(reason, extra=SUBTITLE_FAILURES))}
 
 
 # 按已确认平台尝试读取字幕并固定来源摘要，不可用时返回明确回退原因。
@@ -224,11 +237,21 @@ def fetch_subtitles(source, language, duration, folder, proxy="", stop=None, coo
         args = [sys.executable, str(Path(__file__).resolve()), source["url"], language,
                 str(duration), proxy, temporary]
         if source.get("platform") == "bilibili":
-            raw = run_process([*args, "bilibili"], 90, stop=stop,
+            raw = run_process([*args, "bilibili"], 90, stop=stop, stage="platform_subtitles",
                               input_text=json.dumps({"source": source, "cookies": cookies or {}}))
         else:
-            raw = run_process(args, 90, stop=stop)
-        return json.loads(raw)
+            raw = run_process(args, 90, stop=stop, stage="platform_subtitles")
+        try:
+            result = json.loads(raw)
+        except (ValueError, RecursionError):
+            result = None
+        if not isinstance(result, dict) or not isinstance(result.get("speech"), list):
+            return {"speech": [], "reason": "worker_protocol_invalid"}
+        if not result["speech"]:
+            if not isinstance(result.get("reason"), str):
+                return {"speech": [], "reason": "worker_protocol_invalid"}
+            return {"speech": [], **subtitle_failure(result)}
+        return result
 
 
 if __name__ == "__main__":
@@ -241,4 +264,4 @@ if __name__ == "__main__":
         print(json.dumps(result, ensure_ascii=False))
     except Exception as exc:
         # 不把字幕签名 URL 或提取器响应输出到日志。
-        print(json.dumps({"speech": [], "reason": getattr(exc, "reason", "fetch_failed")}))
+        print(json.dumps({"speech": [], **public_failure(exc, extra=SUBTITLE_FAILURES)}))

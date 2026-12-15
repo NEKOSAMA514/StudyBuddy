@@ -88,7 +88,8 @@ def test_fetch_is_bounded_cancellable_and_only_subtitles(monkeypatch, tmp_path):
     from app.video_download import process
     import threading
     stopped = threading.Event()
-    def run(args, timeout, stop):
+    def run(args, timeout, stop, *, stage):
+        assert stage == "platform_subtitles"
         assert timeout == 90 and stop is stopped
         assert args[2:] == ["https://www.youtube.com/watch?v=hh73MR7j_WM", "zh", "2", "", args[-1]]
         return '{"speech":[],"reason":"unavailable"}'
@@ -255,3 +256,24 @@ def test_lost_selected_subtitles_fail_without_silently_switching_source(client, 
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["error"]["code"] == "file_missing"
     assert recognizer.asr_calls == 0
+
+
+def test_platform_failure_is_one_safe_warning_then_local_asr(client, app, video_file, monkeypatch):
+    video, pipeline, recognizer, _ = subtitle_pipeline(client, app, video_file, monkeypatch, "bilibili")
+    failure = {"speech": [], "reason": "provider_rejected", "provider_code": -412,
+               "failures": [{"url": "signed-private-url"}], "cookies": "synthetic-cookie"}
+    monkeypatch.setattr("app.videos.pipeline.fetch_subtitles", lambda *a, **k: failure)
+    monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda a, b, media_info=None: b.write_bytes(b"audio"))
+    task_id = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
+    pipeline.run(task_id)
+    status = client.get(f"/api/v1/tasks/{task_id}").json()
+    assert status["status"] == "succeeded" and status["error"] is None and recognizer.asr_calls == 1
+    [event] = [item for item in status["activity"]["history"] if (item.get("error") or {}).get("code") == "subtitle_fetch_failed"]
+    error = event["error"]
+    assert event["level"] == "warning" and event["message"] == error["message"]
+    assert error["reason"] == "provider_rejected" and error["provider_code"] == -412
+    assert "upstream_status" not in error and error["stage"] == "platform_subtitles"
+    assert any(error["message"] in w and error["error_id"] in w for w in status["warnings"])
+    text = (pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
+    assert error["message"] in text and error["error_id"] in text
+    assert "signed-private-url" not in text + str(status) and "synthetic-cookie" not in text + str(status)

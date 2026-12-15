@@ -14,7 +14,8 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing import Literal
 from .errors import AppError, model_error_message
-from .error_codes import DOCUMENT_PROBLEMS, INPUT_PROBLEMS, VALIDATION_ACTIONS, MODEL_ERRORS, KNOWN_ERRORS
+from .error_codes import (DOCUMENT_PROBLEMS, INPUT_PROBLEMS, VALIDATION_ACTIONS, MODEL_ERRORS,
+                          KNOWN_ERRORS, subtitle_message)
 
 
 def error_log_location(reference):
@@ -48,6 +49,8 @@ def error_summary(code, message, causes, *, reason=None):
         if reason in INPUT_PROBLEMS:
             return INPUT_PROBLEMS[reason][2]
         return "输入格式错误，请检查填写内容，详情见错误报告。"
+    if code == "subtitle_fetch_failed":
+        return subtitle_message(reason)
     if code == "document_import_failed" and reason in DOCUMENT_PROBLEMS:
         return DOCUMENT_PROBLEMS[reason]
     if code == "invalid_document" and reason == "invalid_format":
@@ -195,8 +198,8 @@ class Diagnostics:
         if exc is not None:
             traces = []
             for cause in causes:
-                if details.get("stage") == "document_cloud":
-                    # 云端上传和下载地址含临时签名，不保留响应正文和异常文本。
+                if details.get("stage") in {"document_cloud", "platform_subtitles"}:
+                    # 云端和字幕地址含临时签名，不保留响应正文和异常文本。
                     traces.append(type(cause).__name__)
                     continue
                 if isinstance(cause, (ValidationError, RequestValidationError)):

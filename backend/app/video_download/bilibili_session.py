@@ -10,7 +10,7 @@ import time
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from .bilibili import download_cookie_snapshot
-from .bilibili_client import BilibiliClient, BilibiliError, COOKIE_NAMES
+from .bilibili_client import BilibiliClient, BilibiliError, COOKIE_NAMES, check_provider, public_failure
 from ..util.private_storage import persistence_supported, protect
 
 
@@ -35,22 +35,12 @@ def _navigation_state(payload):
     return "logged_in" if logged_in else "expired"
 
 
-# 失败只携带已知分类和公开整数，不包含上游文案、地址、图像或登录凭据。
-_QR_REASONS = {"dns_failed", "proxy_failed", "tls_certificate", "tls_handshake",
-               "transport_failed", "upstream_timeout", "upstream_http", "network_failed",
-               "provider_rejected", "invalid_response", "response_too_large", "qr_render_failed"}
-
-
-def _qr_failure(error):
-    if not isinstance(error, BilibiliError):
-        return {"reason": "unexpected"}
-    reason = error.diagnosis
-    failure = {"reason": reason if isinstance(reason, str) and reason in _QR_REASONS else "unexpected"}
-    if type(error.upstream_status) is int and 300 <= error.upstream_status <= 599:
-        failure["upstream_status"] = error.upstream_status
-    if type(error.provider_code) is int and -(2**31) <= error.provider_code < 2**31:
-        failure["provider_code"] = error.provider_code
-    return failure
+def _verify_navigation(payload):
+    state = _navigation_state(payload)
+    if state == "unknown":
+        check_provider(payload)
+        raise BilibiliError("invalid_response")
+    return state
 
 
 class BilibiliSessions:
@@ -92,16 +82,19 @@ class BilibiliSessions:
             cookies, revision = self.cookies(), self.revision
             if not cookies:
                 return self.public()
+        failure = None
         try:
-            state = _navigation_state(BilibiliClient(self.proxy()).navigation(cookies))
-        except BilibiliError:
-            state = "unknown"
+            state = _verify_navigation(BilibiliClient(self.proxy()).navigation(cookies))
+        except Exception as exc:
+            state, failure = "unknown", public_failure(exc)
         with self.lock:
             if revision == self.revision:
                 self.state = state
                 if state == "expired":
                     self._cookies = {}
                     self.revision += 1
+                if failure:
+                    return {**self.public(), "failure": failure}
             return self.public()
 
     def _record(self, identifier):
@@ -136,11 +129,7 @@ class BilibiliSessions:
             response = BilibiliClient(self.proxy()).request(
                 "https://passport.bilibili.com/x/passport-login/web/qrcode/generate",
                 {"source": "main-fe-header"})[0]
-            code = response.get("code")
-            if type(code) is not int:
-                raise BilibiliError("invalid_response")
-            if code != 0:
-                raise BilibiliError("provider_rejected", provider_code=code)
+            check_provider(response)
             data = response.get("data")
             if not isinstance(data, dict) or any(
                     not isinstance(data.get(key), str) or not data[key].strip() for key in ("qrcode_key", "url")):
@@ -152,7 +141,7 @@ class BilibiliSessions:
         except Exception as error:
             with self.lock:
                 if record["state"] == "creating":
-                    record.update(state="failed", failure=_qr_failure(error))
+                    record.update(state="failed", failure=public_failure(error, extra={"qr_render_failed"}))
                 result = {"id": identifier, "state": record["state"]}
                 if record["state"] == "failed":
                     result["failure"] = record["failure"]
@@ -171,16 +160,22 @@ class BilibiliSessions:
                 return {"id": identifier, "state": record["state"], **({"session": self.public()} if record["state"] == "success" else {})}
             candidate = record.get("cookies")
             key = record["key"]
+        failure = None
         try:
             client = BilibiliClient(self.proxy())
             if not candidate:
                 payload, headers = client.request(
                     "https://passport.bilibili.com/x/passport-login/web/qrcode/poll",
                     {"qrcode_key": key, "source": "main-fe-header"})
+                check_provider(payload)
                 data = payload.get("data")
-                code = data.get("code") if payload.get("code") == 0 and isinstance(data, dict) else None
+                code = data.get("code") if isinstance(data, dict) else None
                 state = ({86101: "waiting", 86090: "scanned", 86038: "expired", 0: "success"}.get(code, "unknown")
                          if type(code) is int else "unknown")
+                if state == "unknown":
+                    if type(code) is int:
+                        raise BilibiliError("provider_rejected", provider_code=code)
+                    raise BilibiliError("invalid_response")
                 if state == "success":
                     candidate = {}
                     for header in headers:
@@ -201,11 +196,11 @@ class BilibiliSessions:
             else:
                 state = "success"
             if state == "success":
-                verified = _navigation_state(client.navigation(candidate))
-                if verified != "logged_in":
-                    state = "failed" if verified == "expired" else "unknown"
-        except BilibiliError:
-            state = "unknown"
+                verified = _verify_navigation(client.navigation(candidate))
+                if verified == "expired":
+                    state, failure = "failed", {"reason": "credentials_expired"}
+        except Exception as exc:
+            state, failure = "unknown", public_failure(exc, extra={"credentials_missing"})
         with self.lock:
             if (self._record(identifier) is not record or self.current != identifier
                     or record["state"] not in {"waiting", "scanned", "unknown"}):
@@ -238,7 +233,8 @@ class BilibiliSessions:
                     self.warning = "当前系统仅支持本次运行登录，重启后需重新扫码。"
                 record.pop("cookies", None)
                 record.pop("key", None)
-            return {"id": identifier, "state": state, **({"session": self.public()} if state == "success" else {})}
+            return {"id": identifier, "state": state, **({"failure": failure} if failure else {}),
+                    **({"session": self.public()} if state == "success" else {})}
 
     def cancel(self, identifier):
         with self.lock:
