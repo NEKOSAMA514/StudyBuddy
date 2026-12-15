@@ -247,3 +247,35 @@ def test_validation_warning_reports_the_actual_action(tmp_path, repair, reason, 
     assert f"简要说明：{error['message']}" in text
     if not repair:
         assert "修正" not in error["message"] and model.calls == 0
+
+
+@pytest.mark.parametrize("operation", ["overview", "chapters"])
+def test_over_budget_repair_reports_no_extra_model_request(monkeypatch, tmp_path, operation):
+    from .fakes import model_validator
+    model = ModelClient(Settings())
+    model.diagnostics = Diagnostics(tmp_path)
+    events = []
+    model.activity = lambda state, **details: events.append(state)
+    monkeypatch.setattr(model, "messages", lambda *args: [{"role": "system", "content": "x"}])
+    monkeypatch.setattr(model, "input_limit", lambda *args: 1)
+    request = AsyncMock(return_value="{}")
+    monkeypatch.setattr(model, "stage_request", request)
+    payload = {"chapters": [{"chapter_id": "C1"}]} if operation == "chapters" else {}
+    with pytest.raises(AppError) as caught:
+        run_model(model, "generate_stage", operation, payload, model_validator(operation, lambda _: None))
+    assert caught.value.code == "model_input_budget"
+    assert request.await_count == 1 and "repair" not in events
+    assert not list(tmp_path.glob("*.log"))
+
+
+def test_signed_model_download_error_preserves_status_not_redirect_data(tmp_path):
+    request = httpx.Request("GET", "https://example.invalid/model?sig=test-private")
+    response = httpx.Response(503, text="test-private-body", request=request)
+    with pytest.raises(httpx.HTTPStatusError) as caught:
+        response.raise_for_status()
+    error = Diagnostics(tmp_path).record("model_download_failed", "模型文件下载失败。", caught.value,
+                                         stage="model_download")
+    text = log_text(tmp_path, error)
+    assert error["reason"] == "upstream_http" and error["upstream_status"] == 503
+    assert "HTTPStatusError" in text and error["message"] in text
+    assert "test-private" not in text + str(error) and "example.invalid" not in text
