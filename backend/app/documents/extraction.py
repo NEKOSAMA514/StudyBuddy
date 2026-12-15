@@ -71,8 +71,11 @@ def validate_archive(path, extension):
         entries = archive.infolist()
         if len(entries) > 20_000 or sum(item.file_size for item in entries) > 128 * 1024 * 1024:
             raise AppError("document_limit", "文档解压后过大，当前最多解析 128 MB 内容。")
-        if required[extension] not in archive.namelist():
+        names = archive.namelist()
+        if required[extension] not in names:
             raise AppError("invalid_document", "文件内容与扩展名不符，请上传正确的文档。")
+        if "[Content_Types].xml" not in names:
+            raise AppError("invalid_document", "Office 文档缺少内容类型清单。", reason="invalid_format")
 
 
 # 按文件格式分派本地提取，并统一约束来源块数量、文字量及输出结构。
