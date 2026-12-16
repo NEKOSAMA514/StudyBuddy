@@ -29,6 +29,15 @@ def submission_uncertain():
                     reason="submission_uncertain")
 
 
+def invalid_status():
+    return AppError("mineru_failed", "MinerU 返回的任务状态无效，已保留原任务编号。",
+                    reason="invalid_status_response")
+
+
+def valid_job_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[\w-][\w.:-]{0,255}", value) is not None
+
+
 def remote_state(path):
     """只有从未创建过提交记录才能新建任务，损坏的记录不能等同于空目录。"""
     try:
@@ -64,28 +73,38 @@ class MinerUClient:
             text = text.replace(self.token, "[REDACTED]")
         return re.sub(r"https?://\S+", "[外部地址]", text)[:300]
 
-    def api(self, client, method, path, **kwargs):
+    def response_data(self, response, method):
+        try:
+            value = response.json()
+        except (ValueError, RecursionError):
+            value = None
+        code = value.get("code") if isinstance(value, dict) else None
+        data = value.get("data") if isinstance(value, dict) else None
+        if method == "POST" and (not response.is_success or type(code) is not int or code != 0):
+            # 即使封套不完整或返回冲突，只要有编号就查原任务，不采用该响应的上传地址。
+            ids = {name: data[name] for name in ("task_id", "batch_id")
+                   if isinstance(data, dict) and valid_job_id(data.get(name))}
+            if ids:
+                return ids
+        response.raise_for_status()
+        if type(code) is not int:
+            raise submission_uncertain() if method == "POST" else invalid_status()
+        if code != 0:
+            raise AppError("mineru_failed", f"MinerU 请求失败（代码 {self.reason(code)}）：{self.reason(value.get('msg'))}",
+                           reason="provider_rejected")
+        if not isinstance(data, dict):
+            raise submission_uncertain() if method == "POST" else invalid_status()
+        return data
+
+    def api(self, client, method, path, *, submission_path=None, **kwargs):
         for attempt in range(3):
             self.check()
+            if submission_path is not None:
+                # 最后一次停止检查完成后、实际发出请求之前才进入提交不确定窗口。
+                atomic_json(submission_path, {"submission_uncertain": True})
             try:
                 response = client.request(method, API + path, **kwargs)
-                response.raise_for_status()
-                try:
-                    value = response.json()
-                except (ValueError, RecursionError) as exc:
-                    if method == "POST":
-                        raise submission_uncertain() from exc
-                    raise
-                if not isinstance(value, dict) or type(value.get("code")) is not int:
-                    if method == "POST":
-                        raise submission_uncertain()
-                    raise AppError("mineru_failed", "MinerU 返回的任务状态无效，已保留原任务编号。")
-                if value["code"] != 0:
-                    raise AppError("mineru_failed", f"MinerU 请求失败（代码 {self.reason(value['code'])}）：{self.reason(value.get('msg'))}",
-                                   reason="provider_rejected")
-                if method == "POST" and not isinstance(value.get("data"), dict):
-                    raise submission_uncertain()
-                return value["data"]
+                return self.response_data(response, method)
             except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
                 retryable = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code in {408, 429, 500, 502, 503, 504}
                 if method != "GET" or not retryable or attempt == 2:
@@ -128,20 +147,21 @@ class MinerUClient:
         headers = {"Authorization": "Bearer " + self.token} if mode == "mineru_vlm" else {}
         with Client(timeout=60, headers=headers, follow_redirects=False) as api, Client(timeout=180, follow_redirects=False) as storage:
             if state is None:
-                atomic_json(state_path, {"submission_uncertain": True})
                 self.report("提交解析", "申请云端解析任务")
                 try:
                     if mode == "mineru_agent":
-                        data = self.api(api, "POST", "/api/v1/agent/parse/file", json={"file_name": "batch" + source.suffix.lower(), "language": "ch",
+                        data = self.api(api, "POST", "/api/v1/agent/parse/file", submission_path=state_path,
+                            json={"file_name": "batch" + source.suffix.lower(), "language": "ch",
                             "enable_formula": True, "enable_table": True, "is_ocr": False})
                         task_id, upload_url = data.get("task_id"), data.get("file_url")
                     else:
-                        data = self.api(api, "POST", "/api/v4/file-urls/batch", json={"files": [{"name": "batch" + source.suffix.lower(), "is_ocr": True}],
+                        data = self.api(api, "POST", "/api/v4/file-urls/batch", submission_path=state_path,
+                            json={"files": [{"name": "batch" + source.suffix.lower(), "is_ocr": True}],
                             "model_version": "vlm", "enable_formula": True, "enable_table": True, "language": "ch"})
                         urls = data.get("file_urls")
                         task_id = data.get("batch_id")
                         upload_url = urls[0] if isinstance(urls, list) and urls else None
-                    if not isinstance(task_id, str) or not task_id.strip():
+                    if not valid_job_id(task_id):
                         raise submission_uncertain()
                     # 编号本身足以恢复查询，不因缺少上传地址而丢弃已创建的任务。
                     state = {"task_id": task_id, "upload_url": upload_url, "uploaded": False}
@@ -150,19 +170,24 @@ class MinerUClient:
                         atomic_json(state_path, {"failed": True})
                     raise
                 except httpx.HTTPStatusError as exc:
-                    if 400 <= exc.response.status_code < 500 and exc.response.status_code != 408:
+                    if 400 <= exc.response.status_code < 500 and exc.response.status_code not in {408, 409, 425}:
                         atomic_json(state_path, {"failed": True})
                     raise
                 atomic_json(state_path, state)
             if confirmed_failure(state):
                 raise AppError("mineru_failed", "上次请求已明确失败，请手动重试未完成部分。")
-            if not isinstance(state.get("task_id"), str) or not state["task_id"].strip():
+            if not valid_job_id(state.get("task_id")):
                 raise submission_uncertain()
 
             def status():
                 path = "/api/v1/agent/parse/" if mode == "mineru_agent" else "/api/v4/extract-results/batch/"
                 result = self.api(api, "GET", path + state["task_id"])
-                return result if mode == "mineru_agent" else result["extract_result"][0]
+                if mode != "mineru_agent":
+                    rows = result.get("extract_result")
+                    result = rows[0] if isinstance(rows, list) and rows else None
+                if not isinstance(result, dict) or not isinstance(result.get("state"), str) or not result["state"]:
+                    raise invalid_status()
+                return result
 
             # 上传响应丢失时先查询原任务，不重新创建解析任务。
             for _ in range(600):
@@ -187,6 +212,7 @@ class MinerUClient:
                 if current == "failed":
                     # 失败是明确终态；手动重试才允许创建替代请求。
                     state["failed"] = True
+                    state.pop("submission_uncertain", None)
                     atomic_json(state_path, state)
                     raise AppError("mineru_failed", f"MinerU 解析失败：{self.reason(result.get('err_msg'))}（代码 {self.reason(result.get('err_code', 'unknown'))}），可重试或改用本地提取。")
                 self.report("云端排队" if current == "pending" else "云端解析", "等待 MinerU 返回完整结果")

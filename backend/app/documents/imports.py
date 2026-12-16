@@ -123,21 +123,27 @@ class DocumentImports:
                 task_id = (previous and previous["task_id"]) or uuid.uuid4().hex
             else:
                 model, task_id = None, None
+            # 整份改用本地提取若也失败，切回原解析器时仍须沿用原批次及未知提交标志。
+            runs = dict(previous.get("parser_runs", {})) if previous else {}
+            if previous:
+                runs[previous["parser"]] = previous["run_id"]
             if previous and previous["parser"] == mode:
                 state = previous
                 state.update(status="queued", error=None, model=model, task_id=task_id)
-                # 只清除明确失败的云端请求；成功或状态未明的请求继续查询。
-                for path in (self.folder(identifier) / state["run_id"]).glob("*/remote.json"):
-                    if confirmed_failure(remote_state(path)):
-                        path.unlink()
             else:
                 ocr = {key: getattr(current, key) for key in ("ocr_engine", "ocr_languages", "ocr_min_confidence", "asr_threads")}
                 ocr["ocr_engine"] = value.ocr_option or current.ocr_engine
                 state = {"status": "queued", "parser": mode, "extension": extension, "original": original,
                          "model": model,
-                         "ocr": previous["ocr"] if previous else ocr, "run_id": uuid.uuid4().hex,
+                         "ocr": previous["ocr"] if previous else ocr, "run_id": runs.get(mode) or uuid.uuid4().hex,
                          "task_id": task_id,
                          "document_id": None, "error": None, "progress": {}}
+            state["parser_runs"] = {**runs, mode: state["run_id"]}
+            if mode in MODES and mode in runs:
+                # 只清除明确失败的云端请求；成功或状态未明的请求继续查询。
+                for path in (self.folder(identifier) / state["run_id"]).glob("*/remote.json"):
+                    if confirmed_failure(remote_state(path)):
+                        path.unlink()
             self.write(identifier, state)
             self.executor.submit(self.run, identifier)
             return self.public(identifier)

@@ -639,7 +639,7 @@ def test_unreadable_existing_remote_record_is_not_a_new_job(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("mode", ["mineru_agent", "mineru_vlm"])
-@pytest.mark.parametrize("failure", ["missing_upload_url", "lost_upload_reply"])
+@pytest.mark.parametrize("failure", ["missing_upload_url", "lost_upload_reply", "missing_code", "conflict_with_id"])
 def test_known_id_survives_partial_submit_or_upload_reply(tmp_path, monkeypatch, mode, failure):
     calls = []
     source = tmp_path / "batch.pdf"
@@ -651,9 +651,13 @@ def test_known_id_survives_partial_submit_or_upload_reply(tmp_path, monkeypatch,
         calls.append(request.method)
         if request.method == "POST":
             data = {"task_id": "original", "batch_id": "original"}
-            if failure == "lost_upload_reply":
+            if failure != "missing_upload_url":
                 url = "https://cdn-mineru.openxlab.org.cn/upload"
                 data.update(file_url=url, file_urls=[url])
+            if failure == "missing_code":
+                return httpx.Response(200, json={"data": data})
+            if failure == "conflict_with_id":
+                return httpx.Response(409, json={"code": 409, "data": data})
             return httpx.Response(200, json={"code": 0, "data": data})
         if request.method == "PUT":
             raise httpx.ReadTimeout("upload reply lost", request=request)
@@ -674,3 +678,80 @@ def test_known_id_survives_partial_submit_or_upload_reply(tmp_path, monkeypatch,
     text, _ = adapter.parse(source, tmp_path, mode, 2)
     assert text.startswith("# Official")
     assert calls == ["POST", "GET"] + (["PUT"] if failure == "lost_upload_reply" else []) + ["GET", "GET"]
+
+
+def test_stopping_before_post_does_not_leave_an_unknown_submission(tmp_path, monkeypatch):
+    from app.errors import TaskInterrupted
+    calls = []
+    stopped = Event()
+
+    def handle(request):
+        calls.append(request.method)
+        return httpx.Response(200, json={})
+
+    def check():
+        if stopped.is_set():
+            raise TaskInterrupted()
+
+    monkeypatch.setattr(mineru, "Client", lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handle), **kwargs))
+    adapter = mineru.MinerUClient("", check, lambda _: None, lambda *_: stopped.set())
+    with pytest.raises(TaskInterrupted):
+        adapter.parse(tmp_path / "source.pdf", tmp_path, "mineru_agent", 1)
+    assert not calls and not (tmp_path / "remote.json").exists()
+    stopped.clear()
+    adapter.report = lambda *_: None
+    with pytest.raises(AppError) as caught:
+        adapter.parse(tmp_path / "source.pdf", tmp_path, "mineru_agent", 1)
+    assert caught.value.code == "mineru_submission_uncertain" and calls == ["POST"]
+
+
+@pytest.mark.parametrize("mode", ["mineru_agent", "mineru_vlm"])
+@pytest.mark.parametrize("reply", [None, {}, {"code": 0}, {"code": 0, "data": {"extract_result": []}}])
+def test_invalid_status_reply_preserves_known_id(tmp_path, monkeypatch, mode, reply):
+    calls = []
+
+    def handle(request):
+        calls.append(request.method)
+        assert request.url.path.endswith("/original")
+        return httpx.Response(200, json=reply) if reply else httpx.Response(200, content=b"{" if reply is None else b"{}")
+
+    monkeypatch.setattr(mineru, "Client", lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handle), **kwargs))
+    record = tmp_path / "remote.json"
+    record.write_text('{"task_id":"original"}', encoding="utf-8")
+    adapter = mineru.MinerUClient("", lambda: None, lambda _: None, lambda *_: None)
+    with pytest.raises(AppError) as caught:
+        adapter.parse(tmp_path / "source.pdf", tmp_path, mode, 1)
+    assert caught.value.details["reason"] == "invalid_status_response"
+    assert mineru.read_json(record) == {"task_id": "original"} and calls == ["GET"]
+
+
+def test_failed_local_fallback_does_not_reset_unknown_cloud_submission(client, configured, monkeypatch):
+    calls = []
+
+    def handle(request):
+        calls.append(request.method)
+        raise httpx.ReadTimeout("lost reply", request=request)
+
+    def failed_local(*args, **kwargs):
+        raise AppError("invalid_document", "模拟本地提取失败")
+
+    monkeypatch.setattr(mineru, "Client", lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handle), **kwargs))
+    monkeypatch.setattr(configured, "images", lambda *args: ([], []))
+    identifier = pending(client)["id"]
+    url = f"/api/v1/documents/{identifier}/extract"
+
+    def start(mode):
+        assert client.post(url, json={"parser": mode}).status_code == 202
+        drain(configured)
+        state = configured.state(identifier)
+        assert state["status"] == "failed" and state["parser"] == mode
+        return state
+
+    first = start("mineru_agent")
+    with monkeypatch.context() as scoped:
+        scoped.setattr(configured.documents, "prepare", failed_local)
+        assert start("local")["error"]["code"] == "invalid_document"
+    last = start("mineru_agent")
+    assert last["run_id"] == first["run_id"]
+    assert last["error"]["code"] == "mineru_submission_uncertain"
+    assert calls == ["POST"]
