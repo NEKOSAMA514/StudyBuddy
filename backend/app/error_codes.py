@@ -86,13 +86,13 @@ def model_response_failure(default_code, body, status):
         return "model_access_denied", "payment_required"
     if status == 403 or markers & {"403", "permission_denied", "accessdenied"}:
         return "model_access_denied", "permission_denied"
-    if markers & {"400", "404", "405", "413", "415", "422", "invalid_request_error",
-                  "invalid_parameter", "invalidparameter", "unsupported_parameter", "model_not_found"}:
-        return "model_request_rejected", "request_rejected"
     if "data_inspection_failed" in markers:
         if any("output data may contain inappropriate content" in str(source.get("message", "")).lower()
                for source in sources):
             return "model_output_filtered", "output_filtered"
+        return "model_request_rejected", "request_rejected"
+    if markers & {"400", "404", "405", "413", "415", "422", "invalid_request_error",
+                  "invalid_parameter", "invalidparameter", "unsupported_parameter", "model_not_found"}:
         return "model_request_rejected", "request_rejected"
     if status is not None and 400 <= status < 500 and status not in {408, 409, 429}:
         return "model_request_rejected", "request_rejected"
