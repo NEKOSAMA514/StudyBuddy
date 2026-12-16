@@ -47,18 +47,21 @@ export function FileShelf({ files, busy, loading, error, onOpen, onAction }: {
     </div>
     {error}
     <table>
+      <colgroup><col /><col /><col /><col /></colgroup>
       <thead><tr><th scope="col">名称及文件信息</th><th scope="col">状态</th><th scope="col">打开</th><th scope="col">管理</th></tr></thead>
       <tbody>{shown.map(file => {
         const open = () => onOpen(file.id);
         const hasNotes = file.latest_task?.notes_state === "ready" || file.latest_task?.status === "succeeded";
         return <tr key={file.id}>
-          <td className="shelf-entry">
-            <FileCover id={file.id} name={file.filename} video={file.kind !== "document"} />
-            <div>
-              <button type="button" className="file-name" title={file.filename} disabled={busy} onClick={open}>
-                {file.pinned && <span className="file-pin">置顶</span>}{file.filename}
-              </button>
-              <FileInfo file={file} />
+          <td>
+            <div className="shelf-entry">
+              <FileCover id={file.id} name={file.filename} video={file.kind !== "document"} />
+              <div>
+                <button type="button" className="file-name" title={file.filename} disabled={busy} onClick={open}>
+                  {file.pinned && <span className="file-pin">置顶</span>}{file.filename}
+                </button>
+                <FileInfo file={file} />
+              </div>
             </div>
           </td>
           <td><span className={`status-pill ${file.latest_task?.status || ""}`}>{fileStatusLabel(file)}</span></td>

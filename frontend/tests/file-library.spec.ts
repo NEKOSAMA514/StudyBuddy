@@ -52,6 +52,10 @@ test("主页及侧栏入口显示上传和文件列表，不恢复上次文件",
   await expect(page.getByRole("heading", { name: "资料库", exact: true })).toBeVisible();
   const list = page.getByRole("region", { name: "文件列表", exact: true });
   await expect(list.getByText(video.filename, { exact: true })).toBeVisible();
+  const titleCell = list.locator("tbody td").first();
+  const titleWidth = await titleCell.evaluate(cell => cell.clientWidth / cell.closest("table")!.clientWidth);
+  expect(titleWidth, "文件名和元数据应占表格的主要空间").toBeGreaterThan(0.5);
+  expect(await titleCell.locator(".file-info").evaluate(info => info.scrollWidth <= info.clientWidth)).toBe(true);
   await expect(page.getByRole("region", { name: "文件上传", exact: true })).toBeVisible();
   await expect(page.locator(".player-panel")).toHaveCount(0);
   await list.getByRole("button", { name: video.filename, exact: true }).click();

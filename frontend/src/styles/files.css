@@ -27,9 +27,10 @@
 .file-list thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .file-list tr { border-bottom: 1px solid var(--border); }
 .file-list td { padding: 19px 8px; vertical-align: middle; }
-.file-list td:nth-child(2) { width: clamp(100px, 14vw, 178px); color: var(--text-secondary); font-size: 13px; }
-.file-list td:nth-child(3) { width: 115px; }
-.file-list td:last-child { width: 55px; }
+.file-list col:nth-child(2) { width: clamp(100px, 14vw, 178px); }
+.file-list td:nth-child(2) { color: var(--text-secondary); font-size: 13px; }
+.file-list col:nth-child(3) { width: 115px; }
+.file-list col:last-child { width: 55px; }
 .file-list tr:has(.succeeded) .shelf-action { background: none; }
 .file-list tr:has(.succeeded) .shelf-action:hover, .file-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .file-list tr .status-pill { background: none; padding: 0; }
@@ -63,9 +64,9 @@
 
 @media (max-width: 1020px) {
   .file-list td { padding: 15px 4px; }
-  .file-list td:nth-child(2) { width: 78px; }
-  .file-list td:nth-child(3) { width: 91px; }
-  .file-list td:last-child { width: 42px; }
+  .file-list col:nth-child(2) { width: 78px; }
+  .file-list col:nth-child(3) { width: 91px; }
+  .file-list col:last-child { width: 42px; }
   .shelf-action { min-width: 0; padding-inline: 10px; }
   .shelf-entry { gap: 10px; }
   .shelf-entry .file-cover { width: 78px; }
@@ -77,6 +78,7 @@
   .shelf-filters { gap: 0; }
   .shelf-filters button { padding-inline: 9px; }
   .file-list table, .file-list tbody { display: block; }
+  .file-list colgroup { display: none; }
   .file-list tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 36px;
