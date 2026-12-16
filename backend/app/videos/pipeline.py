@@ -423,6 +423,8 @@ class Pipeline:
                         def publish_notes(notes):
                             with self.sessions.begin() as session:
                                 current = session.get(Task, task_id)
+                                if not current or current.attempts != task.attempts:
+                                    return
                                 old = current.result or {}
                                 if old.get("generation_key") == notes["generation_key"]:
                                     covered = old.get("covered_until_seconds", -1)
@@ -435,8 +437,11 @@ class Pipeline:
                                 snapshot = result_values(notes, dict(model.usage), model.calls)
                                 snapshot["title"] = notes["title"] if settings.note_style == "concise" else video.filename
                                 snapshot["notes_revision"] = old.get("notes_revision", 0) + 1
-                                session.execute(sql_update(Task).where(Task.id == task_id, Task.status.in_(["running", "stopping"]))
-                                                .values(result=snapshot, updated_at=now()))
+                                saved = session.execute(sql_update(Task).where(Task.id == task_id,
+                                    Task.attempts == task.attempts, Task.status.in_(["running", "stopping"]))
+                                    .values(result=snapshot, updated_at=now())).rowcount
+                                if not saved:
+                                    return
                             activity("saved", message="本段笔记已校验并保存")
 
                         def update_model_stage(value):
