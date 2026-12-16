@@ -11,7 +11,6 @@ import { FileLibrary } from "./FileLibrary";
 import { Sidebar } from "./Sidebar";
 import { Brand, DeskSearch, PaperSwitch } from "./DeskTools";
 import { Icon } from "./Icon";
-import { Home } from "./Home";
 import { NoteSearch } from "./notes/NoteSearch";
 import { ModelSettingsDialog } from "./settings/ModelSettings";
 import { DocumentDetail } from "./documents/DocumentDetail";
@@ -172,12 +171,12 @@ export function App() {
             {settingsNotice}
           </p>
         )}
-        {route.mode === "home" ? (
-          <Home navigate={navigate} />
-        ) : route.mode === "notes" ? (
+        {route.mode === "notes" ? (
           <NoteSearch key={searchAttempt} query={route.query || ""} page={route.page || 1} view={route.view || "search"} />
         ) : !route.fileId ? (
           <FileLibrary
+            home={route.mode === "home"}
+            navigate={navigate}
             files={files.library}
             busy={busy || !health}
             loading={files.loading}

@@ -36,6 +36,7 @@ async function mockAPI(page: Page) {
       recognition: { extract_version: "extract-v3-chinese-region-ocr" } };
     else if (path === "/api/v1/videos") body = [video];
     else if (path === "/api/v1/documents") body = [];
+    else if (path === "/api/v1/note-marks") body = { items: [], total: 0, page: 1, page_size: 20 };
     else if (route.request().method() === "GET" && path === "/api/v1/note-marks/video/theme-task") body = { marks: [] };
     else if (path === "/api/v1/tasks/theme-task") body = taskResponse(task);
     else if (path === "/api/v1/videos/theme-video/analyses") body = [taskResponse(task)];

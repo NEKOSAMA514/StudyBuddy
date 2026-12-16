@@ -698,45 +698,35 @@ test("损坏的视频显示明确错误，不生成总结", async ({ page }) => 
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("桌面首页两个入口与笔记中心", async ({ page }) => {
+test("工作台直接导入，资料库、搜索和重点都有独立入口", async ({ page }) => {
   await page.goto("/");
-  const home = page.locator(".home-options");
+  const home = page.locator(".home-screen");
   const sidebar = page.locator(".sidebar");
-  const notes = home.getByRole("button", { name: /^笔记中心/ });
-  const library = home.getByRole("button", { name: /^资料管理/ });
-  const sidebarNotes = sidebar.getByRole("button", { name: "笔记中心", exact: true });
-  const sidebarLibrary = sidebar.getByRole("button", { name: "资料管理", exact: true });
-  await expect(home.locator("button > strong")).toHaveText(["资料管理", "笔记中心"]);
-  await expect(sidebar.locator("button.mode-link")).toHaveText(["资料管理", "笔记中心"]);
-  await expect(library.locator("svg")).toHaveAttribute("data-icon", "panels-top-left");
-  await expect(notes.locator("svg")).toHaveAttribute("data-icon", "notebook-pen");
-  await expect(sidebarLibrary.locator("svg")).toHaveAttribute("data-icon", "panels-top-left");
-  await expect(sidebarNotes.locator("svg")).toHaveAttribute("data-icon", "notebook-pen");
-  await expect(library).toContainText("搜索笔记，集中回看重点");
-  await expect(notes).toContainText("上传视频或文档，生成带来源的笔记");
-  await page.screenshot({
-    path: test.info().outputPath("home-desktop.png"),
-    fullPage: true,
-  });
-  await library.click();
-  await expect(page).toHaveURL(/#notes(?:\?|$)/);
-  await expect(
-    page.getByRole("heading", { name: "笔记中心", exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("searchbox", { name: "搜索笔记" }),
-  ).toBeVisible();
-  await page.getByRole("link", { name: "新的开始", exact: false }).click();
-  await notes.click();
+  await expect(home.getByRole("heading", { name: "新建笔记" })).toBeVisible();
+  await expect(home.locator(".intake-copy strong")).toHaveText(["上传文件", "下载视频"]);
+  await expect(home.getByLabel("选择本地文件")).toBeAttached();
+  await expect(home.getByLabel("视频链接", { exact: true })).toBeVisible();
+  await expect(home.getByRole("button", { name: "解析链接" })).toBeDisabled();
+  await expect(sidebar.locator(".mode-link")).toHaveText(["工作台", "资料库", "我的重点"]);
+  await expect(sidebar.locator(".mode-link.active svg")).toHaveAttribute("data-icon", "desk");
+  await expect(sidebar.getByRole("button", { name: "资料库" }).locator("svg")).toHaveAttribute("data-icon", "folder");
+  await expect(sidebar.getByRole("link", { name: "我的重点" }).locator("svg")).toHaveAttribute("data-icon", "star");
+  await page.screenshot({ path: test.info().outputPath("home-desktop.png"), fullPage: true });
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("searchbox", { name: "搜索笔记" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#notes\?/);
+  await expect(page.getByRole("heading", { name: "搜索结果", exact: true })).toBeVisible();
+  await sidebar.getByRole("button", { name: "工作台" }).click();
+  await home.getByRole("button", { name: "资料库" }).click();
   await expect(page).toHaveURL(/#summary$/);
-  await expect(page.getByRole("heading", { name: "资料管理", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料库", exact: true })).toBeVisible();
   await expect(page.getByLabel("选择本地文件")).toBeAttached();
-  await sidebarLibrary.click();
-  await expect(page).toHaveURL(/#notes(?:\?|$)/);
-  await expect(sidebarLibrary).toHaveClass(/\bactive\b/);
-  await sidebarNotes.click();
-  await expect(page).toHaveURL(/#summary$/);
-  await expect(sidebarNotes).toHaveClass(/\bactive\b/);
+  await expect(sidebar.getByRole("button", { name: "资料库" })).toHaveClass(/\bactive\b/);
+  await sidebar.getByRole("link", { name: "我的重点" }).click();
+  await expect(page).toHaveURL(/#notes\?view=marks/);
+  await expect(sidebar.getByRole("link", { name: "我的重点" })).toHaveClass(/\bactive\b/);
+  await expect(page.getByRole("heading", { name: "我的重点" })).toBeVisible();
 });
 
 test("笔记补充要求可留空、编辑保存并清空", async ({ page, request }) => {
