@@ -226,7 +226,7 @@ test("关闭设置回到原详情或列表，删除当前文件不跳到另一�
   const first = await save(request, "保留文件.mp4");
   const second = await save(request, "删除文件.mp4");
   await page.goto(`/#summary/${second.id}`);
-  await page.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await page.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#summary/${second.id}$`));
   await expect(page.locator(".player-panel h2")).toHaveText(second.filename);
@@ -242,7 +242,7 @@ test("关闭设置回到原详情或列表，删除当前文件不跳到另一�
   const list = page.getByRole("region", { name: "文件列表", exact: true });
   await expect(list.getByRole("button", { name: first.filename, exact: true })).toBeVisible();
   await expect(list.getByText(second.filename, { exact: true })).toHaveCount(0);
-  await page.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await page.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page).toHaveURL(/#summary$/);
 });

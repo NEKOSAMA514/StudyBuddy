@@ -281,7 +281,7 @@ for (const action of ["test", "save"] as const) {
     await page.getByRole("button", { name: action === "test" ? "测试连接" : "保存配置", exact: true }).click();
     await expect.poll(() => started).toBe(true);
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
-    await page.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+    await page.getByRole("link", { name: "设置", exact: true }).click();
     await expect(page.getByLabel("配置名称")).toBeVisible();
     await page.getByLabel("配置名称").fill("新的草稿");
     held.release();

@@ -75,7 +75,7 @@ async function openSettings(page: Page) {
   if (!(await sidebar.isVisible()) || (await page.viewportSize())!.width <= 700) {
     await page.getByRole("button", { name: "展开侧边栏", exact: true }).click();
   }
-  await sidebar.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await sidebar.getByRole("link", { name: "设置", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "设置", exact: true })).toBeVisible();
 }
 
@@ -270,7 +270,7 @@ test("切换后刷新、导航与重新打开保留选择", async ({ page, conte
   expect(await page.evaluate(() => localStorage.getItem("studybuddy-theme"))).toBe("dark");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.locator(".sidebar").getByRole("button", { name: "资料管理", exact: true }).click();
+  await page.locator(".sidebar").getByRole("link", { name: "我的重点", exact: true }).click();
   await expect(page).toHaveURL(/#notes/);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   const reopened = await context.newPage();
@@ -291,11 +291,11 @@ test("已保存暗色在应用脚本执行前生效", async ({ page }) => {
   try {
     await page.goto("/#summary", { waitUntil: "commit" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    if (!process.env.E2E_SOURCE_TESTS) await expect(page.locator("html")).toHaveCSS("background-color", "rgb(24, 24, 27)");
+    if (!process.env.E2E_SOURCE_TESTS) await expect(page.locator("html")).toHaveCSS("background-color", "rgb(35, 36, 33)");
     await expect(page.locator("#root")).toBeEmpty();
   } finally { release(); }
   // Vite imports CSS through main.tsx; built pages load the stylesheet independently of JavaScript.
-  if (process.env.E2E_SOURCE_TESTS) await expect(page.locator("html")).toHaveCSS("background-color", "rgb(24, 24, 27)");
+  if (process.env.E2E_SOURCE_TESTS) await expect(page.locator("html")).toHaveCSS("background-color", "rgb(35, 36, 33)");
   await expect(page.getByRole("button", { name: "切换到亮色模式", exact: true })).toBeVisible();
 });
 
@@ -326,13 +326,13 @@ test("两种主题在三个桌面宽度保持顶部布局，设置可由侧栏�
         const box = button.getBoundingClientRect();
         const header = button.closest("header")!.getBoundingClientRect();
         const main = button.closest("main")!.getBoundingClientRect();
-        const gutter = parseFloat(getComputedStyle(button.closest("main")!).paddingRight);
+        const gutter = parseFloat(getComputedStyle(button.closest("header")!).paddingRight) + button.nextElementSibling!.getBoundingClientRect().width;
         return { width: box.width, height: box.height, rightGap: header.right - box.right, gutter,
           headerLeft: header.left, mainLeft: main.left, headerRight: header.right, viewport: innerWidth,
           overflow: document.documentElement.scrollWidth > innerWidth };
       });
-      expect(geometry.width).toBe(32);
-      expect(geometry.height).toBe(32);
+      expect(geometry.width).toBe(36);
+      expect(geometry.height).toBe(38);
       expect(Math.abs(geometry.rightGap - geometry.gutter)).toBeLessThan(1);
       expect(Math.abs(geometry.headerLeft - geometry.mainLeft)).toBeLessThan(1);
       expect(Math.abs(geometry.headerRight - geometry.viewport)).toBeLessThan(1);
@@ -362,8 +362,8 @@ for (const theme of ["light", "dark"]) {
     await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
     await page.getByLabel("笔记补充要求（选填）", { exact: true }).fill("保留这个未保存的输入");
     if (theme === "dark") {
-      await expect(page.locator(".settings-dialog")).toHaveCSS("background-color", "rgb(36, 36, 40)");
-      await expect(page.getByLabel("笔记补充要求（选填）", { exact: true })).toHaveCSS("color", "rgb(237, 237, 240)");
+      await expect(page.locator(".settings-dialog")).toHaveCSS("background-color", "rgb(45, 46, 41)");
+      await expect(page.getByLabel("笔记补充要求（选填）", { exact: true })).toHaveCSS("color", "rgb(237, 231, 217)");
     }
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`settings-${theme}.png`) });
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("studybuddy-error", { detail: { kind: "error", message: "测试预设错误通知" } })));

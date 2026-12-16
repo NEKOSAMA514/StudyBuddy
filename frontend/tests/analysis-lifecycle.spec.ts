@@ -705,7 +705,7 @@ test("设置覆盖详情，关闭和前进后退保留同一播放器、引用�
     video.currentTime = 7;
     (window as any).originalPlayer = video;
   });
-  await page.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await page.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page).toHaveURL(/#summary\/first$/);
   await expect(
@@ -753,7 +753,7 @@ test("直接打开设置返回首页，空和未知地址兼容原导航", async
   await page.evaluate(() => {
     location.hash = "#notes";
   });
-  await expect(page.locator(".note-search h1")).toHaveText("笔记中心");
+  await expect(page.locator(".note-search h1")).toHaveText("搜索结果");
 });
 
 test("快速切换视频忽略旧笔记及证据响应，离开后停止旧轮询", async ({ page }) => {
@@ -991,7 +991,7 @@ test("健康配置初读与设置保存刷新各自生效，识别和网络保�
   await page.goto("/#summary/first");
   await expect(page.locator(".overview h3")).toHaveText("完整笔记 first");
   expect(state.healthReads).toBe(1);
-  await page.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await page.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "语音识别模型", exact: true }).click();
   await page.getByRole("button", { name: "保存识别设置", exact: true }).click();
   await expect.poll(() => state.healthReads).toBe(2);
@@ -1238,7 +1238,7 @@ test("Markdown支持表格引用嵌套列表和代码，窄屏明暗主题可读
   await expect(page.locator(".cite-button")).toHaveCount(1);
   for (const width of [725, 390]) {
     await page.setViewportSize({ width, height: 871 });
-    if (width === 725) await page.locator(".sidebar .desktop-sidebar-toggle").click();
+    if (width === 725) await page.locator("main .desktop-sidebar-toggle").click();
     for (const theme of ["light", "dark"]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await expect(body).toHaveCSS("font-size", "16px");

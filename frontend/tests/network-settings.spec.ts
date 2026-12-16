@@ -8,7 +8,7 @@ async function openNetwork(page: Page) {
   const sidebar = page.locator(".sidebar");
   if (!(await sidebar.isVisible()) || page.viewportSize()!.width <= 700)
     await page.getByRole("button", { name: "展开侧边栏", exact: true }).click();
-  await sidebar.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await sidebar.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "网络代理", exact: true }).click();
   await expect(page.getByLabel("代理地址", { exact: true })).toBeVisible();
 }

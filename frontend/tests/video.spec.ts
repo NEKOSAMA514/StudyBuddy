@@ -761,7 +761,7 @@ test("笔记补充要求可留空、编辑保存并清空", async ({ page, reque
   });
   await page.getByRole("button", { name: "关闭成功通知" }).click();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
-  await page.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await page.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
   await expect(prompt).toHaveValue("请重点解释视频的概念、适用条件和例子。");
   await page.getByRole("button", { name: "清空补充要求" }).click();
@@ -771,7 +771,7 @@ test("笔记补充要求可留空、编辑保存并清空", async ({ page, reque
   await page.getByRole("button", { name: "关闭成功通知" }).click();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.reload();
-  await page.getByRole("link", { name: "⚙ 设置", exact: true }).click();
+  await page.getByRole("link", { name: "设置", exact: true }).click();
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
   await expect(prompt).toHaveValue("");
   } finally { await request.put("/api/v1/settings/note-style", { data: previous }); }

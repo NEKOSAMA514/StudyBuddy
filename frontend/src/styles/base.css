@@ -1,20 +1,30 @@
 /* 亮色主题提供全局语义颜色，区域样式只引用变量而不另建配色。 */
 :root {
-  --page: #fff;
-  --surface: #fff;
-  --surface-muted: #f5f5f5;
-  --surface-hover: #eaeaec;
-  --text: #242424;
-  --text-secondary: #626262;
-  --border: #dedede;
-  --control-border: #858585;
-  --border-strong: #555;
-  --primary: #3b8cb5;
-  --primary-action: #87cceb;
-  --primary-hover: #6dbbdf;
-  --primary-text: #1a3d56;
-  --primary-soft: #e6f3fb;
-  --primary-active-text: #24678d;
+  --page: #fcfaf5;
+  --surface: #fffefb;
+  --surface-muted: #f3efe6;
+  --surface-hover: #ede9df;
+  --text: #2d2a24;
+  --text-secondary: #645d52;
+  --border: #e8e1d5;
+  --control-border: #908777;
+  --border-strong: #645d52;
+  --primary: #295744;
+  --primary-action: #295744;
+  --primary-hover: #214835;
+  --primary-text: #fffefa;
+  --primary-soft: #e8efe7;
+  --primary-active-text: #295744;
+  --rail: #f5f2e9;
+  --rail-selected: #e2eadd;
+  --accent: #a04b29;
+  --highlight: #f8e29b;
+  --upload-surface: #edf4eb;
+  --upload-edge: #d3e2d3;
+  --link-surface: #fbf1e4;
+  --link-edge: #efdfc8;
+  --link-action: #984324;
+  --link-text: #fffdf6;
   --danger: #973333;
   --danger-bg: #fff1f1;
   --danger-border: #b24949;
@@ -31,36 +41,58 @@
   --file-icon-danger: #b22025;
   --info: #145978;
   --info-bg: #e8f4fa;
-  --focus: var(--primary);
+  --focus: var(--accent);
   --overlay: #0005;
   --shadow: #0002;
   color-scheme: light;
-  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
   color: var(--text, #242424);
   background: var(--page, #fff);
   font-synthesis: none;
   font-size: 14px;
   line-height: 1.65;
 }
-/* 亮色定义完整语义变量，暗色只覆盖取值。 */
+:root[data-theme="white"] {
+  --page: #fff;
+  --surface: #fff;
+  --surface-muted: #f4f5f4;
+  --surface-hover: #e8ebe9;
+  --text: #252a28;
+  --text-secondary: #535e5c;
+  --border: #e8ebe9;
+  --rail: #f6f7f6;
+  --rail-selected: #e6eee8;
+  --upload-surface: #eff6f2;
+  --link-surface: #fff5ed;
+}
 /* 暗色主题只替换同名变量，复用相同的组件结构与状态规则。 */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #18181b;
-  --surface: #242428;
-  --surface-muted: #202024;
-  --surface-hover: #303036;
-  --text: #ededf0;
-  --text-secondary: #b5b5bd;
-  --border: #3b3b43;
-  --control-border: #9999a0;
-  --border-strong: #9b9ba7;
-  --primary: #5682a6;
-  --primary-action: #416786;
-  --primary-hover: #4a7091;
-  --primary-text: #f0f4f8;
-  --primary-soft: #223444;
-  --primary-active-text: #80a7c9;
+  --page: #232421;
+  --surface: #2d2e29;
+  --surface-muted: #373833;
+  --surface-hover: #40443b;
+  --text: #ede7d9;
+  --text-secondary: #d3cdbf;
+  --border: #43453c;
+  --control-border: #99988a;
+  --border-strong: #bdb7aa;
+  --primary: #b7d8bc;
+  --primary-action: #b7d8bc;
+  --primary-hover: #c5e1c9;
+  --primary-text: #193326;
+  --primary-soft: #33483b;
+  --primary-active-text: #b7d8bc;
+  --rail: #1d201d;
+  --rail-selected: #35463b;
+  --accent: #efaa7e;
+  --highlight: #67542c;
+  --upload-surface: #283931;
+  --upload-edge: #395744;
+  --link-surface: #392f28;
+  --link-edge: #574434;
+  --link-action: #efae89;
+  --link-text: #3c2117;
   --danger: #ffb4b4;
   --danger-bg: #3b2327;
   --danger-border: #74464c;
@@ -77,7 +109,7 @@
   --file-icon-danger: var(--danger);
   --info: #a8ddef;
   --info-bg: #20343e;
-  --focus: var(--primary-active-text);
+  --focus: var(--accent);
   --overlay: #0009;
   --shadow: #0006;
 }
@@ -86,7 +118,14 @@
 }
 body {
   margin: 0;
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
 }
+::selection {
+  background: var(--highlight);
+  color: var(--text);
+}
+:root { accent-color: var(--primary); }
 button,
 input,
 select,

@@ -23,7 +23,7 @@ function Highlight({ text, ranges }: { text: string; ranges: number[][] }) {
 // 章节标题优先，摘要次之，文件和版本弱化；复用已有面板、控件与主题。
 export function NoteSearch({ query, page, view = "search" }: { query: string; page: number; view?: "search" | "marks" }) {
   return <section className="note-search" aria-label="笔记中心">
-    <div className="heading"><h1>笔记中心</h1></div>
+    <div className="heading"><h1>{view === "marks" ? "我的重点" : "搜索结果"}</h1></div>
     <nav className="note-center-views" aria-label="笔记中心内容">
       <a className="secondary" aria-current={view === "search" ? "page" : undefined}
         href={noteCenterLink({ query, page: 1, view: "search" })}>搜索笔记</a>
@@ -36,11 +36,9 @@ export function NoteSearch({ query, page, view = "search" }: { query: string; pa
 
 // 按查询和页码取消旧搜索，并将命中按资料分组后构造精确定位链接。
 function SearchResults({ query, page }: { query: string; page: number }) {
-  const [input, setInput] = useState(query);
   const [attempt, setAttempt] = useState(0);
   const [response, setResponse] = useState<{ key: string; result?: SearchResult; error?: string } | null>(null);
   const key = JSON.stringify([query, page, attempt]);
-  useEffect(() => { setInput(query); }, [query, page]);
   useEffect(() => {
     if (!query.trim()) return;
     const controller = new AbortController();
@@ -56,21 +54,11 @@ function SearchResults({ query, page }: { query: string; page: number }) {
     const id = `${hit.kind}/${hit.file_id}`;
     groups.set(id, [...(groups.get(id) || []), hit]);
   });
-  function search(nextPage = 1, value = query) {
-    location.hash = noteCenterLink({ query: value.trim(), page: nextPage, view: "search" });
+  function search(nextPage: number) {
+    location.hash = noteCenterLink({ query, page: nextPage, view: "search" });
   }
   return <>
     <p className="muted">搜索文件名和最新完成的笔记。多个关键词用空格分隔。</p>
-    <form className="note-search-form" role="search" onSubmit={event => {
-      event.preventDefault();
-      if (input.trim() === query && page === 1) setAttempt(value => value + 1);
-      else search(1, input);
-    }}>
-      <label htmlFor="note-search-input">搜索笔记</label>
-      <div><input id="note-search-input" type="search" value={input} maxLength={200}
-        placeholder="输入概念或关键词" onChange={event => setInput(event.target.value)} />
-        <button className="primary">搜索</button></div>
-    </form>
     {!query.trim() ? <p role="status" className="note-search-state">输入关键词，查找视频和文档笔记中的相关内容。</p>
       : !current ? <p role="status" className="note-search-state">正在搜索…</p>
       : current.error ? <div role="status" className="note-search-state"><p>{current.error}</p>

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#183b35" />
+    <meta name="theme-color" content="#fcfaf5" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
       // 更名时迁移本机偏好与下载编号；新键优先，迁移后移除旧键以免恢复已清除的任务。
@@ -24,13 +24,14 @@
         }
       }
       try {
+        const theme = localStorage.getItem("studybuddy-theme");
         document.documentElement.dataset.theme =
-          localStorage.getItem("studybuddy-theme") === "dark" ? "dark" : "light";
+          theme === "dark" || theme === "white" ? theme : "light";
       } catch {
         document.documentElement.dataset.theme = "light";
       }
     </script>
-    <title>StudyBuddy · 把视频变成可回看的知识</title>
+    <title>StudyBuddy · 笔记工作台</title>
   </head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>
