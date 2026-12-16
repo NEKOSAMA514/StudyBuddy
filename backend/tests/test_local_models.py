@@ -262,3 +262,34 @@ def test_download_disk_failure_does_not_switch_source(app, monkeypatch, operatio
     assert len(requests) == 2 and all(url.startswith("https://hf-mirror.com/") for url in requests)
     assert path.read_bytes() == b"previous-file"
     assert app.state.downloads.states[identifier]["status"] == "failed"
+
+
+@pytest.mark.parametrize("missing", ["manifest", "files"])
+def test_incomplete_weights_keep_local_reason_and_mirror_limit(client, app, monkeypatch, missing):
+    import httpx
+    calls = []
+    identifier = "whisper-base"
+
+    async def get(self, url, **kwargs):
+        calls.append(url)
+        return httpx.Response(200, json={"sha": "test", "siblings": []}, request=httpx.Request("GET", url))
+
+    async def empty_download(*args):
+        calls.append("completed")
+
+    if missing == "manifest":
+        monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    else:
+        monkeypatch.setattr(app.state.downloads, "download_repository", empty_download)
+    app.state.downloads.run(identifier)
+    catalog = client.get("/api/v1/settings/recognition").json()["models"]
+    item = next(item for item in catalog if item["id"] == identifier)
+    assert item["download"]["status"] == "failed" and not item["ready"]
+    error = item["download"]["error"]
+    assert (error["code"], error["reason"], error["stage"]) == (
+        "model_incomplete", "model_files_incomplete", "model_download")
+    assert error["message"] == item["download"]["message"] and error["error_id"]
+    if missing == "manifest":
+        assert [httpx.URL(url).host for url in calls] == ["hf-mirror.com", "huggingface.co"]
+    else:
+        assert calls == ["completed"]

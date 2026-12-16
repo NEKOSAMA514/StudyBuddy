@@ -90,6 +90,10 @@ def load_recognition(settings):
     return replace(settings, asr_engine=spec["engine"], asr_model=spec["model"], asr_language=value.language, ocr_engine=value.ocr_option)
 
 
+def incomplete_files():
+    return AppError("model_incomplete", "模型文件不完整，请重新下载。", reason="model_files_incomplete")
+
+
 # 管理型号目录、断点下载及取消，下载完成不自动切换当前模型。
 class ModelDownloads:
     def __init__(self, settings, diagnostics):
@@ -275,7 +279,7 @@ class ModelDownloads:
             else:
                 await self.download_repository(identifier, spec, directory)
             if not model_ready(self.settings, identifier):
-                raise AppError("model_incomplete", "模型文件不完整，请重新下载。")
+                raise incomplete_files()
             with self.lock:
                 self.check_control()
                 self._update(identifier, status="succeeded", message="模型文件已准备好，可以保存设置。", error=None, partial=None)
@@ -321,8 +325,10 @@ class ModelDownloads:
                 return
             except (httpx.HTTPError, ValueError, KeyError, TypeError, AppError) as exc:
                 self.check_control()
-                if isinstance(exc, AppError) and exc.code not in {"model_checksum", "model_size_limit", "model_incomplete", "asr_model_invalid"}:
-                    raise
+                if isinstance(exc, AppError):
+                    local_incomplete = exc.code == "model_incomplete" and exc.details.get("reason") == "model_files_incomplete"
+                    if not local_incomplete and exc.code not in {"model_checksum", "model_size_limit", "asr_model_invalid"}:
+                        raise
                 if endpoint == "https://huggingface.co":
                     raise
                 self.update(identifier, downloaded_bytes=0, total_bytes=None,
@@ -349,6 +355,8 @@ class ModelDownloads:
         metadata = response.json()
         revision = metadata["sha"]
         files = {item["rfilename"]: item for item in metadata["siblings"]}
+        if any(name not in files for name in spec["files"]):
+            raise incomplete_files()
         total = sum(files[name].get("size", 0) for name in spec["files"]) or None
         self.update(identifier, revision=revision, total_bytes=total)
         received, last = 0, 0
