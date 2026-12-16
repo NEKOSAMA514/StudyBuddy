@@ -162,7 +162,14 @@ class ModelClient:
                 async with self.response(self.client, payload) as response:
                     if response.is_error:
                         # 流式错误也先读取正文，让最终通知指向的日志保留原始报错。
-                        await response.aread()
+                        try:
+                            await response.aread()
+                        except (httpx.TransportError, httpx.DecodingError):
+                            # 已收到状态码，读取错误正文失败不能把明确的拒绝变成可重试网络故障。
+                            status = response.status_code
+                            code, reason = model_response_failure("model_unavailable", {}, status)
+                            raise AppError(code, f"模型接口返回 HTTP {status}，未能完整读取错误说明。",
+                                           reason=reason, upstream_status=status) from None
                         try:
                             response.raise_for_status()
                         except httpx.HTTPStatusError as cause:
@@ -252,8 +259,7 @@ class ModelClient:
         except (ValueError, TypeError, RecursionError):
             body = None
         status = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
-        error = body.get("error", body) if isinstance(body, dict) else {}
-        code, reason = model_response_failure(code, error if isinstance(error, dict) else {}, status)
+        code, reason = model_response_failure(code, body if isinstance(body, dict) else {}, status)
         raise AppError(code, self.redact_error(model_error_message(raw)), reason=reason,
                        upstream_status=status) from (cause or RuntimeError("模型接口原始报错：" + self.redact_error(raw)))
 

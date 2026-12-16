@@ -72,9 +72,12 @@ KNOWN_ERRORS.update({"document_missing", "document_task_missing", "document_busy
                      "document_dependency", "encrypted_document", "invalid_document", "invalid_document_task_state",
                      "notes_unavailable", "mind_map_generation_failed"})
 
-def model_response_failure(default_code, error, status):
+
+def model_response_failure(default_code, body, status):
     """HTTP 状态与供应商标识分开取证，不能从提示文案猜网络原因。"""
-    markers = {str(error.get(field, "")).lower() for field in ("code", "type")}
+    error = body.get("error")
+    sources = (body, error) if isinstance(error, dict) else (body,)
+    markers = {str(source.get(field, "")).lower() for source in sources for field in ("code", "type")}
     if markers & {"quota_exceeded", "insufficient_quota"}:
         return "model_access_denied", "insufficient_quota"
     if status == 401 or markers & {"401", "invalid_api_key", "invalidapikey", "authentication_error"}:
@@ -87,7 +90,8 @@ def model_response_failure(default_code, error, status):
                   "invalid_parameter", "invalidparameter", "unsupported_parameter", "model_not_found"}:
         return "model_request_rejected", "request_rejected"
     if "data_inspection_failed" in markers:
-        if "output data may contain inappropriate content" in str(error.get("message", "")).lower():
+        if any("output data may contain inappropriate content" in str(source.get("message", "")).lower()
+               for source in sources):
             return "model_output_filtered", "output_filtered"
         return "model_request_rejected", "request_rejected"
     if status is not None and 400 <= status < 500 and status not in {408, 409, 429}:

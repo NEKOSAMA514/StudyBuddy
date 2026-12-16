@@ -525,3 +525,45 @@ def test_partial_stream_has_its_own_reason(monkeypatch, tmp_path):
     assert model.calls == len(requests) == 3 and waits == [3, 3]
     reference, _ = report(tmp_path, caught.value)
     assert (reference["code"], reference["reason"]) == ("model_response_invalid", "stream_incomplete")
+
+
+@pytest.mark.parametrize("body", [
+    {"code": "insufficient_quota", "error": "额度不足"},
+    {"type": "insufficient_quota", "error": {"message": "额度不足"}},
+    {"code": 429, "error": {"code": "quota_exceeded", "message": "额度不足"}},
+])
+def test_quota_marker_on_either_level_outweighs_http_429(monkeypatch, body):
+    requests, waits = substitute(monkeypatch, json.dumps(body), 429)
+    model = ModelClient(Settings(llm_key="fake-only"))
+    with pytest.raises(AppError) as caught:
+        run_model(model, "request", [], max_tokens=1024)
+    assert model.calls == len(requests) == 1 and not waits
+    assert caught.value.code == "model_access_denied" and caught.value.message == "额度不足"
+    assert caught.value.details == {"reason": "insufficient_quota", "upstream_status": 429}
+
+
+@pytest.mark.parametrize("status, reason", [(401, "authentication_failed"), (403, "permission_denied"),
+                                            (418, "request_rejected")])
+def test_known_rejection_does_not_retry_when_reading_error_body_fails(monkeypatch, status, reason):
+    responses = []
+
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"error":'
+            raise httpx.ReadError("error body lost")
+
+    @asynccontextmanager
+    async def response(self, client, payload):
+        result = httpx.Response(status, stream=Broken(), request=httpx.Request("POST", "https://test.invalid"))
+        responses.append(result)
+        try:
+            yield result
+        finally:
+            await result.aclose()
+
+    monkeypatch.setattr(TransportClient, "response", response)
+    model = ModelClient(Settings(llm_key="fake-only", llm_stream=True))
+    with pytest.raises(AppError) as caught:
+        run_model(model, "request", [], max_tokens=1024)
+    assert model.calls == len(responses) == 1 and responses[0].is_closed
+    assert caught.value.details == {"reason": reason, "upstream_status": status}
