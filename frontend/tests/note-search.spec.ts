@@ -206,6 +206,7 @@ test("概览、缺失章节、同页新目标与手动版本切换不会错误�
   await expect(page.locator("#document-notes")).toBeFocused();
   await page.evaluate(() => { location.hash = "summary/document?task=document-saved&chapter=C3&q=酶&page=1"; });
   await expect(page.locator("#document-note-C3")).toBeFocused();
+  await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "回到生成", exact: true }).click();
   await expect.poll(() => state.resultReads.some(path => path.includes("document-draft"))).toBe(true);
   await page.evaluate(() => { location.hash = "summary/document?task=document-saved&chapter=missing&q=酶&page=1"; });

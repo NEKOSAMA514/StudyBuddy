@@ -519,5 +519,8 @@ html:has(.mind-map-fullscreen[open]) { overflow: hidden; }
 .note-mark-control { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; vertical-align: middle; }
 .note-mark-button { padding: 4px 8px; border: 1px solid var(--control-border); border-radius: 8px; background: var(--surface); color: var(--text-secondary); font: inherit; font-size: 14px; font-weight: 400; line-height: 1.6; white-space: nowrap; cursor: pointer; }
 .note-mark-button[aria-pressed="true"] { color: var(--warning); background: var(--warning-bg); border-color: var(--warning); }
+.note-mark-button { display: inline-grid; place-items: center; min-width: 34px; min-height: 34px; }
+.note-mark-button svg { width: 17px; height: 17px; }
+.note-mark-button[aria-pressed="true"] svg { fill: currentColor; }
 .note-mark-button[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .note-mark-error { color: var(--danger); font-size: 12px; font-weight: 400; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }

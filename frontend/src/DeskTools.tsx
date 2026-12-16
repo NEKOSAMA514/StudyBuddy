@@ -31,7 +31,9 @@ export function PaperSwitch() {
       <Icon name={paper === "dark" ? "moon" : "sun"} />
     </button>
     <button type="button" className="theme-more" popoverTarget={id}
-      aria-label={"显示主题 · " + papers[paper]} title="显示主题"><Icon name="down" /></button>
+      aria-label={"显示主题 · " + papers[paper]} title="显示主题">
+      <Icon name="down" /><Icon className="theme-compact" name={paper === "dark" ? "moon" : "sun"} />
+    </button>
     <div id={id} className="paper-menu" popover="auto" role="group" aria-label="显示主题">
       {(Object.keys(papers) as Paper[]).map(key =>
         <button key={key} type="button" aria-pressed={paper === key} onClick={event => {

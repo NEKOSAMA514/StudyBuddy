@@ -154,7 +154,7 @@ export function ChapterNavigator({ chapters, notesRef, mapAction, anchorPrefix =
         bookmark.section?.focus({ preventScroll: true });
         window.scrollTo({ top: bookmark.y, behavior: "instant" });
         setBookmark(null);
-      }}><Icon name="back" />回到刚才</button>}
+      }}><Icon name="return" />回到刚才</button>}
     </>, toolbar)}
     {createPortal(<>
       <PanelResize side="left" />

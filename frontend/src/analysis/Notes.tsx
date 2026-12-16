@@ -162,7 +162,8 @@ export function Notes({
                   {ranges.length
                     ? <TimeRangeButtons ranges={ranges} onJump={seconds => jump(seconds, anchor)} />
                     : <span className="timestamp-basis">暂无语音定位</span>}
-                    {!concise && <><NoteMarkButton state={marks} chapter={heading.chapter_id} />{citation(heading)}</>}
+                    {!concise && <NoteMarkButton state={marks} chapter={heading.chapter_id} />}
+                    {!concise && !reader && citation(heading)}
                   </div>
                   {(!concise || (result.total_segments || 1) > 1) && <div className="note-heading"><h3>{heading.title}</h3></div>}
                   <div className="note-subsection">
@@ -173,6 +174,7 @@ export function Notes({
                         </NoteMarkdown>
                     </Suspense>
                   </div>
+                  {!concise && reader && citation(heading)}
                 </article>
                 </Fragment>
               );

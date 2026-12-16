@@ -12,7 +12,7 @@
 .reader-slot:empty, .reader-tools-slot:empty, .reader-slot:has(.chapter-navigator) + nav,
 .reader-tools-slot:not(:has(.reader-toolbar)) :is(.reader-position, .reader-return),
 .compact-chapters { display: none; }
-@media (min-width: 701px) {
+@media (min-width: 841px) {
   .shell:has(.reader-tabs):not(.sidebar-collapsed) {
     grid-template-columns: min(var(--panel-width, 256px), 40vw) minmax(0, 1fr);
   }
@@ -163,7 +163,7 @@
 /* 版本快捷切换和再生成各有独立入口，原版本与导出菜单仍可用。 */
 .topbar:has(.reader-toolbar) { border-color: var(--border); gap: 6px; }
 .topbar:has(.reader-toolbar) :is(.desk-title, .brand) { display: none; }
-.reader-tools-slot:has(.reader-toolbar) { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.reader-tools-slot:has(.reader-toolbar) { container: reader-tools / inline-size; display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
 .reader-toolbar { display: contents; }
 .reader-toolbar > button, .reader-return {
   display: inline-flex;
@@ -226,10 +226,24 @@
   border-radius: 20px;
   font-size: 13px;
 }
-@media (min-width: 701px) {
+@media (min-width: 841px) {
   .shell:not(.sidebar-collapsed) .reader-return {
     left: 122px;
     bottom: 15px;
+    box-shadow: none;
+  }
+}
+/* 小屏或收起侧栏时把回跳放回工具栏，不压住正文。 */
+@media (max-width: 970px) {
+  .shell .reader-return {
+    position: static;
+    order: -1;
+    min-width: 28px;
+    width: 32px;
+    min-height: 32px;
+    gap: 0;
+    padding: 0;
+    font-size: 0;
     box-shadow: none;
   }
 }
@@ -286,8 +300,42 @@
 .reader-paper .eyebrow, .reader-paper .chapter-number { font-size: 13px; color: var(--reading-link); font-weight: 650; letter-spacing: .04em; }
 .reader-paper .section-label, .reader-paper .section-label span { color: var(--reading-muted); font-size: 14px; }
 .reader-paper .section-label { padding-bottom: 14px; border-bottom: 1px solid var(--reading-line); }
-.reader-paper .summary-section { margin-bottom: 36px; padding-bottom: 0; border: 0; }
-.reader-paper .summary-section + .summary-section::before { content: ""; display: block; max-width: var(--measure); border-top: 1px solid var(--reading-line); margin: 0 auto 36px; }
+.reader-paper .summary-section { margin-bottom: 50px; padding-bottom: 0; border: 0; }
+/* 章节先读标题。来源和标星靠右，正文始终占满行宽，引用入口单独留在文末。 */
+.reader-paper:not([data-note-style="concise"]) .summary-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(46%);
+  column-gap: 12px;
+  align-items: start;
+}
+.reader-paper:not([data-note-style="concise"]) .summary-section > .note-heading { grid-area: 1 / 1; }
+.reader-paper:not([data-note-style="concise"]) .chapter-meta { grid-area: 1 / 2; min-width: 0; }
+.reader-paper .summary-section > :is(.note-subsection, .note-markdown, .note-markdown-loading, .cite-button) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.reader-paper .chapter-number { display: none; }
+.reader-paper .summary-section > .cite-button {
+  justify-self: start;
+  padding: 5px 2px;
+  margin-top: 8px;
+  border: 0;
+  text-decoration: none;
+  color: var(--reading-muted);
+  background: none;
+}
+.reader-paper .summary-section > .cite-button::before {
+  content: "";
+  display: inline-block;
+  width: .46em;
+  height: .46em;
+  margin: 0 9px .13em 0;
+  border: solid currentColor;
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+}
+.reader-paper .summary-section > .cite-button[aria-expanded=true]::before { transform: rotate(135deg); }
+.reader-paper .summary-section > .cite-button:hover { color: var(--primary); text-decoration: underline; }
 .chapter-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 13px; }
 .chapter-meta .document-source-summary { flex: 1 1 120px; margin: 0; }
 .chapter-meta > .note-mark-control { margin-left: auto; }
@@ -305,11 +353,35 @@
   margin: 0;
 }
 .chapter-meta .note-mark-button[aria-pressed="true"] { color: var(--warning); background: var(--warning-bg); }
-.chapter-meta .time-button::before { content: "◷"; margin-right: 6px; }
+.reader-paper .chapter-meta .time-button, .reader-paper .document-source-jump {
+  padding: 5px 10px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 8px;
+}
+.reader-paper .chapter-meta .time-button::before {
+  content: "";
+  display: inline-block;
+  margin-right: 6px;
+  border-block: 4px solid transparent;
+  border-left: 6px solid currentColor;
+}
+.reader-paper .note-mark-button {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 0;
+  border-radius: 8px;
+}
+.reader-paper .note-mark-button[aria-pressed="true"] { color: var(--accent); background: var(--page); }
+.reader-paper .note-mark-button:hover { background: var(--surface-hover); }
+.reader-paper .note-time-ranges { flex: 1 1 auto; min-width: 0; }
+.reader-paper .note-mark-control { flex: none; max-width: 100%; }
+.reader-paper .note-mark-error { white-space: normal; overflow-wrap: anywhere; }
+
 .chapter-meta button:hover { color: var(--reading-link); background: var(--reading-wash); }
 .reader-paper .summary-section > .note-heading h3 {
-  font-size: 1.72em;
-  margin: 14px 0 26px;
+  font-size: 1.44em;
+  margin: 0 0 12px;
   line-height: 1.5;
   color: var(--reading-title);
   overflow-wrap: anywhere;
@@ -370,7 +442,7 @@
 }
 .reader-paper .markdown-table :is(th, td) { border: 0; border-bottom: 1px solid var(--reading-line); padding: 12px 16px; }
 .reader-paper .markdown-table tr:last-child td { border: 0; }
-.reader-paper .markdown-table th { color: var(--reading-link); background: var(--reading-table); }
+.reader-paper .markdown-table th { color: var(--reading-title); background: var(--reading-table); }
 .reader-paper .markdown-table td:first-child { color: var(--reading-title); font-weight: 600; }
 
 /* 资料和视频均脱离正文布局。 */
@@ -452,43 +524,88 @@
 }
 
 @media (max-width: 980px) {
+  .reader-paper:not([data-note-style="concise"]) .summary-section { grid-template-columns: minmax(0, 1fr); }
+  .reader-paper:not([data-note-style="concise"]) .chapter-meta { grid-area: 2 / 1; margin-bottom: 12px; }
+  .reader-paper .summary-section { margin-bottom: 36px; }
   .topbar:has(.reader-toolbar), .reader-tools-slot:has(.reader-toolbar) { gap: 3px; }
-  .reader-versions button[aria-pressed="true"], .reader-regenerate span { display: none; }
-  .reader-versions button { font-size: 12px; padding-inline: 6px; }
-  .reader-toolbar .detail-back span { display: none; }
-  .reader-filename, .reader-position { border: 0; padding: 0; }
-  .reader-toolbar > button { padding-inline: 7px; }
   .reader-popover { right: 18px; }
 }
-@media (max-width: 700px) {
+/* 中等窗口先收起目录，避免 701px 的可读列突然缩到不足 400px。 */
+@media (min-width: 701px) and (max-width: 840px) {
+  .shell:has(.reader-tabs) { display: block; }
+  .shell:has(.reader-tabs) .topbar .desktop-sidebar-toggle { display: none; }
+  .shell:has(.reader-tabs) :is(.sidebar-toggle, .sidebar-header .desktop-sidebar-toggle) { display: grid; }
+  .shell .sidebar:has(.reader-tabs) {
+    position: fixed;
+    left: 0;
+    z-index: 102;
+    visibility: visible;
+    padding: 0 14px 12px;
+    transition: transform .2s;
+  }
+  .shell:not(.sidebar-open) .sidebar:has(.reader-tabs) { transform: translateX(-100%); }
+  .shell:has(.reader-tabs) .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: var(--overlay, #0004);
+    border: 0;
+    z-index: 101;
+  }
+}
+@media (max-width: 840px) {
   .reader-resize { display: none; }
   .sidebar:has(.reader-tabs) { width: min(330px, 88vw); }
   .shell:not(.sidebar-open) .sidebar:has(.reader-tabs) { visibility: hidden; transition: transform .2s, visibility 0s .2s; }
   .sidebar:has(.chapter-navigator) .sidebar-header { min-height: 46px; margin-bottom: 0; justify-content: flex-end; }
   .reader-cover { padding-block: 8px 16px; }
+}
+@media (max-width: 700px) {
   .topbar:has(.reader-toolbar) { padding-inline: 12px; }
   .reader-popover { inset: 54px 12px auto auto; }
   .reader-aside { top: clamp(64px, var(--source-top, 64px), 70dvh); width: calc(100vw - 16px); right: 8px; bottom: 8px; }
   .reader-paper { padding-top: 20px; }
   .reader-paper .overview h3, .reader-paper > .note-title { font-size: 1.5em; }
-  .reader-paper .summary-section > .note-heading h3 { font-size: 1.35em; margin-block: 10px 20px; }
+  .reader-paper .summary-section > .note-heading h3 { font-size: 1.35em; margin-block: 0 8px; }
   .chapter-meta { gap: 2px 6px; }
   .reader-paper .markdown-table :is(th, td) { padding: 8px; min-width: 90px; }
 }
 @media (max-width: 540px) {
-  .reader-filename, .reader-position { display: none; }
   .topbar:has(.reader-toolbar) { padding-inline: 6px; }
   .reader-tools-slot:has(.reader-toolbar) { justify-content: flex-end; }
+  .topbar:has(.reader-toolbar) :is(.sidebar-toggle, .theme-toggle) { width: 28px; }
+  .shell:has(.reader-paper) .back-to-top { right: 6px; bottom: 8px; height: 32px; width: 32px; }
+}
+/* 目录可以拖到 40vw；按剩余工具栏的宽度逐步收起文字。 */
+@container reader-tools (max-width: 620px) {
+  .reader-versions button[aria-pressed="true"], .reader-regenerate span, .reader-toolbar .detail-back span { display: none; }
+  .reader-versions button { font-size: 12px; padding-inline: 6px; }
+  .reader-versions button::before { content: "看"; }
+  .reader-filename, .reader-position { border: 0; padding: 0; }
+  .reader-toolbar > button { padding-inline: 7px; }
+}
+@container reader-tools (max-width: 405px) {
+  .reader-filename, .reader-position { display: none; }
   .reader-toolbar .detail-back { margin-right: auto; }
   .reader-toolbar > button { font-size: 13px; padding-inline: 5px; }
   .reader-toolbar .format-button { font-size: 16px; }
-  .topbar:has(.reader-toolbar) :is(.sidebar-toggle, .theme-toggle) { width: 28px; }
-  .reader-paper .chapter-meta .note-mark-control { margin-left: 0; }
-  .shell:has(.reader-paper) .back-to-top { right: 6px; bottom: 8px; height: 32px; width: 32px; }
 }
-@media (max-width: 400px), (min-width: 701px) and (max-width: 790px) {
+@container reader-tools (max-width: 315px) {
   .reader-toolbar > .reader-source span { display: none; }
+}
+@container reader-tools (max-width: 250px) {
+  .reader-toolbar > button { padding-inline: 3px; }
+  .reader-versions button { padding-inline: 4px; }
+  .shell .reader-return { width: 28px; }
+}
+@media (max-width: 400px) {
   .reader-tools-slot:has(.reader-toolbar) { gap: 1px; }
+}
+.theme-more .theme-compact { display: none; }
+@media (max-width: 365px) {
+  .topbar:has(.reader-toolbar) :is(.theme-toggle, .theme-more [data-icon=down]) { display: none; }
+  .topbar:has(.reader-toolbar) .theme-more { width: 28px; }
+  .topbar:has(.reader-toolbar) .theme-compact { display: block; width: 18px; height: 18px; }
 }
 @media (max-height: 630px) {
   .reader-cover { padding-block: 8px; }
