@@ -7,14 +7,15 @@ test.beforeAll(async ({ request }) => {
   expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
 });
 
-async function reader(page: Page, kind: "video" | "document", failures = { notes: false, versions: false }, style: "concise" | "detailed" = "concise") {
+async function reader(page: Page, kind: "video" | "document", failures = { notes: false, versions: false }, style: "concise" | "detailed" = "concise", extraFiles = 0) {
   let reads = 0;
   const id = `reader-${kind}`, taskId = `${id}-task`;
   const base = { id: taskId, video_id: id, document_id: id, status: "succeeded", stage: "completed",
     created_at: "2026-10-20T00:00:00Z", updated_at: "2026-10-20T00:00:00Z", completed_at: "2026-10-20T00:00:00Z",
     notes_state: "ready", notes_revision: 1, config: {}, timings: {}, warnings: [], error: null };
   const task = kind === "video" ? taskResponse(base) : { ...base, progress: { stage_labels: {}, segment: 1, total_segments: 1 }, request_count: 1 };
-  const file = { id, kind, filename: "阅读检查", duration: 120, format: "md", unit_count: 1,
+  const filename = extraFiles ? "实验课：树和图的遍历与最短路径（演示资料）" + (kind === "video" ? ".mp4" : ".md") : "阅读检查";
+  const file = { id, kind, filename, duration: 120, format: "md", unit_count: 1,
     character_count: 50, size_bytes: 100, pinned: false, created_at: base.created_at, latest_task: task };
   const result = { note_style: style, format_version: kind === "video" ? 4 : 1, complete: true,
     completed_segments: 1, total_segments: 1, title: "阅读检查", tags: [], overview_paragraphs: [], source_issues: [], evidence_ids: [],
@@ -22,6 +23,8 @@ async function reader(page: Page, kind: "video" | "document", failures = { notes
       markdown: "## 小标题 [00:00](#video-time-0)\n\n正文包含 **重点** 与 `inline`。\n\n> 引用需要保持清晰。\n\n```python\n# 注释\nwhile True:\n    print(123, 'text')\n" + "very_long_identifier_".repeat(40) + "\n```\n\n| 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 | 标题 |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 | 数据 |\n\n$$\n" + "x+".repeat(180) + "1\n$$\n\n公式后的正文。" }], model: "fake", prompt_version: "fake", coverage_note: "", basis: [] };
   if (style === "detailed") result.chapters.push({ ...result.chapters[0], chapter_id: "S2", title: "第二章",
     start_seconds: 60, end_seconds: 120, markdown: "另一章正文。" });
+  const others = Array.from({ length: extraFiles }, (_, i) => ({ ...file, kind: "document", id: "other-" + i,
+    filename: "其他资料" + i + ".md", pinned: i === 0, latest_task: null }));
   const writes: string[] = [];
   await page.route("**/api/v1/**", async route => {
     if (await readEmptyMindMap(route)) return;
@@ -31,7 +34,7 @@ async function reader(page: Page, kind: "video" | "document", failures = { notes
     let json: unknown;
     if (path.endsWith("/health")) json = { model_configured: true, supported_video_extensions: ["mp4"], supported_document_extensions: ["md"] };
     else if (path === "/api/v1/videos") json = kind === "video" ? [file] : [];
-    else if (path === "/api/v1/documents") json = kind === "document" ? [file] : [];
+    else if (path === "/api/v1/documents") json = kind === "document" ? [file, ...others] : others;
     else if (route.request().method() === "GET" && /^\/api\/v1\/note-marks\/(video|document)\/[^/]+$/.test(path)) json = { marks: [] };
     else if (path.endsWith(`/${id}/analyses`)) {
       if (failures.versions) return route.fulfill({ status: 503, json: { error: { message: "版本不可用", error_id: "list", log_saved: true } } });
@@ -54,6 +57,38 @@ async function reader(page: Page, kind: "video" | "document", failures = { notes
   else await expect(page.locator(".summary-panel .note-markdown").first()).toBeVisible();
   return { writes, failures, reads: () => reads };
 }
+
+for (const kind of ["video", "document"] as const)
+test(kind + " 阅读器长文件列表不会盖住封面或截获页签点击", async ({ page }) => {
+  await reader(page, kind, undefined, "detailed", 25);
+  const tabs = page.locator(".reader-tabs");
+  const files = page.getByRole("navigation", { name: "已上传的文件" });
+  for (const [width, height] of [[1280, 800], [841, 720], [840, 720], [375, 812], [667, 320]]) {
+    await page.setViewportSize({ width, height });
+    if (width <= 840) await page.locator("main .sidebar-toggle").click();
+    await tabs.getByRole("button", { name: "文件列表" }).click();
+    await expect(files).toBeInViewport();
+    if (width === 1280 || width === 375 || height === 320)
+      await page.screenshot({ path: test.info().outputPath("reader-" + width + ".png") });
+    const bounds = (await tabs.boundingBox())!;
+    expect((await files.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height);
+    await files.locator(".library-item").last().scrollIntoViewIfNeeded();
+    await expect(files.locator(".library-item").last()).toBeInViewport();
+    expect(await tabs.locator("button").evaluateAll(buttons => buttons.every(button => {
+      const box = button.getBoundingClientRect();
+      return [.1, .5, .9].every(f => button.contains(document.elementFromPoint(box.x + f * box.width, box.y + box.height / 2)));
+    }))).toBe(true);
+    await tabs.getByRole("button", { name: "章节目录" }).click();
+    await expect(files).not.toBeVisible();
+    await tabs.getByRole("button", { name: "重点章节" }).click();
+    await expect(page.locator(".chapter-navigator")).toContainText("还没有重点");
+    await tabs.getByRole("button", { name: "章节目录" }).click();
+    expect(new URL(page.url()).hash).toBe("#summary/reader-" + kind);
+    if (width <= 840) await page.locator(".sidebar .desktop-sidebar-toggle").click();
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator("main .desktop-sidebar-toggle").click();
+});
 
 async function contrast(page: Page, selector: string) {
   return page.locator(selector).evaluate(root => {
