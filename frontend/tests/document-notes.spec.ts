@@ -471,3 +471,27 @@ test("文档草稿追加保留已有章节、来源标签与阅读位置", async
   await expect(sourceLabel).toHaveText(sourceText!);
   expect(Math.abs(await page.evaluate(() => scrollY) - top)).toBeLessThan(8);
 });
+
+test("从阅读页重新生成文档，正文和下载自动跟随新版本，仍可手动回到旧版", async ({ page, request }) => {
+  const doc = await upload(request, "重读文档.txt", "同一文档可以生成详尽或简洁笔记。");
+  const endpoint = `/api/v1/documents/${doc.id}/analyses`;
+  const first = await (await request.post(endpoint, { data: { note_style: "detailed" } })).json();
+  await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${first.task_id}`)).json()).status).toBe("succeeded");
+  await page.goto(`/#summary/${doc.id}`);
+  const notes = page.locator("#document-notes");
+  await expect(notes.locator(".overview h3")).toHaveText("文档主题总结");
+  await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
+  const setup = page.getByRole("dialog", { name: "生成文档笔记" });
+  await setup.getByLabel("笔记风格").selectOption("concise");
+  const submitted = page.waitForResponse(r => r.url().endsWith(endpoint) && r.request().method() === "POST");
+  await setup.getByRole("button", { name: "开始生成" }).click();
+  const second = await (await submitted).json();
+  expect(second.task_id).not.toBe(first.task_id);
+  await expect(notes.getByRole("heading", { name: "简洁文档重点", exact: true })).toBeVisible();
+  const txt = notes.getByRole("link", { name: "下载 TXT" });
+  await expect(txt).toHaveAttribute("href", `/api/v1/document-analyses/${second.task_id}/notes?format=txt`);
+  await notes.getByRole("button", { name: "上一份笔记", exact: true }).click();
+  await expect(notes.locator(".overview h3")).toHaveText("文档主题总结");
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await expect(page.getByRole("link", { name: "下载 TXT" })).toHaveAttribute("href", `/api/v1/document-analyses/${first.task_id}/notes?format=txt`);
+});

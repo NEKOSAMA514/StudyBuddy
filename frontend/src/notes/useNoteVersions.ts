@@ -8,7 +8,8 @@ export function useNoteVersions<T extends VersionTask>({ scope, path, current, t
   scope: string; path: string; current: T | null; timestamp: (task: T) => string;
   onError: (error: unknown) => void; requestedId?: string; navigationKey?: string;
 }) {
-  const [selected, setSelected] = useState<{ scope: string; task: T; generation?: boolean } | null>(null);
+  type Selection = { scope: string; generation: true } | { scope: string; generation?: false; task: T };
+  const [selected, setSelected] = useState<Selection | null>(null);
   const reading = useScopedRead<T[]>({ identity: scope, path,
     refreshKey: JSON.stringify([current?.id, current?.status, requestedId]),
     errorMessage: "版本列表读取失败。", onError });
@@ -27,7 +28,8 @@ export function useNoteVersions<T extends VersionTask>({ scope, path, current, t
   const following = draft?.notes_state === "partial" ? draft : completed[0] || current;
   const selectionScope = JSON.stringify([scope, navigationKey || requestedId || ""]);
   const choice = selected?.scope === selectionScope ? selected : null;
-  const selection = choice?.task;
+  // 生成页跟随轮询到的任务；回执到达时新任务可能还没读到，不能固定当时的旧版本。
+  const selection = choice?.generation ? following : choice?.task;
   const chosen = choices.find(item => item.id === selection?.id);
   const requested = requestedId ? versions.find(item => item.id === requestedId) : null;
   const automatic = requestedId ? requested || null : following;
@@ -39,10 +41,7 @@ export function useNoteVersions<T extends VersionTask>({ scope, path, current, t
     // 新任务进行中可能暂时沿用上一版正文，只有主动选择旧版才切入阅读页。
     readingCompleted: task?.status === "succeeded" && task.notes_state === "ready" && !choice?.generation &&
       (!current || current.status === "succeeded" || !!selection || !!requested),
-    showGeneration: () => {
-      const generation = current || task;
-      if (generation) setSelected({ scope: selectionScope, task: generation, generation: true });
-    },
+    showGeneration: () => setSelected({ scope: selectionScope, generation: true }),
     task, versions, hasVersions: !!choices.length || !!selection,
     requestedUnavailable: !!requestedId && confirmed && !requested && !selection,
     latestId: versions[0]?.id, previousId: versions[1]?.id,
