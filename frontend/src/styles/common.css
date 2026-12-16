@@ -72,12 +72,12 @@
 /* 主要与次要操作共用既有按钮层级，具体业务区域只负责外部间距。 */
 .primary {
   border: 0;
-  border-radius: 25px;
+  border-radius: 10px;
   color: var(--primary-text, #fff);
   background: var(--primary-action, #292929);
-  padding: 11px 22px;
-  font-weight: 500;
-  font-size: 12px;
+  padding: 9px 17px;
+  font-weight: 600;
+  font-size: 14px;
   white-space: nowrap;
 }
 
@@ -90,8 +90,8 @@
   border: 1px solid var(--control-border);
   color: var(--text-secondary, #555);
   border-radius: 9px;
-  padding: 9px 13px;
-  font-size: 11px;
+  padding: 8px 13px;
+  font-size: 13px;
 }
 
 .panel {
@@ -208,8 +208,7 @@
 .settings-card select,
 .settings-card textarea,
 .api-profile-selection select,
-.note-style-selection select,
-.note-search-form input {
+.note-style-selection select {
   display: block;
   width: 100%;
   margin-top: 8px;
@@ -280,7 +279,7 @@ footer {
 .settings-actions button:not(.primary) {
   padding: 10px 14px;
   border: 1px solid var(--control-border);
-  border-radius: 24px;
+  border-radius: 10px;
   background: var(--surface, white);
   font-size: 12px;
 }

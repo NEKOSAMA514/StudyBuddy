@@ -9,6 +9,8 @@ import { useDownloadAnalysis } from "./analysis/useDownloadAnalysis";
 import { VideoDetail } from "./analysis/VideoDetail";
 import { FileLibrary } from "./FileLibrary";
 import { Sidebar } from "./Sidebar";
+import { Brand, DeskSearch, PaperSwitch } from "./DeskTools";
+import { Icon } from "./Icon";
 import { Home } from "./Home";
 import { NoteSearch } from "./notes/NoteSearch";
 import { ModelSettingsDialog } from "./settings/ModelSettings";
@@ -16,19 +18,7 @@ import { DocumentDetail } from "./documents/DocumentDetail";
 
 // 装配导航、共享文件列表和各详情页，设置覆盖层保留底下页面状态。
 export function App() {
-  const [theme, setTheme] = useState(() =>
-    document.documentElement.dataset.theme === "dark" ? "dark" : "light",
-  );
-  function toggleTheme() {
-    const next = theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = next;
-    setTheme(next);
-    try {
-      localStorage.setItem("studybuddy-theme", next);
-    } catch {
-      // 浏览器禁止保存时，本页仍可切换主题。
-    }
-  }
+  const [searchAttempt, setSearchAttempt] = useState(0);
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -51,6 +41,8 @@ export function App() {
   }, [sidebarCollapsed]);
   const navigation = usePageRoute();
   const { route, settingsOpen, closeSettings } = navigation;
+  const title = route.mode === "home" ? "工作台" : route.mode === "notes"
+    ? route.view === "marks" ? "我的重点" : "搜索结果" : route.fileId ? "处理详情" : "资料库";
   const { onError, notification } = useNotifications();
   const [health, setHealth] = useState<Health | null>(null);
   const [settingsNotice, setSettingsNotice] = useState("");
@@ -70,6 +62,7 @@ export function App() {
   ) {
     setSidebarOpen(false);
     navigation.navigate(mode, fileId);
+    window.scrollTo(0, 0);
   }
   const files = useFiles({
     health,
@@ -137,6 +130,8 @@ export function App() {
       <Sidebar
         readerSlot={setRail}
         mode={route.mode}
+        marks={route.view === "marks"}
+        close={() => setSidebarOpen(false)}
         library={files.library}
         activeFileId={activeFileId}
         busy={busy}
@@ -158,46 +153,19 @@ export function App() {
               aria-controls="main-sidebar"
               onClick={() => setSidebarOpen((open) => !open)}
             >
-              ☰
+              <Icon name="rail" />
             </button>
-            {sidebarCollapsed && (
-              <button
-                className="desktop-sidebar-toggle"
-                aria-label="展开侧边栏"
-                title="展开侧边栏"
-                aria-expanded="false"
-                aria-controls="main-sidebar"
-                onClick={() => setSidebarCollapsed(false)}
-              >
-                ☰
-              </button>
-            )}
+            <button className="desktop-sidebar-toggle" type="button"
+              aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+              aria-expanded={!sidebarCollapsed} aria-controls="main-sidebar"
+              onClick={() => setSidebarCollapsed(value => !value)}><Icon name="rail" /></button>
+            <span className="desk-title">{title}</span>
+            <Brand />
           </div>
           <div className="reader-tools-slot" ref={setToolbar} />
-          <div className="topbar-theme">
-            <span className="theme-label">明暗主题切换</span>
-
-            <button
-              type="button"
-              className="theme-toggle"
-              onClick={toggleTheme}
-              aria-label={
-                theme === "light" ? "切换到暗色模式" : "切换到亮色模式"
-              }
-              title={theme === "light" ? "切换到暗色模式" : "切换到亮色模式"}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                {theme === "light" ? (
-                  <path d="M20.5 13.1A8.5 8.5 0 0 1 10.9 3.5a8.5 8.5 0 1 0 9.6 9.6Z" />
-                ) : (
-                  <>
-                    <circle cx="12" cy="12" r="4" />
-                    <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-                  </>
-                )}
-              </svg>
-            </button>
-          </div>
+          {!activeFileId && <DeskSearch query={route.view === "marks" ? "" : route.query || ""}
+            onSubmit={() => setSearchAttempt(n => n + 1)} />}
+          <PaperSwitch />
         </header>
         {settingsNotice && (
           <p role="status" className="notice">
@@ -207,7 +175,7 @@ export function App() {
         {route.mode === "home" ? (
           <Home navigate={navigate} />
         ) : route.mode === "notes" ? (
-          <NoteSearch query={route.query || ""} page={route.page || 1} view={route.view || "search"} />
+          <NoteSearch key={searchAttempt} query={route.query || ""} page={route.page || 1} view={route.view || "search"} />
         ) : !route.fileId ? (
           <FileLibrary
             files={files.library}

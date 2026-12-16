@@ -4,11 +4,15 @@ import type { LibraryFile } from "./types";
 import type { Mode, Navigate } from "./navigation";
 import { clock } from "./util/time";
 import { Icon } from "./Icon";
+import { Brand } from "./DeskTools";
+import { noteCenterLink } from "./navigation";
 
 // 共用文件列表展示侧栏导航，并把文件操作和页面切换交回应用层。
 export function Sidebar({
   readerSlot,
   mode,
+  marks,
+  close,
   library,
   activeFileId,
   busy,
@@ -18,6 +22,8 @@ export function Sidebar({
 }: {
   readerSlot: (node: HTMLDivElement | null) => void;
   mode: Mode;
+  marks: boolean;
+  close: () => void;
   library: LibraryFile[];
   activeFileId?: string;
   busy: boolean;
@@ -34,39 +40,23 @@ export function Sidebar({
   return (
     <aside className="sidebar" id="main-sidebar">
       <div className="sidebar-header">
-        <a className="brand" href="/">
-          Study<span>Buddy</span>
-        </a>
-        <button
-          className="desktop-sidebar-toggle"
-          aria-label="折叠侧边栏"
-          title="折叠侧边栏"
-          aria-expanded="true"
-          aria-controls="main-sidebar"
-          onClick={() => {
-            onCollapse();
-          }}
-        >
-          ☰
-        </button>
+        <Brand />
+        <button type="button" className="desktop-sidebar-toggle"
+          aria-label="折叠侧边栏" aria-expanded="true" aria-controls="main-sidebar"
+          onClick={onCollapse}><Icon name="close" /></button>
       </div>
-      <a href="#" className={`mode-link ${mode === "home" ? "active" : ""}`}>
-        ＋ 新的开始
+      <button className={`mode-link ${mode === "home" ? "active" : ""}`}
+        aria-current={mode === "home" ? "page" : undefined} onClick={() => navigate("home")}>
+        <Icon name="desk" /> 工作台
+      </button>
+      <button className={`mode-link ${mode === "summary" ? "active" : ""}`}
+        aria-current={mode === "summary" ? "page" : undefined} onClick={() => navigate("summary")}>
+        <Icon name="folder" /> 资料库
+      </button>
+      <a className={`mode-link ${marks ? "active" : ""}`} aria-current={marks ? "page" : undefined}
+        href={noteCenterLink({ query: "", page: 1, view: "marks" })} onClick={() => { close(); window.scrollTo(0, 0); }}>
+        <Icon name="star" /> 我的重点
       </a>
-      <button
-        className={`mode-link ${mode === "notes" ? "active" : ""}`}
-        aria-label="资料管理"
-        onClick={() => navigate("notes")}
-      >
-        <Icon name="panels-top-left" /> 资料管理
-      </button>
-      <button
-        className={`mode-link ${mode === "summary" ? "active" : ""}`}
-        aria-label="笔记中心"
-        onClick={() => navigate("summary")}
-      >
-        <Icon name="notebook-pen" /> 笔记中心
-      </button>
       <div className="reader-slot" ref={readerSlot} />
       <nav aria-label="已上传的文件">
         {groups.map(({ label, ariaLabel, files }) => (
@@ -121,16 +111,10 @@ export function Sidebar({
         </p>
       )}
       <div className="sidebar-bottom">
-        <a className="settings-link" href="#settings">
-          ⚙ 设置
+        <a className="settings-link" href="#settings" aria-label="设置">
+          <Icon name="gear" /> 设置
         </a>
-        <span className="dot" />
-        本机工作台
-        <p>
-          视频与截图保存在本地
-          <br />
-          只有识别文本用于云端总结
-        </p>
+        <span className="dot" /> 本机工作台
       </div>
     </aside>
   );

@@ -132,7 +132,7 @@ test(`${kind}-${style}阅读断点与实际正文宽度、控件和代码对比�
     for (const collapsed of [false, true]) {
       if (width > 700) {
         const currentlyCollapsed = await page.locator(".shell").evaluate(el => el.classList.contains("sidebar-collapsed"));
-        if (currentlyCollapsed !== collapsed) await page.locator(currentlyCollapsed ? "main .desktop-sidebar-toggle" : ".sidebar .desktop-sidebar-toggle").click();
+        if (currentlyCollapsed !== collapsed) await page.locator("main .desktop-sidebar-toggle").click();
       } else {
         const open = await page.locator(".shell").evaluate(el => el.classList.contains("sidebar-open"));
         if (open && collapsed) await page.locator(".sidebar .desktop-sidebar-toggle").click();
