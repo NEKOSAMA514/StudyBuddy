@@ -137,6 +137,7 @@ export function App() {
         readerSlot={setRail}
         mode={route.mode}
         marks={route.view === "marks"}
+        query={route.query ?? route.target?.returnTo.query ?? ""}
         close={() => setSidebarOpen(false)}
         library={files.library}
         activeFileId={activeFileId}
@@ -171,7 +172,7 @@ export function App() {
             <Brand />
           </div>
           <div className="reader-tools-slot" ref={setToolbar} />
-          {!activeFileId && <DeskSearch query={route.view === "marks" ? "" : route.query || ""}
+          {!activeFileId && <DeskSearch query={route.view === "marks" ? "" : route.query || ""} page={route.page}
             onSubmit={() => setSearchAttempt(n => n + 1)} />}
           <PaperSwitch />
         </header>

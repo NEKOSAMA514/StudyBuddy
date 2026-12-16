@@ -344,3 +344,37 @@ test("隔离笔记真实搜索接口与来源定位闭环", async ({ page, reque
     expect((await request.delete(`/api/v1/documents/${doc.id}`)).ok()).toBe(true);
   }
 });
+
+test("翻页和往返我的重点时，以已提交的关键词为准", async ({ page }) => {
+  const state = await mockSearch(page);
+  await page.route("**/api/v1/note-marks?*", route => route.fulfill({ json: { items: [], total: 0, page: 1, page_size: 20 } }));
+  await page.goto("/");
+  const field = page.getByRole("searchbox", { name: "搜索笔记" });
+  await field.fill("酶 抑制");
+  await field.press("Enter");
+  await expect(page.locator(".note-search-group")).toHaveCount(2);
+  await field.fill("未提交的新词");
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.locator(".note-search-group")).toHaveCount(1);
+  await expect(field).toHaveValue("酶 抑制");
+  await page.getByRole("link", { name: "我的重点" }).click();
+  await page.getByRole("link", { name: "搜索笔记" }).click();
+  await expect(field).toHaveValue("酶 抑制");
+  await expect(page.locator(".note-search-group")).toHaveCount(2);
+  expect(state.searchReads).toEqual(["酶 抑制", "酶 抑制", "酶 抑制"]);
+  expect(state.unexpected).toEqual([]);
+});
+
+test("手机抽屉关闭时不能聚焦，点品牌返回工作台并收起遮罩", async ({ page }) => {
+  await mockSearch(page);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto("/#summary");
+  const drawer = page.locator("#main-sidebar");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("main .sidebar-toggle")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await drawer.getByRole("link", { name: "StudyBuddy 工作台" }).click();
+  await expect(page.getByRole("heading", { name: "新建笔记" })).toBeVisible();
+  await expect(drawer).toBeHidden();
+  await expect(page.locator(".sidebar-backdrop")).toHaveCount(0);
+});

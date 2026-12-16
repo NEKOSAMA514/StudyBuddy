@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { noteCenterLink } from "./navigation";
 
-export function Brand() {
-  return <a className="brand" href="#" aria-label="StudyBuddy 工作台">
+export function Brand({ onClick }: { onClick?: () => void }) {
+  return <a className="brand" href="#" aria-label="StudyBuddy 工作台" onClick={onClick}>
     <img src="/favicon.svg" width="36" height="36" alt="" />
     <span>Study<span>Buddy</span></span>
   </a>;
@@ -45,12 +45,12 @@ export function PaperSwitch() {
 }
 
 // 一条搜索入口。小屏平时只显示放大镜，展开后独占顶栏。
-export function DeskSearch({ query, onSubmit }: { query: string; onSubmit: () => void }) {
+export function DeskSearch({ query, page, onSubmit }: { query: string; page?: number; onSubmit: () => void }) {
   const field = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(query);
-  useEffect(() => { setValue(query); }, [query]);
+  useEffect(() => { setValue(query); }, [query, page]);
   function focus() {
     setOpen(true);
     requestAnimationFrame(() => { field.current?.focus(); field.current?.select(); });

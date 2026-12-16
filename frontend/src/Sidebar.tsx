@@ -12,6 +12,7 @@ export function Sidebar({
   readerSlot,
   mode,
   marks,
+  query,
   close,
   library,
   activeFileId,
@@ -23,6 +24,7 @@ export function Sidebar({
   readerSlot: (node: HTMLDivElement | null) => void;
   mode: Mode;
   marks: boolean;
+  query: string;
   close: () => void;
   library: LibraryFile[];
   activeFileId?: string;
@@ -40,7 +42,7 @@ export function Sidebar({
   return (
     <aside className="sidebar" id="main-sidebar">
       <div className="sidebar-header">
-        <Brand />
+        <Brand onClick={close} />
         <button type="button" className="desktop-sidebar-toggle"
           aria-label="折叠侧边栏" aria-expanded="true" aria-controls="main-sidebar"
           onClick={onCollapse}><Icon name="close" /></button>
@@ -54,7 +56,7 @@ export function Sidebar({
         <Icon name="folder" /> 资料库
       </button>
       <a className={`mode-link ${marks ? "active" : ""}`} aria-current={marks ? "page" : undefined}
-        href={noteCenterLink({ query: "", page: 1, view: "marks" })} onClick={() => { close(); window.scrollTo(0, 0); }}>
+        href={noteCenterLink({ query, page: 1, view: "marks" })} onClick={() => { close(); window.scrollTo(0, 0); }}>
         <Icon name="star" /> 我的重点
       </a>
       <div className="reader-slot" ref={readerSlot} />
