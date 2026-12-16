@@ -1,32 +1,61 @@
-/* 搜索和重点列表共用内容宽度与命中排版，保留标题、摘要和来源的层级。 */
-.note-search { max-width: 960px; margin: 0 auto; min-width: 0; }
-.note-center-views { display: flex; flex-wrap: wrap; gap: 12px; margin: 20px 0; }
-.note-center-views a[aria-current="page"] { background: var(--primary-soft); border-color: var(--primary); font-weight: 600; box-shadow: inset 0 -3px var(--primary); }
-.note-center-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0; }
-.note-center-status p { flex: 1; min-width: 0; }
-.note-search .muted { font-size: 14px; }
-.note-search-state { padding: 24px 0; color: var(--text-secondary); overflow-wrap: anywhere; }
-.note-search-group { margin: 20px 0; }
-.note-search-group header { padding: 20px; border-bottom: 1px solid var(--border); }
-.note-search-group h2 { margin: 4px 0 0; font-size: 18px; overflow-wrap: anywhere; }
-.note-search-group .note-search-source {
+/* 来源、章节和摘要分层显示；重点页使用和资料库相同的资料封面。 */
+.note-search { min-width: 0; }
+.search-return, .note-search-source {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  padding: 12px 20px;
 }
-.note-search-source .eyebrow { flex: none; }
-.note-search-source h2 {
-  min-width: 0;
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-  font-weight: 500;
+.search-return { text-decoration: none; }
+.search-return:hover { text-decoration: underline; }
+.note-center-status p { margin: 0 0 0 auto; min-width: 0; }
+.note-search-state { padding-block: 24px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.note-search .muted { font-size: 13px; overflow-wrap: anywhere; }
+.search-results .note-search-group {
+  margin: 24px 0;
+  border-block-start: 1px solid var(--border);
 }
-.note-search-hit { padding: 20px; }
-.note-search-hit + .note-search-hit { border-top: 1px solid var(--border); }
-.note-search-hit h3 { margin: 4px 0 12px; font-size: 18px; overflow-wrap: anywhere; }
-.note-search-hit h3 a { text-decoration: underline; text-underline-offset: 4px; }
-.note-search-hit p { margin: 0; line-height: 1.8; font-size: 16px; overflow-wrap: anywhere; }
+.note-search-source { padding: 16px 0 0; color: var(--text-secondary); }
+.note-search-source svg { flex: none; width: 17px; }
+.note-search-source h2 { min-width: 0; margin: 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.note-search-hit { padding-block: 16px; }
+.note-search-hit h3 { margin: 3px 0; font-size: 18px; overflow-wrap: anywhere; }
+.note-search-hit h3 a { color: var(--text); text-decoration: none; }
+.note-search-hit h3 a:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.note-search-hit p { margin: 0; line-height: 1.8; font-size: 15px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .note-search mark { color: var(--warning); background: var(--warning-bg); font-weight: 600; }
 .note-search-pagination { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; margin: 24px 0; }
+
+.marks .note-search-hit {
+  display: grid;
+  grid-template-columns: 99px minmax(0, 1fr) 39px;
+  grid-template-rows: auto auto auto;
+  column-gap: 18px;
+  border-bottom: 1px solid var(--border);
+  padding: 19px 6px;
+}
+.marks .note-search-hit > :is(.muted, h3, p) { grid-column: 2; }
+.marks .note-search-hit h3 { font-size: 16px; font-weight: 600; }
+.marks .note-search-hit .file-cover { grid-area: 1 / 1 / 4; margin-top: 4px; }
+.marks .note-search-hit .mark-action { grid-area: 1 / 3 / 4; align-self: center; color: var(--accent); }
+.mark-action {
+  display: grid;
+  place-items: center;
+  background: none;
+  border: none;
+  border-radius: 9px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+}
+.mark-action:hover { background: var(--surface-muted); }
+.mark-action svg { width: 17px; height: 17px; }
+.mark-action svg[data-icon="star"] { fill: currentColor; }
+
+@media (max-width: 850px) {
+  .note-center-status p { font-size: 12px; }
+  .marks .note-search-hit { padding-inline: 0; grid-template-columns: minmax(0, 1fr) 38px; column-gap: 5px; }
+  .marks .note-search-hit .file-cover { display: none; }
+  .marks .note-search-hit > :is(.muted, h3, p) { grid-column: 1; }
+  .marks .note-search-hit .mark-action { grid-area: 1 / 2 / 3; }
+  .marks .note-search-hit p { grid-column: 1 / -1; font-size: 14px; }
+}

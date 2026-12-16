@@ -1,5 +1,8 @@
 import { noteCenterLink, noteLocationLink } from "../navigation";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { FileCover } from "../files/FileCover";
+import { Icon } from "../Icon";
+import { setNoteMark } from "./NoteMarks";
 import { api } from "../api";
 
 type Hit = {
@@ -23,14 +26,13 @@ function Highlight({ text, ranges }: { text: string; ranges: number[][] }) {
 // 章节标题优先，摘要次之，文件和版本弱化；复用已有面板、控件与主题。
 export function NoteSearch({ query, page, view = "search" }: { query: string; page: number; view?: "search" | "marks" }) {
   return <section className={view === "marks" ? "note-search marks" : "note-search search-results"} aria-label="笔记中心">
-    <div className="heading"><h1>{view === "marks" ? "我的重点" : "搜索结果"}</h1></div>
-    <nav className="note-center-views" aria-label="笔记中心内容">
-      <a className="secondary" aria-current={view === "search" ? "page" : undefined}
-        href={noteCenterLink({ query, page: 1, view: "search" })}>搜索笔记</a>
-      <a className="secondary" aria-current={view === "marks" ? "page" : undefined}
-        href={noteCenterLink({ query, page: 1, view: "marks" })}>我的重点</a>
-    </nav>
-    {view === "marks" ? <MarkedNotes page={page} query={query} /> : <SearchResults query={query} page={page} />}
+    <div className="shelf-heading">
+      <h1>{view === "marks" ? "我的重点" : "搜索结果"}</h1>
+      {view === "marks" && <a className="search-return" href={noteCenterLink({ query, page: 1, view: "search" })}>
+        <Icon name="search" /> 搜索笔记
+      </a>}
+    </div>
+    {view === "marks" ? <MarkedNotes key={page} page={page} query={query} /> : <SearchResults query={query} page={page} />}
   </section>;
 }
 
@@ -65,8 +67,8 @@ function SearchResults({ query, page }: { query: string; page: number }) {
         <button className="secondary" onClick={() => setAttempt(value => value + 1)}>重新搜索</button></div>
       : result && <>
         <p role="status">{result.total ? `找到 ${result.total} 处相关内容` : "没有找到相关内容，试试更短的关键词。"}</p>
-        {[...groups].map(([id, hits]) => <section className="panel note-search-group" key={id}>
-          <header className="note-search-source"><span className="eyebrow">{hits[0].kind === "video" ? "视频" : "文档"}</span>
+        {[...groups].map(([id, hits]) => <section className="note-search-group" key={id}>
+          <header className="note-search-source"><Icon name={hits[0].kind === "video" ? "video" : "file-text"} />
             <h2><Highlight text={hits[0].filename} ranges={hits[0].filename_highlights} /></h2></header>
           {hits.map(hit => {
             return <article className="note-search-hit" key={`${hit.task_id}/${hit.chapter_id || "overview"}`}>
@@ -95,6 +97,11 @@ type MarkedResult = { items: MarkedItem[]; total: number; page: number; page_siz
 // 读取当前页仍有效的版本重点，并保留返回重点列表的位置。
 function MarkedNotes({ page, query }: { page: number; query: string }) {
   const [attempt, setAttempt] = useState(0);
+  const [kind, setKind] = useState<"all" | "video" | "document">("all");
+  const [removing, setRemoving] = useState("");
+  const [removeError, setRemoveError] = useState("");
+  const write = useRef<AbortController | null>(null);
+  useEffect(() => () => write.current?.abort(), []);
   const key = JSON.stringify([page, attempt]);
   const [response, setResponse] = useState<{ key: string; result?: MarkedResult; error?: string } | null>(null);
   useEffect(() => {
@@ -108,28 +115,65 @@ function MarkedNotes({ page, query }: { page: number; query: string }) {
   const result = current?.result;
   const groups = new Map<string, MarkedItem[]>();
   result?.items.forEach(item => {
+    if (kind !== "all" && item.kind !== kind) return;
     const id = `${item.kind}/${item.file_id}`;
     groups.set(id, [...(groups.get(id) || []), item]);
   });
   function openPage(next: number) {
     location.hash = noteCenterLink({ query, page: next, view: "marks" });
   }
+  // 服务只支持按页读取；多页时明确标示筛选范围，不预取其余页。
+  async function remove(item: MarkedItem, id: string) {
+    if (write.current || !result) return;
+    const controller = new AbortController();
+    write.current = controller;
+    setRemoving(id);
+    setRemoveError("");
+    try {
+      const value = await setNoteMark(`${item.kind}/${item.task_id}`, item.chapter_id, item.heading_index, false, controller.signal);
+      if (controller.signal.aborted) return;
+      if (value.marked) throw new Error("重点未取消，请重试。");
+      if (page > 1 && result.items.length === 1) openPage(page - 1);
+      else setAttempt(value => value + 1);
+    } catch (error) {
+      if (!controller.signal.aborted) setRemoveError(error instanceof Error ? error.message : "取消重点失败，请重试。");
+    } finally {
+      if (!controller.signal.aborted) { write.current = null; setRemoving(""); }
+    }
+  }
   return <>
-    <p className="muted">集中查看保留版本中标记的重点，点击标题回到对应位置。</p>
     {!current ? <p role="status" className="note-search-state">正在读取重点…</p>
       : current.error ? <div role="status" className="note-search-state"><p>{current.error}</p>
         <button className="secondary" onClick={() => setAttempt(value => value + 1)}>重新读取重点</button></div>
       : result && <>
-        <div className="note-center-status"><p role="status">{result.total ? `已标记 ${result.total} 处重点` : "还没有重点。在笔记章节或简洁小标题旁点击“标为重点”，就会出现在这里。"}</p>
-          <button className="secondary" onClick={() => setAttempt(value => value + 1)}>刷新重点</button></div>
-        {[...groups].map(([id, items]) => <section className="panel note-search-group" key={id}>
-          <header><span className="eyebrow">{items[0].kind === "video" ? "视频" : "文档"}</span><h2>{items[0].filename}</h2></header>
+        <div className="note-center-status shelf-meta">
+          <div role="group" aria-label="筛选本页重点" className="shelf-filters">
+            {([["all", "全部"], ["video", "视频"], ["document", "文档"]] as const).map(([type, label]) =>
+              <button type="button" key={type} aria-pressed={type === kind} onClick={() => setKind(type)}>
+                {result.total > result.page_size && "本页"}{label}
+              </button>)}
+          </div>
+          <p role="status">{result.total ? `已标记 ${result.total} 处重点` : "还没有重点。在笔记章节或简洁小标题旁点击“标为重点”，就会出现在这里。"}</p>
+          <button className="mark-action" disabled={!!removing} aria-label="刷新重点" title="刷新重点" onClick={() => {
+            setRemoveError(""); setAttempt(value => value + 1);
+          }}><Icon name="restart" /></button>
+        </div>
+        {removeError && <p role="alert" className="notice">{removeError}</p>}
+        {!!result.total && !groups.size && <p className="note-search-state">本页没有匹配的重点。</p>}
+        {[...groups].map(([id, items]) => <section className="note-search-group" key={id} aria-label={items[0].filename}>
           {items.map(item => {
-            return <article className="note-search-hit" key={`${item.task_id}/${item.chapter_id}/${item.heading_index}`}>
-              <span className="muted">★ 重点 · {item.version === 2 && "上一份笔记 · "}{item.note_title}
+            const target = JSON.stringify([item.kind, item.task_id, item.chapter_id, item.heading_index]);
+            return <article className="note-search-hit" key={target}>
+              <FileCover id={item.file_id} name={item.filename} video={item.kind === "video"} />
+              <span className="muted">{item.filename}{item.version === 2 && " · 上一份笔记"}
+                {item.note_title && !item.filename.startsWith(item.note_title) && ` · ${item.note_title}`}
                 {item.heading_index > 0 && ` · ${item.chapter_title}`}</span>
               <h3><a href={noteLocationLink(item.file_id, { taskId: item.task_id, chapterId: item.chapter_id, headingIndex: item.heading_index, returnTo: { query, page, view: "marks" } })}>{item.title}</a></h3>
               {item.snippet && <p>{item.snippet}</p>}
+              <button className="mark-action" aria-label={`取消重点：${item.title}`} title="取消重点"
+                disabled={!!removing} onClick={() => void remove(item, target)}>
+                {removing === target ? "…" : <Icon name="star" />}
+              </button>
             </article>;
           })}
         </section>)}

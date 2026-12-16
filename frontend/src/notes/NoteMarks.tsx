@@ -4,6 +4,13 @@ import { api } from "../api";
 type Target = { chapter_id: string; heading_index: number };
 const targetKey = (chapter: string, heading: number) => JSON.stringify([chapter, heading]);
 
+export function setNoteMark(identity: string, chapter: string, heading: number, marked: boolean, signal: AbortSignal) {
+  return api<Target & { marked: boolean }>(`/note-marks/${identity}`, {
+    method: "PUT", signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chapter_id: chapter, heading_index: heading, marked }),
+  });
+}
+
 // 按笔记版本隔离重点标记，每个目标独立防重，写入成功后才更新展示。
 export function useNoteMarks(kind: "video" | "document", taskId: string | undefined, enabled: boolean) {
   const identity = enabled && taskId ? `${kind}/${taskId}` : "";
@@ -43,10 +50,7 @@ export function useNoteMarks(kind: "video" | "document", taskId: string | undefi
     writes.current.set(target, controller);
     operation(target, { pending: true });
     try {
-      const value = await api<Target & { marked: boolean }>(`/note-marks/${identity}`, {
-        method: "PUT", signal: controller.signal, headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chapter_id: chapter, heading_index: heading, marked: !marks.includes(target) }),
-      });
+      const value = await setNoteMark(identity, chapter, heading, !marks.includes(target), controller.signal);
       if (controller.signal.aborted) return;
       setSaved(previous => previous?.identity === identity ? { identity,
         marks: [...previous.marks.filter(item => item !== target), ...(value.marked ? [target] : [])] } : previous);
