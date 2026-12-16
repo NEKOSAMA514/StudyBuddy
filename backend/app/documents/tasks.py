@@ -72,7 +72,7 @@ class DocumentAnalyses:
 
     # 预分配编号和相同活动配置都可复用，数据库提交后再加入共享队列。
     def create(self, identifier, value, *, task_id=None, settings=None):
-        with self.worker.lock, self.sessions.begin() as session:
+        with self.worker.dispatch_after_commit("document") as remember, self.sessions.begin() as session:
             if task_id and (existing := session.get(DocumentTask, task_id)):
                 if existing.document_id != identifier:
                     raise AppError("invalid_document", "笔记任务与资料不一致。")
@@ -100,7 +100,7 @@ class DocumentAnalyses:
             session.flush()
             in_session(session, task, getattr(self.worker, "diagnostics", None))
             task_id = task.id
-        self.worker.submit("document", task_id, task.attempts)
+            remember(task)
         return {"task_id": task_id, "status": "queued", "reused": False}
 
     def status(self, identifier):
@@ -109,7 +109,7 @@ class DocumentAnalyses:
 
     # 恢复前检查原材料与执行快照，继续和重试更新入队时间并排到队尾。
     def control(self, identifier, action):
-        with self.worker.lock, self.sessions.begin() as session:
+        with self.worker.dispatch_after_commit("document") as remember, self.sessions.begin() as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             task = get_task(session, identifier)
             if task.status not in TASK_CONTROL_STATUSES[action]:
@@ -129,8 +129,5 @@ class DocumentAnalyses:
             in_session(session, task, getattr(self.worker, "diagnostics", None),
                        **({"message": "继续处理，排队中" if action == "resume" else "重试任务，排队中"} if action != "stop" else {}))
             result = {"task_id": task.id, "status": task.status}
-        if action == "stop":
-            self.worker.cancel("document", identifier)
-        else:
-            self.worker.submit("document", identifier, task.attempts)
+            remember(task)
         return result
