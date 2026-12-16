@@ -1,10 +1,10 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
-const samplePath = process.env.E2E_VIDEO_PATH!;
-const payload = (name: string) => ({ name, mimeType: "video/mp4", buffer: Buffer.concat([readFileSync(samplePath), Buffer.from(name)]) });
-async function save(request: APIRequestContext, name: string) {
-  const response = await request.post("/api/v1/videos", { multipart: { file: payload(name) } });
+const payload = (name: string, samplePath = process.env.E2E_VIDEO_PATH!) => ({ name, mimeType: "video/mp4", buffer: Buffer.concat([readFileSync(samplePath), Buffer.from(name)]) });
+async function save(request: APIRequestContext, name: string, samplePath?: string) {
+  const response = await request.post("/api/v1/videos", { multipart: { file: payload(name, samplePath) } });
   expect(response.status()).toBe(201);
   return response.json();
 }
@@ -15,7 +15,8 @@ test.beforeAll(async ({ request }) => {
 });
 
 test("详情保留重新选择文件，取消不影响笔记，选新文件仅保存", async ({ page, request }) => {
-  const video = await save(request, `原文件-${Date.now()}.mp4`);
+  // 预置已完成的笔记只需短片，避免长样片在模拟 OCR 延时上耗尽等待时间。
+  const video = await save(request, `原文件-${Date.now()}.mp4`, join(process.env.E2E_MEDIA_DIR!, "sample-vp9.mp4"));
   const { task_id } = await (await request.post(`/api/v1/videos/${video.id}/analyses`)).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/tasks/${task_id}`)).json()).status, { timeout: 45000 }).toBe("succeeded");
   const analyses: string[] = [];
