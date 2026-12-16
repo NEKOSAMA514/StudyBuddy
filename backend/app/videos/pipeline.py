@@ -512,9 +512,8 @@ class Pipeline:
             finish_timings()
             try:
                 with self.sessions.begin() as session:
-                    current = session.get(Task, task_id)
-                    if current and current.attempts == task.attempts:
-                        current.timings = dict(timings)
+                    session.execute(sql_update(Task).where(Task.id == task_id, Task.attempts == task.attempts)
+                                    .values(timings=dict(timings)))
             except Exception as exc:
                 self.diagnostics.record("task_timings_save_failed", "执行耗时保存失败，保留任务原有状态和退出原因。", exc, task_id=task_id)
             self.shutdown = None

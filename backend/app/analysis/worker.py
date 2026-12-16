@@ -43,7 +43,7 @@ def claim_task(sessions, table, task_id, attempt, shutdown, diagnostics, check_g
                 session.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 task = session.get(table, task_id)
                 reading = False
-                if not task or task.status != "queued" or attempt is not None and task.attempts != attempt:
+                if not task or task.status != "queued" or (attempt is not None and task.attempts != attempt):
                     return None
                 if shutdown is not None and shutdown.is_set():
                     return None
@@ -102,8 +102,8 @@ class Worker:
                     in_session(session, task, self.diagnostics)
                 for task in session.scalars(select(table).where(table.status == "running")):
                     task.status = "interrupted"
-                    task.error = {"code": "interrupted", "message": pipeline.recovery_message}
-                    task.error = {**task.error, **pipeline.diagnostics.record("interrupted", "服务重启，任务已中断。", task_id=task.id, stage=task.stage)}
+                    task.error = self.diagnostics.record("interrupted", pipeline.recovery_message, task_id=task.id,
+                                                         stage=task.stage.split(":")[0], reason="service_restarted")
                     task.updated_at = now()
                     in_session(session, task, self.diagnostics)
                 queued.extend((t.updated_at, kind, t.id, t.attempts) for t in session.scalars(select(table).where(table.status == "queued")))
@@ -151,7 +151,7 @@ class Worker:
                 self._save_failure(item, reference)
             except Exception:
                 logger.warning("task=%s failure_save_pending error_id=%s", item[1], reference["error_id"])
-                break
+                continue
             del self._failures[item]
 
     # 串行执行仍处于排队状态的任务，并定期补清成功任务的检查点。
