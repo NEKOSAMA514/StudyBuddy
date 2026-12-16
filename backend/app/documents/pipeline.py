@@ -178,9 +178,9 @@ class DocumentPipeline:
             timings["total"] = round(time.monotonic() - start, 3)
             try:
                 with self.sessions.begin() as session:
-                    task = session.get(DocumentTask, identifier)
-                    if task and task.attempts == attempt:
-                        task.timings = dict(timings)
+                    session.execute(update(DocumentTask).where(DocumentTask.id == identifier,
+                                                               DocumentTask.attempts == attempt)
+                                    .values(timings=dict(timings)))
             except Exception as exc:
                 self.diagnostics.record("task_timings_save_failed", "执行耗时保存失败，保留任务原有状态和退出原因。", exc, task_id=identifier)
             self.shutdown = None
