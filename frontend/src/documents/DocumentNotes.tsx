@@ -25,7 +25,7 @@ export function DocumentNotes({ reader, result, reading, versionReading, task, v
   const mindMap = useNoteMindMap("document", result?.complete && task?.status === "succeeded" ? task.id : undefined);
   const mindMapView = <NoteMindMap map={mindMap} title={result?.title || ""} />;
   return <NotesPanel reader={reader} id="document-notes" title="文档笔记" notesRef={root} style={result?.note_style}
-    navigation={chapters.length > 0 ? <ChapterNavigator chapters={chapters.map(c => ({ ...c, source_label: c.source_labels.join("；") }))}
+    navigation={chapters.length > 0 ? <ChapterNavigator mapAction={mindMap.unavailable ? undefined : mindMap.actions[0]} chapters={chapters.map(c => ({ ...c, source_label: c.source_labels.join("；") }))}
       notesRef={root} anchorPrefix="document-note" /> : undefined}
     downloads={result && task ? { txt: apiUrl(`/document-analyses/${task.id}/notes?format=txt`),
       md: apiUrl(`/document-analyses/${task.id}/notes?format=md`) } : undefined}

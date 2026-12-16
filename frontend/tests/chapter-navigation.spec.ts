@@ -376,3 +376,32 @@ test("依据和字幕在右侧定位，不挤压正文，生成视图可以返�
   await expect(page.locator(".reader-paper")).toBeVisible();
   await expect(page.locator("#generation-progress")).not.toBeVisible();
 });
+
+test("折叠后用数字轨道定位、返回刚才并快捷切换版本", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 871 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await workspace(page, 16);
+  await scrollTo(page, "#note-block-C3");
+  const y = await page.evaluate(() => window.scrollY);
+  await page.getByRole("button", { name: "折叠侧边栏" }).click();
+  const rail = page.getByRole("navigation", { name: "章节速览" });
+  await expect(rail.getByRole("button")).toHaveCount(16);
+  const entry = rail.getByRole("button", { name: "第 6 章：章节6" });
+  await entry.click();
+  await expect(page.locator("#note-block-C6")).toBeFocused();
+  await expect(entry).toHaveAttribute("aria-current", "location");
+  await expect(page.locator(".reader-position")).toHaveText("第 6 章 · 章节6");
+  await page.getByRole("button", { name: "回到刚才" }).click();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(y, 0);
+  await page.getByRole("button", { name: "上一版", exact: true }).click();
+  await expect(rail.getByRole("button")).toHaveCount(3);
+  await expect(rail.getByRole("button", { name: /旧章1/ })).toBeVisible();
+  await page.getByRole("button", { name: "最新版", exact: true }).click();
+  await expect(rail.getByRole("button")).toHaveCount(16);
+  for (const width of [980, 887, 701, 375, 320]) {
+    await page.setViewportSize({ width, height: 790 });
+    expect(await page.locator(".topbar").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(page.getByRole("button", { name: "重新生成笔记", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "版本与导出" })).toBeVisible();
+  }
+});

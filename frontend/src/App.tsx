@@ -48,6 +48,7 @@ export function App() {
   // 这里只组合全局禁用范围；具体操作与防重复提交仍归各功能模块。
   const [detailBusy, setDetailBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [deskFile, setDeskFile] = useState<string>();
   const activeFileId = route.mode === "summary" ? route.fileId : undefined;
   // 下载建任务后的回执只在应用层短期交接，详情接管或离开目标页后清除。
   const [handoff, setHandoff] = useState<{ id: string; receipt: Pick<TaskReceipt, "task_id"> } | null>(null);
@@ -60,8 +61,14 @@ export function App() {
     fileId?: string,
   ) {
     setSidebarOpen(false);
+    setDeskFile(route.mode === "home" && mode === "summary" ? fileId : undefined);
     navigation.navigate(mode, fileId);
     window.scrollTo(0, 0);
+  }
+  const fromDesk = !!activeFileId && deskFile === activeFileId;
+  function backToList() {
+    if (route.target) location.hash = noteCenterLink(route.target.returnTo);
+    else navigate(fromDesk ? "home" : "summary");
   }
   const files = useFiles({
     health,
@@ -141,7 +148,9 @@ export function App() {
           setSidebarOpen(false);
         }}
       />
-      <ReaderContext.Provider value={{ rail, toolbar, filename: selectedFile?.filename || "", closeSidebar: () => setSidebarOpen(false) }}>
+      <ReaderContext.Provider value={{ rail, toolbar, fileId: activeFileId || "", filename: selectedFile?.filename || "",
+        backLabel: route.target ? route.target.returnTo.view === "marks" ? "我的重点" : "搜索结果" : fromDesk ? "工作台" : "资料库",
+        closeSidebar: () => setSidebarOpen(false) }}>
       <main>
         <header className="topbar">
           <div className="topbar-left">
@@ -206,7 +215,7 @@ export function App() {
           </section>
         ) : selectedFile.kind === "document" ? (
             <>
-          <DocumentDetail key={selectedFile.id} document={selectedFile} target={route.target} onBack={() => navigate("summary")} onError={onError}
+          <DocumentDetail key={selectedFile.id} document={selectedFile} target={route.target} onBack={backToList} onError={onError}
             receipt={handoff?.id === selectedFile.id ? handoff.receipt : undefined} onTaken={taken}
             processDocument={files.processDocument} processing={files.busy} processingStage={files.importStage} processingError={files.importError}
               extractionReconnecting={files.extractionReconnecting}
@@ -223,7 +232,7 @@ export function App() {
             blocked={files.busy || downloadBusy}
             uploadPercent={files.uploadPercent}
             onUpload={files.upload}
-            onBack={() => navigate("summary")}
+            onBack={backToList}
             onTaskChanged={files.taskChanged}
             refresh={files.refresh}
             onError={onError}

@@ -57,6 +57,13 @@ export function NotesPanel({ id, title, notesRef, style, reader, navigation, dow
   reading: ReadState; children: ReactNode;
 }) {
   const preferences = useReadingPreferences();
+  const shortcuts = reader && versions.previousId && versions.latestId && (
+    <div className="reader-versions" role="group" aria-label="切换笔记版本">
+      {([[versions.previousId, "上一版"], [versions.latestId, "最新版"]] as const).map(([id, label]) =>
+        <button key={id} type="button" aria-pressed={id === versions.selectedId}
+          onClick={() => versions.select(id)}>{label}</button>)}
+    </div>
+  );
   const controls = <>
     <div className="panel-header">
       <div className="notes-heading"><h2>{title}</h2>{!reader && !!actions?.length && <NoteActions actions={actions} />}</div>
@@ -79,7 +86,7 @@ export function NotesPanel({ id, title, notesRef, style, reader, navigation, dow
   return <section ref={notesRef} style={reader ? preferences.style : undefined} id={id} tabIndex={-1} data-note-style={style}
     className={reader ? "panel summary-panel reader-paper" : "panel summary-panel"}>
     {navigation}
-    {reader ? <ReaderToolbar {...reader} settings={preferences.settings} menu={controls} /> : controls}
+    {reader ? <ReaderToolbar {...reader} shortcuts={shortcuts} settings={preferences.settings} menu={controls} /> : controls}
     {versions.loading && <p className="reader-state" role="status">正在读取版本列表…</p>}
     {versions.error && <div className="reader-state" role="status"><span>{versions.error}</span>
       <button type="button" className="secondary" onClick={versions.retry}>重新读取版本列表</button></div>}

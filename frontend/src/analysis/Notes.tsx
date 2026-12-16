@@ -104,7 +104,7 @@ export function Notes({
   }
   return (
     <NotesPanel reader={reader} id="video-notes" title="视频笔记" notesRef={notesRef} style={result?.note_style}
-      navigation={headings.length > 0 ? <ChapterNavigator chapters={headings} notesRef={notesRef} /> : undefined}
+      navigation={headings.length > 0 ? <ChapterNavigator mapAction={mindMap.unavailable ? undefined : mindMap.actions[0]} chapters={headings} notesRef={notesRef} /> : undefined}
       downloads={result && task ? { txt: notesUrl(task.id), md: notesUrl(task.id, "md") } : undefined}
       versions={{ ...versionReading, visible: hasVersions, selectedId: task?.id, latestId: latestVersionId,
         previousId: previousVersionId, select: onVersionChange, returnToGeneration: onReturnToGeneration }} reading={reading}>

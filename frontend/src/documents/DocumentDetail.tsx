@@ -1,3 +1,4 @@
+import { Icon } from "../Icon";
 import { ReaderAside } from "../notes/ReaderTools";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { DocumentFile, DocumentTask, DocumentNotesResult, TaskReceipt } from "../types";
@@ -173,8 +174,15 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
       </div>
     </section>
     </>}
-    <DocumentNotes reader={inReader ? { onBack, tools: <button type="button" aria-pressed={expanded}
-      onClick={() => setExpanded(!expanded)}>原文</button> } : undefined} key={`document/${document.id}/${versions.task?.id || "empty"}`} result={result} reading={reading} versionReading={versions} task={versions.task} versions={versions.versions}
+    <DocumentNotes reader={inReader ? { onBack, tools: <>
+      <button type="button" className="reader-source" aria-pressed={expanded} aria-label="原文" title="查看原文"
+        onClick={() => setExpanded(!expanded)}><Icon name="file-text" /><span>原文</span></button>
+      {(!current || terminal.has(current.status)) && !extracting && <button type="button" className="reader-regenerate"
+        aria-label="重新生成笔记" title="重新生成笔记" onClick={() => setSetup(true)}
+        disabled={analysis.busy || analysis.missing || processing || !document.character_count}>
+        <Icon name="restart" /><span>重新生成</span>
+      </button>}
+    </> } : undefined} key={`document/${document.id}/${versions.task?.id || "empty"}`} result={result} reading={reading} versionReading={versions} task={versions.task} versions={versions.versions}
       select={versions.select} returnToGeneration={returnToGeneration} jump={reader.jumpSource} />
     {!pending && (inReader ? expanded && <ReaderAside title="提取内容" onClose={() => setExpanded(false)}>
       {sourcePanel}
@@ -182,6 +190,10 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
     {setup && (pending ? <DocumentImportDialog filename={document.filename} format={document.format} busy={processing} stage={processingStage} error={processingError}
       onClose={() => setSetup(false)} onError={onError} onStart={selection => processDocument(document, selection)} />
       : <DocumentSetupDialog id={document.id} busy={analysis.busy} onClose={() => setSetup(false)} onError={onError}
-        onStart={(profile, style) => analysis.operate("start", profile, style)} />)}
+        onStart={async (profile, style) => {
+            const accepted = await analysis.operate("start", profile, style);
+            if (inReader && accepted) returnToGeneration();
+            return accepted;
+          }} />)}
   </div>;
 }
