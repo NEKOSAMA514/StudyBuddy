@@ -32,14 +32,20 @@ def _query_fields(parsed):
             for name, _, value in [part.partition("=")]]
 
 
-def partner_device_value(url):
-    parsed = _https_url(url)
-    if parsed is None or parsed.hostname != BILI_AKAMAI_MEDIA_HOST:
-        return None
+def is_bili_media_host(host):
+    return any(host == suffix or host.endswith("." + suffix) for suffix in ("bilivideo.com", "bilivideo.cn"))
+
+
+def _device_value(parsed):
     fields = [(key, value) for key, value in _query_fields(parsed) if key.strip().casefold() in _DEVICE_FIELDS]
     if len(fields) == 1 and fields[0][0] == "buvid" and fields[0][1]:
         return fields[0][1]
     return None
+
+
+def partner_device_value(url):
+    parsed = _https_url(url)
+    return _device_value(parsed) if parsed is not None and parsed.hostname == BILI_AKAMAI_MEDIA_HOST else None
 
 
 def is_direct_https_format(info):
@@ -50,9 +56,24 @@ def is_direct_https_format(info):
 
 def partner_device_targets(info):
     formats = info.get("formats") if isinstance(info, dict) else None
-    return {fmt["url"]: device for fmt in (formats if isinstance(formats, list) else [])
-            if isinstance(fmt, dict) and is_direct_https_format(fmt)
-            and (device := partner_device_value(fmt["url"])) is not None}
+    if not isinstance(formats, list):
+        return {}
+    targets, first_party = {}, {}
+    for fmt in formats:
+        if not isinstance(fmt, dict) or not is_direct_https_format(fmt):
+            continue
+        url = fmt["url"]
+        parsed = _https_url(url)
+        device = _device_value(parsed)
+        if device and parsed.hostname == BILI_AKAMAI_MEDIA_HOST:
+            targets[url] = device
+        elif device and is_bili_media_host(parsed.hostname):
+            first_party[url] = device
+    # A partner candidate protects the entire job, even when both selected tracks
+    # are first-party. Bind only original URLs from this snapshot to the same device.
+    devices = set(targets.values())
+    targets.update((url, device) for url, device in first_party.items() if device in devices)
+    return targets
 
 
 class PartnerScope:

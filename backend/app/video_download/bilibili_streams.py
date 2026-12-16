@@ -8,12 +8,14 @@ from urllib.parse import parse_qs, unquote, unquote_plus, urlsplit, urlunsplit
 if __package__:
     from .bilibili import _view_pool, download_cookie_snapshot
     from .bilibili_client import COOKIE_NAMES, MAX_BYTES
-    from .partner_device_download import BILI_AKAMAI_MEDIA_HOST, is_direct_https_format, partner_device_value
+    from .partner_device_download import (BILI_AKAMAI_MEDIA_HOST, is_bili_media_host, is_direct_https_format,
+                                          partner_device_value)
     from .failure_details import transport_failure
 else:
     from bilibili import _view_pool, download_cookie_snapshot
     from bilibili_client import COOKIE_NAMES, MAX_BYTES
-    from partner_device_download import BILI_AKAMAI_MEDIA_HOST, is_direct_https_format, partner_device_value
+    from partner_device_download import (BILI_AKAMAI_MEDIA_HOST, is_bili_media_host, is_direct_https_format,
+                                         partner_device_value)
     from failure_details import transport_failure
 
 
@@ -84,8 +86,7 @@ def sanitize_info(info, cookies=None, *, for_download=False, _scoped_bili_source
             except ValueError:
                 return ""
             # 只在已知签发域保留现有非认证标识例外；不扩大到共享 CDN。
-            allow_media_ids = media_url and any(
-                host == suffix or host.endswith("." + suffix) for suffix in ("bilivideo.com", "bilivideo.cn"))
+            allow_media_ids = media_url and is_bili_media_host(host)
             partner_media = media_url and host == BILI_AKAMAI_MEDIA_HOST
             allow_partner_uid = partner_media and _scoped_bili_source
             # 设备例外只能落在下载入口会强制无重定向的直连 formats[].url。
