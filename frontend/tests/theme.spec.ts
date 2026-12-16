@@ -183,8 +183,9 @@ for (const theme of ["light", "dark"] as const) {
       await expect(firstTitle).toHaveCSS("font-size", "13px");
       await expect(firstTitle).toHaveCSS("font-weight", "500");
       await expect(first.locator("small")).toHaveCSS("font-size", "12px");
-      await expect(tableTitle).toHaveCSS("font-size", "14px");
-      await expect(tableTitle).toHaveCSS("font-weight", "500");
+      await expect(tableTitle).toHaveCSS("font-size", width === 375 ? "15px" : "16px");
+      await expect(tableTitle).toHaveCSS("font-weight", "600");
+      await expect(tableTitle).toHaveAttribute("title", names[0]);
       const sidebarWidth = await sidebar.evaluate(element => element.clientWidth);
       const singleLineHeight = await firstTitle.evaluate(element => element.clientHeight);
       expect(await firstTitle.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
@@ -410,4 +411,37 @@ test("切换不重新加载播放器或改变播放位置与下载表单", async
   expect(await player.evaluate(element => element === (window as any).originalThemePlayer)).toBe(true);
   expect(await player.evaluate(element => (element as HTMLVideoElement).currentTime)).toBeCloseTo(position, 1);
   await expect(page).toHaveURL(/#summary\/theme-video$/);
+});
+
+test("白纸、暖纸和夜读持久化，搜索、链接和设置保留单圈焦点", async ({ page }) => {
+  await page.goto("/");
+  for (const [key, label] of [["white", "白纸"], ["dark", "夜读"], ["light", "暖纸"]]) {
+    await page.getByRole("button", { name: /显示主题/ }).click();
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", key);
+    for (const selector of [".desk-field", ".video-link-field"]) {
+      const wrapper = page.locator(selector);
+      await wrapper.locator("input").focus();
+      await expect(wrapper).toHaveCSS("box-shadow", /inset/);
+      await expect(wrapper.locator("input")).toHaveCSS("box-shadow", "none");
+      await expect(wrapper.locator("input")).toHaveCSS("outline-style", "none");
+    }
+    await openSettings(page);
+    await page.getByRole("tab", { name: "API设置" }).press("ArrowUp");
+    await expect(page.getByRole("tab", { name: "笔记风格" })).toBeFocused();
+    const prompt = page.getByLabel("笔记补充要求（选填）");
+    await prompt.focus();
+    await expect(prompt).toHaveCSS("box-shadow", /inset/);
+    await expect(prompt).toHaveCSS("outline-style", "none");
+    for (const width of [320, 375, 700, 701, 887, 1280]) {
+      await page.setViewportSize({ width, height: 780 });
+      const panel = page.getByRole("tabpanel");
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await expect(page.getByRole("button", { name: "关闭设置" })).toBeInViewport();
+      await expect(page.getByRole("radio", { name: "详尽" })).toBeVisible();
+    }
+    await page.getByRole("button", { name: "取消", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
 });
