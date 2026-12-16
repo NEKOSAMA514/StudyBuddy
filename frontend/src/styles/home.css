@@ -211,6 +211,9 @@
   background: var(--binding);
   opacity: .55;
 }
+.file-cover.image-cover { border: 0; background: var(--surface-muted); }
+.file-cover.image-cover::after { content: none; }
+.file-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .file-cover span {
   display: flex;
   align-items: center;

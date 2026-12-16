@@ -10,7 +10,7 @@ import time
 import uuid
 from ..errors import AppError
 from ..util.json_io import atomic_json
-from .metadata import parse_video
+from .metadata import parse_video, source_and_thumbnail
 from .download import download_video
 from .urls import video_url
 from .bilibili import is_bilibili
@@ -30,12 +30,21 @@ class VideoDownloads:
         self.thread = None
         self.current = None
         self.locations = {}
+        self._saved_covers = {}
         for path in self.directory.glob("*/task.json"):
             try:
                 value = json.loads(path.read_text(encoding="utf-8"))
                 if not re.fullmatch(r"[0-9a-f]{32}", value["id"]) or path.parent.resolve().parent != self.directory:
                     raise ValueError("下载任务编号无效")
                 self.locations[value["id"]] = path.parent
+                if value["status"] == "succeeded":
+                    # 复用启动时已读的记录，让旧资料也能取到封面，不回写视频或下载任务。
+                    origin, thumbnail = source_and_thumbnail(value)
+                    if thumbnail:
+                        key = json.dumps(origin, sort_keys=True)
+                        date = value.get("created_at")
+                        candidate = (date if isinstance(date, str) else "", thumbnail)
+                        self._saved_covers[key] = max(candidate, self._saved_covers.get(key, candidate))
                 if value["status"] == "running":
                     value.update(status="interrupted", stage="interrupted", progress=None, path=None,
                                  error=diagnostics.record("download_interrupted", "下载因服务重启而中断，请重新下载。"))
@@ -43,6 +52,11 @@ class VideoDownloads:
                     self._save(value)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 diagnostics.record("video_download_failed", "下载任务状态无法读取。", exc, task=path.parent.name)
+
+    def saved_thumbnail(self, origin):
+        # 精确匹配完整来源（包括分 P 和 cid），不能仅用文件名或视频号关联。
+        match = self._saved_covers.get(json.dumps(origin, sort_keys=True))
+        return match[1] if match else None
 
     def _save(self, value):
         path = self.locations[value["id"]] / "task.json"

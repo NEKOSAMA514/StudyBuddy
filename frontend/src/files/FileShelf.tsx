@@ -55,7 +55,7 @@ export function FileShelf({ files, busy, loading, error, onOpen, onAction }: {
         return <tr key={file.id}>
           <td>
             <div className="shelf-entry">
-              <FileCover id={file.id} name={file.filename} video={file.kind !== "document"} />
+              <FileCover file={file} />
               <div>
                 <button type="button" className="file-name" title={file.filename} disabled={busy} onClick={open}>
                   {file.pinned && <span className="file-pin">置顶</span>}{file.filename}

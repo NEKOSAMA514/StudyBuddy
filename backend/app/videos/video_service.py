@@ -10,10 +10,10 @@ from ..util.file_ingest import save_stream
 from .video_reader import VIDEO_EXTENSIONS, probe, source_path, direct_playback
 from ..records import get_video
 from ..note_marks import clear_marks
+from ..note_versions import add_note_titles
 from .serialization import public
 from .task_rules import active_task_query
-from ..video_download.subtitles import youtube_source
-
+from ..video_download.metadata import source_and_thumbnail
 
 
 # 管理视频上传、去重和文件操作，目录与任务状态在共享锁内协调。
@@ -34,7 +34,14 @@ class VideoService:
                 task = session.scalar(select(Task).where(Task.video_id == video.id)
                                       .order_by(case((Task.status.in_(ACTIVE_TASK_STATUSES), 0), else_=1),
                                                 Task.updated_at.desc(), Task.id.desc()).limit(1))
-                result.append({**public(video), "latest_task": public(task) if task else None})
+                item = {**public(video), "latest_task": public(task) if task else None}
+                media = item["media_info"] or {}
+                if media.get("source") and not media.get("thumbnail"):
+                    thumbnail = self.video_downloads.saved_thumbnail(media["source"])
+                    if thumbnail:
+                        item["media_info"] = {**media, "thumbnail": thumbnail}
+                result.append(item)
+            add_note_titles(session, "video", result)
             result.sort(key=lambda video: (video["pinned"], video["latest_task"]["created_at"]
                                           if video["latest_task"] else video["created_at"]), reverse=True)
             return result
@@ -127,11 +134,16 @@ class VideoService:
         # 复用本地保存、媒体校验与去重；无需浏览器重新上传成品。
         with source.open("rb") as file:
             result = self.register_video(file, source.name)
-        origin = (task.get("metadata") or {}).get("source") or youtube_source(task.get("url", ""))
+        origin, thumbnail = source_and_thumbnail(task)
         if origin:
             with self.sessions.begin() as session:
                 video = get_video(session, result["id"])
-                video.media_info = {**(video.media_info or {}), "source": origin}
+                media = dict(video.media_info or {})
+                if media.get("source") != origin:
+                    media.pop("thumbnail", None)
+                if thumbnail:
+                    media["thumbnail"] = thumbnail
+                video.media_info = {**media, "source": origin}
                 session.flush()
                 result = {**public(video), "reused": result["reused"]}
         return result

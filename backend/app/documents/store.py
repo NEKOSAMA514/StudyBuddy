@@ -9,6 +9,7 @@ from sqlalchemy import select
 from ..db import Document, DocumentTask, ACTIVE_TASK_STATUSES
 from ..errors import AppError
 from ..note_marks import clear_marks
+from ..note_versions import add_note_titles
 from ..util.file_ingest import save_stream
 from ..util.file_contracts import FileEdit
 from .extraction import DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES, document_io_error, extract
@@ -44,8 +45,10 @@ class DocumentStore:
 
     def list(self):
         with self.sessions() as session:
-            return [{**public_document(row), "latest_task": latest_task(session, row.id)}
-                    for row in session.scalars(select(Document).order_by(Document.created_at.desc()))]
+            files = [{**public_document(row), "latest_task": latest_task(session, row.id)}
+                     for row in session.scalars(select(Document).order_by(Document.created_at.desc()))]
+            add_note_titles(session, "document", files)
+            return files
 
     # 先保存原件并查重，耗时提取放在短锁外，登记失败时清理本次目录。
     def upload(self, stream, filename, ocr_option=None, defer_extraction=False, *, _settings=None, _content=None, _identity=None, check_stop=None):

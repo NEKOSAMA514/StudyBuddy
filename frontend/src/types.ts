@@ -125,7 +125,8 @@ export type Video = {
   size_bytes: number;
   created_at: string;
   pinned?: boolean;
-  media_info?: { container?: string | null } | null;
+  note_title?: string | null;
+  media_info?: { container?: string | null; thumbnail?: string | null } | null;
   latest_task?: Task | null;
 };
 export type Evidence = {
@@ -176,6 +177,7 @@ export type DocumentFile = {
   unit_count: number;
   character_count: number;
   warnings: string[];
+  note_title?: string | null;
   latest_task?: DocumentTask | null;
 };
 export type LibraryFile = Video | DocumentFile;

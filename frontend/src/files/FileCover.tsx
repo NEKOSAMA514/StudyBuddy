@@ -1,7 +1,8 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
+import type { LibraryFile, Video } from "../types";
 import { Icon } from "../Icon";
 
-// 按原稿的自定义资料封面规则稳定选色；文件名不用于地址，也不额外加载正文或媒体。
+// 没有可用平台封面时，保留按资料编号选色的文字封面。
 const covers = [
   ["#efddb5", "#694526", "#b27a39"],
   ["#d2e3db", "#204c43", "#508570"],
@@ -11,13 +12,25 @@ const covers = [
   ["#e6e3ba", "#424d2d", "#778151"],
 ];
 
-export function FileCover({ id, name, video }: { id: string; name: string; video: boolean }) {
+type CoverFile = Pick<LibraryFile, "id" | "filename" | "kind" | "note_title"> & Pick<Video, "media_info">;
+
+export function FileCover({ file, noteTitle = file.note_title }: { file: CoverFile; noteTitle?: string | null }) {
+  const { id, filename: name } = file;
+  const video = file.kind !== "document";
+  const thumbnail = video ? file.media_info?.thumbnail : null;
+  const [failed, setFailed] = useState<string>();
+  if (thumbnail && thumbnail !== failed) {
+    return <span aria-hidden="true" className="file-cover image-cover">
+      <img key={thumbnail} src={thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(thumbnail)} />
+    </span>;
+  }
   const hash = Array.from(id).reduce((n, c) => Math.imul(n ^ c.codePointAt(0)!, 16777619) >>> 0, 2166136261);
   const [background, color, binding] = covers[hash % covers.length];
   const extension = name.match(/\.([a-z0-9]{1,8})$/i)?.[1];
-  return <span aria-hidden="true" className="file-cover"
+  const title = noteTitle?.trim() || (extension ? name.slice(0, -extension.length - 1) : name);
+  return <span aria-hidden="true" className="file-cover" title={title}
     style={{ background, color, "--binding": binding } as CSSProperties}>
     <span>{video && <Icon name="film" />}{extension?.toUpperCase() || (video ? "视频" : "文档")}</span>
-    <strong>{extension ? name.slice(0, -extension.length - 1) : name}</strong>
+    <strong>{title}</strong>
   </span>;
 }
