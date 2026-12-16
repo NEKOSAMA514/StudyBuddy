@@ -114,7 +114,7 @@ export function Sidebar({
         <a className="settings-link" href="#settings" aria-label="设置">
           <Icon name="gear" /> 设置
         </a>
-        <span className="dot" /> 本机工作台
+        <span><span className="dot" /> 本机工作台</span>
       </div>
     </aside>
   );

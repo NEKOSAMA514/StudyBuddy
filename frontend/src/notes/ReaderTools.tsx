@@ -1,12 +1,15 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent, type CSSProperties } from "react";
+import { Icon } from "../Icon";
 import { createPortal } from "react-dom";
 
 export const ReaderContext = createContext<{
   rail: HTMLDivElement | null;
   toolbar: HTMLDivElement | null;
+  fileId: string;
   filename: string;
+  backLabel: string;
   closeSidebar: () => void;
-}>({ rail: null, toolbar: null, filename: "", closeSidebar: () => {} });
+}>({ rail: null, toolbar: null, fileId: "", filename: "", backLabel: "资料库", closeSidebar: () => {} });
 
 export const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max));
 
@@ -47,7 +50,7 @@ export function PanelResize({ side }: { side: "left" | "right" }) {
   const left = side === "left";
   const min = left ? 250 : 320;
   const max = left ? 460 : 800;
-  const [width, setWidth] = usePreference(side, left ? 300 : 440, min, max);
+  const [width, setWidth] = usePreference(side, left ? 256 : 440, min, max);
   const handle = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const container = handle.current?.closest<HTMLElement>(left ? ".shell" : ".reader-aside");
@@ -98,18 +101,21 @@ export function useReadingPreferences() {
   return { style, settings };
 }
 
-export function ReaderToolbar({ tools, menu, settings, onBack }: {
-  tools: ReactNode; menu: ReactNode; settings: ReactNode; onBack: () => void;
+export function ReaderToolbar({ tools, shortcuts, menu, settings, onBack }: {
+  tools: ReactNode; shortcuts: ReactNode; menu: ReactNode; settings: ReactNode; onBack: () => void;
 }) {
-  const { toolbar, filename } = useContext(ReaderContext);
+  const { toolbar, filename, backLabel } = useContext(ReaderContext);
   const formatId = useId();
   const menuId = useId();
   if (!toolbar) return null;
   return createPortal(<div className="reader-toolbar">
-    <button type="button" className="detail-back" aria-label="返回" title="返回" onClick={onBack}>←</button>
+    <button type="button" className="detail-back" aria-label="返回" title={"返回" + backLabel} onClick={onBack}>
+      <Icon name="back" /><span>{backLabel}</span>
+    </button>
     <span className="reader-filename" title={filename}>{filename}</span>
+    {shortcuts}
     {tools}
-    <button type="button" aria-label="阅读设置" title="阅读设置" popoverTarget={formatId}>Aa</button>
+    <button type="button" className="format-button" aria-label="阅读设置" title="阅读设置" popoverTarget={formatId}>Aa</button>
     <div id={formatId} className="reader-popover reader-settings" popover="auto">
       {settings}
     </div>

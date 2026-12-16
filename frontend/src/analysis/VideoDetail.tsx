@@ -1,3 +1,4 @@
+import { Icon } from "../Icon";
 import { ReaderAside } from "../notes/ReaderTools";
 import { PlayerPanel, useReaderPlayer } from "./PlayerPanel";
 import type { AnalysisSelection } from "../types";
@@ -125,7 +126,10 @@ export function VideoDetail({
     });
   }
   async function start(selection: AnalysisSelection) {
-    if (await analysis.start(selection)) setSetupOpen(false);
+    if (await analysis.start(selection)) {
+      setSetupOpen(false);
+      if (inReader) returnToGeneration();
+    }
   }
   const transcript = <Transcript
     key={readingTask?.id}
@@ -228,9 +232,13 @@ export function VideoDetail({
         </div>
         <Notes
           reader={inReader ? { onBack, tools: <>
-            <button type="button" aria-pressed={mode !== "closed"} onClick={mode === "closed" ? openPlayer : closePlayer}>播放器</button>
+            <button type="button" className="reader-source" aria-label="播放器" title="原视频播放器" aria-pressed={mode !== "closed"}
+              onClick={mode === "closed" ? openPlayer : closePlayer}><Icon name="film" /><span>原视频</span></button>
             {hasTranscript && <button type="button" aria-pressed={source === "transcript"}
               onClick={() => setSource(source === "transcript" ? null : "transcript")}>字幕</button>}
+            {(!task || terminal.has(task.status)) && <button type="button" className="reader-regenerate"
+              aria-label="重新生成笔记" title="重新生成笔记" disabled={busy || analysis.missing}
+              onClick={() => setSetupOpen(true)}><Icon name="restart" /><span>重新生成</span></button>}
           </> } : undefined}
           citationId={source && source !== "transcript" ? source.chapter : null}
           onCitation={id => setSource(id ? { chapter: id } : null)}

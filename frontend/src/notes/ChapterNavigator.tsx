@@ -2,11 +2,27 @@ import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { NoteTimeLocation } from "../types";
 import { clock, noteTimeRanges } from "../util/time";
+import { FileCover } from "../files/FileCover";
+import { Icon } from "../Icon";
 import { PanelResize, ReaderContext } from "./ReaderTools";
 
 type NavigableChapter = NoteTimeLocation & { chapter_id: string; title: string; source_label?: string };
 type Entry = { section: HTMLElement; marked: boolean; headings: { node: HTMLElement; label: string; marked: boolean }[] };
-const tabs = ["文件列表", "章节目录", "重点章节"] as const;
+const tabs = ["章节目录", "重点章节", "文件列表"] as const;
+
+// 只滚动当前显示的导航容器，不打断用户悬停浏览或键盘定位。
+function followHeading(nav: HTMLElement | null) {
+  if (!nav || !nav.clientHeight || nav.matches(":hover, :focus-within")) return;
+  const current = nav.querySelector<HTMLElement>(".current-subheading") || nav.querySelector<HTMLElement>("[aria-current]");
+  if (!current) return;
+  const rect = current.getBoundingClientRect();
+  const box = nav.getBoundingClientRect();
+  if (rect.top < box.top || rect.bottom > box.bottom) nav.scrollTop += rect.top - box.top - box.height / 3;
+}
+
+function chapterLocation(chapter: NavigableChapter) {
+  return chapter.source_label || noteTimeRanges(chapter).map(r => clock(r.start_seconds) + "–" + clock(r.end_seconds)).join("、");
+}
 
 // KaTeX 同时渲染视觉层和无障碍层，侧栏公式只保留一份原文。
 function headingLabel(node: HTMLElement) {
@@ -19,18 +35,22 @@ function headingLabel(node: HTMLElement) {
 }
 
 // 使用已经渲染的 Markdown 标题，避免对公式、代码块和链接再做一次文本解析。
-export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-block" }: {
+export function ChapterNavigator({ chapters, notesRef, mapAction, anchorPrefix = "note-block" }: {
   chapters: NavigableChapter[];
   notesRef: RefObject<HTMLElement | null>;
   anchorPrefix?: string;
+  mapAction?: { label: string; disabled?: boolean; onSelect: () => void };
 }) {
-  const { rail, toolbar, closeSidebar } = useContext(ReaderContext);
+  const { rail, toolbar, closeSidebar, filename, fileId } = useContext(ReaderContext);
   const [tab, setTab] = useState<typeof tabs[number]>("章节目录");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [active, setActive] = useState(0);
   const [sub, setSub] = useState<HTMLElement | null>(null);
   const progress = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLElement>(null);
+  const compact = useRef<HTMLElement>(null);
+  const [inChapters, setInChapters] = useState(false);
+  const [bookmark, setBookmark] = useState<{ y: number; section?: HTMLElement } | null>(null);
 
   useEffect(() => {
     const root = notesRef.current;
@@ -52,6 +72,7 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
       if (bounds.bottom <= window.innerHeight + 2 && bounds.top < 0) index = items.length - 1;
       else while (items[index + 1]?.section.getBoundingClientRect().top <= readingLine) index++;
       setActive(index);
+      setInChapters(!!items.length && items[0].section.getBoundingClientRect().top <= readingLine);
       const headings = items[index]?.headings || [];
       let current = null;
       for (const { node } of headings) {
@@ -88,16 +109,23 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
   }, [notesRef, toolbar]);
 
   useEffect(() => {
-    const nav = scroller.current;
-    const current = nav?.querySelector<HTMLElement>(".current-subheading") || nav?.querySelector<HTMLElement>("[aria-current]");
-    if (!nav || !current || nav.matches(":hover, :focus-within")) return;
-    const rect = current.getBoundingClientRect();
-    const box = nav.getBoundingClientRect();
-    if (rect.top < box.top || rect.bottom > box.bottom) nav.scrollTop += rect.top - box.top - box.height / 3;
-  }, [active, sub, tab]);
+    followHeading(scroller.current);
+    followHeading(compact.current);
+  }, [active, sub, tab, entries]);
+
+  useEffect(() => {
+    const size = new ResizeObserver(() => {
+      followHeading(scroller.current);
+      followHeading(compact.current);
+    });
+    if (scroller.current) size.observe(scroller.current);
+    if (compact.current) size.observe(compact.current);
+    return () => size.disconnect();
+  }, [tab, rail, toolbar]);
 
   function go(node?: HTMLElement) {
     if (!node) return;
+    setBookmark({ y: window.scrollY, section: entries[active]?.section });
     closeSidebar();
     node.tabIndex = -1;
     node.focus({ preventScroll: true });
@@ -105,25 +133,57 @@ export function ChapterNavigator({ chapters, notesRef, anchorPrefix = "note-bloc
   }
   if (!rail) return null;
   const focus = tab === "重点章节";
+  const count = entries.filter(entry => entry.marked).length;
+  const video = anchorPrefix === "note-block";
+  const current = inChapters && chapters[active];
   return <>
-    {toolbar && createPortal(<div className="reader-progress" ref={progress} />, toolbar)}
+    {toolbar && createPortal(<>
+      <div className="reader-progress" ref={progress} />
+      {current && <span className="reader-position" title={current.title}>第 {active + 1} 章 · {current.title}</span>}
+      <nav className="compact-chapters" ref={compact} aria-label="章节速览">
+        {chapters.map((chapter, index) => (
+          <button key={chapter.chapter_id} type="button" aria-current={index === active ? "location" : undefined}
+            title={chapter.title + " " + chapterLocation(chapter)} aria-label={`第 ${index + 1} 章：${chapter.title}`}
+            onClick={() => go(entries[index]?.section)}>
+            {String(index + 1).padStart(2, "0")}
+            {entries[index]?.marked && <span aria-label="重点" />}
+          </button>
+        ))}
+      </nav>
+      {bookmark && <button type="button" className="reader-return" title="回到刚才" aria-label="回到刚才" onClick={() => {
+        bookmark.section?.focus({ preventScroll: true });
+        window.scrollTo({ top: bookmark.y, behavior: "instant" });
+        setBookmark(null);
+      }}><Icon name="back" />回到刚才</button>}
+    </>, toolbar)}
     {createPortal(<>
       <PanelResize side="left" />
+      <div className="reader-cover">
+        <FileCover id={fileId} name={filename} video={video} />
+        <div><strong title={filename}>{filename}</strong><small>{video ? "视频" : "文档"} · {chapters.length} 章</small></div>
+      </div>
       <div className="reader-tabs" role="group" aria-label="侧栏内容">
-        {tabs.map(label => <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}
+        {tabs.map(label => <button key={label} type="button" aria-label={label} title={label}
+          aria-pressed={tab === label} onClick={() => setTab(label)}>
+          {label === "文件列表" ? <Icon name="folder" /> : label === "章节目录" ? "章节" : "重点 " + count}
+        </button>)}
+        {mapAction && <button className="reader-map" type="button" aria-label="导图" title={mapAction.label}
+          disabled={mapAction.disabled} onClick={() => { closeSidebar(); mapAction.onSelect(); }}>
+          <Icon name="network" />导图
+        </button>}
       </div>
       {tab !== "文件列表" && <nav ref={scroller} className="chapter-navigator" aria-label="笔记章节导航">
         {focus && !entries.some(entry => entry.marked) && <p>还没有重点，点击正文中的 ☆ 即可标记。</p>}
         {chapters.map((chapter, index) => {
           const entry = entries[index];
           if (focus && !entry?.marked) return null;
-          const location = chapter.source_label || noteTimeRanges(chapter).map(r => clock(r.start_seconds) + "–" + clock(r.end_seconds)).join("、");
+          const location = chapterLocation(chapter);
           return <div key={chapter.chapter_id}>
             <button className="chapter-mark" data-chapter={chapter.chapter_id} aria-current={index === active ? "location" : undefined}
               aria-label={"跳转到第 " + (index + 1) + " 章：" + chapter.title}
               aria-controls={anchorPrefix + "-" + chapter.chapter_id} onClick={() => go(entry?.section)}>
               <span>{String(index + 1).padStart(2, "0")}</span>
-              <span>{chapter.title}{entry?.marked && " ★"}{location && <small title={location}>{location}</small>}</span>
+              <span>{chapter.title}{entry?.marked && <Icon name="star" />}{location && <small title={location}>{location}</small>}</span>
             </button>
             {entry?.headings.map(({ node, marked, label }, i) => (focus ? marked : index === active) &&
               <button key={i} className={"chapter-subheading" + (node === sub ? " current-subheading" : "")}
