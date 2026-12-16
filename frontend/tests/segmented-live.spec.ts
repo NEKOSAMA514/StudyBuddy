@@ -22,7 +22,8 @@ test("真实分段接口在第二段等待期间即可阅读、下载首段并�
   const { task_id } = await started.json();
   try {
     await page.goto(`/#summary/${video.id}`);
-    await expect(page.locator(".notes-partial")).toContainText("1/2");
+    await expect(page.locator("#video-notes.reader-paper .notes-partial")).toContainText("1/2");
+    await expect(page.locator(".reader-cover")).toBeVisible();
     const task = await (await request.get(`/api/v1/tasks/${task_id}`)).json();
     expect(task.status).toBe("running");
     expect(task.notes_state).toBe("partial");
@@ -36,13 +37,15 @@ test("真实分段接口在第二段等待期间即可阅读、下载首段并�
     await page.locator("#note-block-C1").evaluate((element) => { element.dataset.retained = "yes"; });
     for (const label of ["下载 TXT", "下载 Markdown"]) {
       const pending = page.waitForEvent("download");
-      await page.locator("#video-notes").getByRole("link", { name: label, exact: true }).click();
+      await page.getByRole("button", { name: "版本与导出" }).click();
+      await page.getByRole("link", { name: label, exact: true }).click();
       const download = await pending;
       expect(readFileSync((await download.path())!, "utf-8")).toContain("未完成笔记");
     }
     await page.screenshot({ path: `${process.env.E2E_REPORT_DIR}/segmented-live-${test.info().project.name}.png` });
     await request.post(`/__test__/segmented/${video.id}/release`);
-    await expect(page.locator(".task-panel .status-pill")).toHaveText("已完成");
+    await expect(page.locator(".task-panel")).toHaveCount(0);
+    await expect(page.locator("#video-notes.reader-paper")).toBeVisible();
     await expect(page.locator("#note-block-C2")).toHaveCount(1);
     await expect(page.locator("#note-block-C1")).toHaveAttribute("data-retained", "yes");
     await expect(page.locator("#note-block-C1 .cite-button")).toHaveAttribute("aria-expanded", "true");
@@ -65,7 +68,7 @@ test("普通视频大纲完成即显示导览，停止刷新后保留并在完�
   const preview = "视频介绍 TCP 慢启动与拥塞窗口增长。";
   try {
     await page.goto(`/#summary/${video.id}`);
-    await expect(page.locator(".video-overview")).toHaveText(`材料导览${preview}`);
+    await expect(page.locator("#video-notes.reader-paper .video-overview")).toHaveText(`材料导览${preview}`);
     const task = await (await request.get(`/api/v1/tasks/${task_id}`)).json();
     expect(task.status).toBe("running");
     expect(task.notes_state).toBe("none");
@@ -79,12 +82,14 @@ test("普通视频大纲完成即显示导览，停止刷新后保留并在完�
     await page.getByRole("button", { name: "停止处理", exact: true }).click();
     await expect(page.locator(".task-panel .status-pill")).toHaveText("已停止");
     await page.reload();
+    await expect(page.locator("#video-notes.reader-paper .status-pill")).toHaveText("已停止");
     await expect(page.locator(".video-overview")).toContainText(preview);
     await page.getByRole("button", { name: "继续处理", exact: true }).click();
     await expect(page.locator(".task-panel .status-pill")).toHaveText("处理中");
     await expect(page.locator(".video-overview")).toContainText(preview);
     await request.post(`${endpoint}/release?preview=true`);
-    await expect(page.locator(".task-panel .status-pill")).toHaveText("已完成");
+    await expect(page.locator(".task-panel")).toHaveCount(0);
+    await expect(page.locator("#video-notes.reader-paper")).toBeVisible();
     await expect(page.locator(".video-overview")).toHaveCount(1);
     await expect(page.locator(".video-overview")).toContainText("这是自动化测试返回的总结");
     await expect(page.locator("#note-block-C1")).toHaveCount(1);

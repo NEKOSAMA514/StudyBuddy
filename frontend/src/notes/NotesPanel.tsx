@@ -1,5 +1,5 @@
-import { ReaderToolbar, useReadingPreferences } from "./ReaderTools";
-import { useCallback, useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
+import { ReaderContext, ReaderToolbar, useReadingPreferences } from "./ReaderTools";
+import { useCallback, useContext, useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import type { NoteStyle } from "../types";
 import type { ReadState } from "./useNoteResult";
 
@@ -45,7 +45,7 @@ function NoteActions({ actions }: { actions: NoteAction[] }) {
   </>;
 }
 
-export type ReadingTools = { tools: ReactNode; onBack: () => void };
+export type ReadingTools = { tools: ReactNode; onBack: () => void; generation?: ReactNode };
 
 // 共用笔记标题、下载和版本控件，正文内容仍由视频与文档各自组织。
 export function NotesPanel({ id, title, notesRef, style, reader, navigation, downloads, actions, versions, reading, children }: {
@@ -57,6 +57,7 @@ export function NotesPanel({ id, title, notesRef, style, reader, navigation, dow
   reading: ReadState; children: ReactNode;
 }) {
   const preferences = useReadingPreferences();
+  const { file } = useContext(ReaderContext);
   const shortcuts = reader && versions.previousId && versions.latestId && (
     <div className="reader-versions" role="group" aria-label="切换笔记版本">
       {([[versions.previousId, "上一版"], [versions.latestId, "最新版"]] as const).map(([id, label]) =>
@@ -87,6 +88,10 @@ export function NotesPanel({ id, title, notesRef, style, reader, navigation, dow
     className={reader ? "panel summary-panel reader-paper" : "panel summary-panel"}>
     {navigation}
     {reader ? <ReaderToolbar {...reader} shortcuts={shortcuts} settings={preferences.settings} menu={controls} /> : controls}
+    {reader?.generation && <div className="reader-generation" data-readable={!!downloads || undefined}>
+      {!downloads && <h1 title={file?.filename}>{file?.filename}</h1>}
+      {reader.generation}
+    </div>}
     {versions.loading && <p className="reader-state" role="status">正在读取版本列表…</p>}
     {versions.error && <div className="reader-state" role="status"><span>{versions.error}</span>
       <button type="button" className="secondary" onClick={versions.retry}>重新读取版本列表</button></div>}

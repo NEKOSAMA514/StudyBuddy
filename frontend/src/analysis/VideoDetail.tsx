@@ -64,7 +64,8 @@ export function VideoDetail({
     onTaken,
   });
   const { task } = analysis;
-  const notes = useNoteVersions({ scope: `video/${video.id}`, path: `/videos/${video.id}/analyses`, current: task, timestamp: versionTime, onError,
+  const syncing = !!(receipt || analysis.receipt);
+  const notes = useNoteVersions({ scope: `video/${video.id}`, path: `/videos/${video.id}/analyses`, current: task, preparing: syncing, timestamp: versionTime, onError,
     requestedId: target?.taskId, navigationKey: JSON.stringify(target) });
   const readingTask = notes.task;
   const { result, reading, evidence, availableEvidence, evidenceReading } = useAnalysisContent(
@@ -74,7 +75,7 @@ export function VideoDetail({
   );
   const [source, setSource] = useState<"transcript" | { chapter: string } | null>(null);
   const hasTranscript = !!evidence.length || evidenceReading.loading || !!evidenceReading.error;
-  const inReader = notes.readingCompleted && !analysis.receipt && result?.complete !== false;
+  const { inReader, generating } = notes;
   const [setupOpen, setSetupOpen] = useState(false);
   const targetNotice = useNoteTarget(target, readingTask?.id, result, reading.loading || notes.loading,
     notes.requestedUnavailable, "note-block", "video-notes");
@@ -111,9 +112,9 @@ export function VideoDetail({
     if (task) notes.select(task.id);
     setNoteReturnTarget(null);
     requestAnimationFrame(() => {
-      const target = document.getElementById("video-notes");
-      target?.scrollIntoView({ behavior: "smooth", block: "start" });
-      target?.focus({ preventScroll: true });
+      const panel = document.getElementById("video-notes");
+      (panel?.querySelector(".notes-partial, .overview") || panel)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      panel?.focus({ preventScroll: true });
     });
   }
   function returnToGeneration() {
@@ -128,9 +129,24 @@ export function VideoDetail({
   async function start(selection: AnalysisSelection) {
     if (await analysis.start(selection)) {
       setSetupOpen(false);
-      if (inReader) returnToGeneration();
+      setSource(null);
+      notes.followGeneration();
+      window.scrollTo(0, 0);
     }
   }
+  const taskPanel = <TaskPanel compact={inReader}
+    task={syncing ? null : task}
+    health={health}
+    busy={busy || syncing || analysis.missing}
+    syncing={syncing}
+    missing={analysis.missing}
+    retryRead={analysis.retryRead}
+    reconnecting={analysis.reconnecting}
+    onReadNotes={readCurrentNotes}
+    retry={() => void analysis.control("retry")}
+    controlTask={(action) => void analysis.control(action)}
+    onStart={() => setSetupOpen(true)}
+  />;
   const transcript = <Transcript
     key={readingTask?.id}
     reading={evidenceReading}
@@ -151,7 +167,7 @@ export function VideoDetail({
         </div>
       </div>}
       {targetNotice}
-      {!inReader && health && !health.model_configured && (
+      {(!inReader || generating) && health && !health.model_configured && (
         <div className="notice">
           <strong>本地识别已就绪，总结需要配置模型 API。</strong>
           <span>
@@ -216,33 +232,21 @@ export function VideoDetail({
               </div>
             </>}
           </PlayerPanel>
-          {!inReader && <TaskPanel
-            task={analysis.receipt ? null : task}
-            health={health}
-            busy={busy || !!analysis.receipt || analysis.missing}
-            syncing={!!analysis.receipt}
-            missing={analysis.missing}
-            retryRead={analysis.retryRead}
-            reconnecting={analysis.reconnecting}
-            onReadNotes={readCurrentNotes}
-            retry={() => void analysis.control("retry")}
-            controlTask={(action) => void analysis.control(action)}
-            onStart={() => setSetupOpen(true)}
-          />}
+          {!inReader && taskPanel}
         </div>
         <Notes
-          reader={inReader ? { onBack, tools: <>
+          reader={inReader ? { onBack, generation: generating && taskPanel, tools: <>
             <button type="button" className="reader-source" aria-label="播放器" title="原视频播放器" aria-pressed={mode !== "closed"}
               onClick={mode === "closed" ? openPlayer : closePlayer}><Icon name="film" /><span>原视频</span></button>
             {hasTranscript && <button type="button" aria-pressed={source === "transcript"}
               onClick={() => setSource(source === "transcript" ? null : "transcript")}>字幕</button>}
-            {(!task || terminal.has(task.status)) && <button type="button" className="reader-regenerate"
+            {!generating && (!task || terminal.has(task.status)) && <button type="button" className="reader-regenerate"
               aria-label="重新生成笔记" title="重新生成笔记" disabled={busy || analysis.missing}
               onClick={() => setSetupOpen(true)}><Icon name="restart" /><span>重新生成</span></button>}
           </> } : undefined}
           citationId={source && source !== "transcript" ? source.chapter : null}
           onCitation={id => setSource(id ? { chapter: id } : null)}
-          key={`video/${video.id}/${readingTask?.id || "no-task"}`}
+          key={`video/${video.id}/${readingTask?.id || analysis.receipt?.task_id || receipt?.task_id || "no-task"}`}
           reading={reading}
           versionReading={notes}
           evidenceReading={evidenceReading}

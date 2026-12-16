@@ -104,7 +104,7 @@ export function Notes({
   }
   return (
     <NotesPanel reader={reader} id="video-notes" title="视频笔记" notesRef={notesRef} style={result?.note_style}
-      navigation={headings.length > 0 ? <ChapterNavigator
+      navigation={headings.length > 0 || reader?.generation ? <ChapterNavigator
         noteTitle={task?.status === "succeeded" && result?.complete !== false ? result?.title : undefined}
         mapAction={mindMap.unavailable ? undefined : mindMap.actions[0]} chapters={headings} notesRef={notesRef} /> : undefined}
       downloads={result && task ? { txt: notesUrl(task.id), md: notesUrl(task.id, "md") } : undefined}
@@ -207,7 +207,7 @@ export function Notes({
       ) : reading.loading || reading.error ? null : preview ? (
         <p className="muted">{processing ? "材料导览已生成，章节正文正在整理。" : "材料导览已保存，章节正文尚未完成，可继续或重试任务。"}</p>
       ) : (
-        <EmptyNotes processing={processing} />
+        !reader?.generation && <EmptyNotes processing={processing} />
       )}
     </NotesPanel>
   );

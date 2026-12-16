@@ -4,11 +4,11 @@ import { useScopedRead } from "../shared/useScopedRead";
 type VersionTask = { id: string; status: string; notes_state: string; updated_at: string };
 
 // 管理两份成功笔记与当前草稿的选择，刷新失败时保留已读版本。
-export function useNoteVersions<T extends VersionTask>({ scope, path, current, timestamp, onError, requestedId, navigationKey }: {
+export function useNoteVersions<T extends VersionTask>({ scope, path, current, timestamp, onError, requestedId, navigationKey, preparing = false }: {
   scope: string; path: string; current: T | null; timestamp: (task: T) => string;
-  onError: (error: unknown) => void; requestedId?: string; navigationKey?: string;
+  onError: (error: unknown) => void; requestedId?: string; navigationKey?: string; preparing?: boolean;
 }) {
-  type Selection = { scope: string; generation: true } | { scope: string; generation?: false; task: T };
+  type Selection = { scope: string; generation: "details" | "follow" } | { scope: string; generation?: never; task: T };
   const [selected, setSelected] = useState<Selection | null>(null);
   const reading = useScopedRead<T[]>({ identity: scope, path,
     refreshKey: JSON.stringify([current?.id, current?.status, requestedId]),
@@ -37,11 +37,13 @@ export function useNoteVersions<T extends VersionTask>({ scope, path, current, t
   useEffect(() => {
     if (confirmed && selection && !chosen) setSelected(null);
   }, [confirmed, selection, chosen]);
+  // 任务进度跟随当前任务，阅读版本可以独立切换。只有主动点“回到生成”才离开阅读器。
+  const generating = preparing || (!!current && current.status !== "succeeded");
   return {
-    // 新任务进行中可能暂时沿用上一版正文，只有主动选择旧版才切入阅读页。
-    readingCompleted: task?.status === "succeeded" && task.notes_state === "ready" && !choice?.generation &&
-      (!current || current.status === "succeeded" || !!selection || !!requested),
-    showGeneration: () => setSelected({ scope: selectionScope, generation: true }),
+    generating,
+    inReader: choice?.generation !== "details" && (generating || (task?.status === "succeeded" && task.notes_state === "ready")),
+    showGeneration: () => setSelected({ scope: selectionScope, generation: "details" }),
+    followGeneration: () => setSelected({ scope: selectionScope, generation: "follow" }),
     task, versions, hasVersions: !!choices.length || !!selection,
     requestedUnavailable: !!requestedId && confirmed && !requested && !selection,
     latestId: versions[0]?.id, previousId: versions[1]?.id,

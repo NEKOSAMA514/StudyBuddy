@@ -293,6 +293,34 @@
   max-width: var(--measure);
   margin-inline: auto;
 }
+/* 生成进度与正文共用阅读行宽，先显示当前步骤；正文可读后把普通动态收进详情。 */
+.reader-generation { margin-bottom: 24px; }
+.reader-generation h1 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0 0 20px;
+  font-size: 1.35em;
+  line-height: 1.45;
+}
+.reader-generation .task-panel { border: 0; border-radius: 0; background: none; scroll-margin-top: 80px; }
+.reader-generation .panel-header { padding: 0 0 12px; }
+.reader-generation .workflow-progress { padding: 0; }
+.reader-generation .progress-caption { align-items: center; }
+.reader-generation .progress-caption button { color: var(--reading-link); margin: 0; padding: 4px 0; }
+.reader-generation .workflow-progress[data-compact] .workflow-steps { margin-block: 8px; }
+.reader-generation .workflow-progress[data-compact] li:not(.current) { display: none; }
+.reader-generation .task-panel > :is(.muted, .secondary, .warning, .task-activity, .task-resume-actions, .document-task-actions, .timings) { margin-inline: 0; }
+.reader-generation .task-resume-actions .secondary:first-child { color: var(--primary-text); border-color: var(--primary-action); background: var(--primary-action); }
+.reader-generation[data-readable] { border-bottom: 1px solid var(--reading-line); }
+.reader-generation:is([data-readable], :has(.status-pill.paused)) .workflow-progress[data-compact] ~ .task-activity:not(:has(.error, .warning, .activity-warning, .activity-connection)) { display: none; }
+.reader-paper > :is(.notes-partial, .overview) { scroll-margin-top: 80px; }
+.reader-generation[data-readable] .task-panel .notice:has(button) { display: inline-flex; padding: 0; margin: 0 16px 0 0; border: 0; background: none; }
+.reader-generation[data-readable] .task-panel .notice:has(button) p { margin: 0; text-align: left; }
+.reader-generation[data-readable] .task-panel .notice button { margin: 0; align-self: start; }
+.reader-generation:has(~ .notes-partial) .notice:has(button) p { display: none; }
 .reader-paper .overview { padding: 0; margin-block: 0 32px; background: none; }
 .reader-paper .overview p, .reader-paper .note-markdown[data-density="body"], .reader-paper .note-markdown :is(ol, ul) {
   font-size: var(--reader-size);

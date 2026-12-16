@@ -410,12 +410,16 @@ test("重新生成完成后自动替换旧笔记、引用与下载任务", async
   regenerated.updated_at = "2026-10-15T00:00:02Z";
 
   await page.clock.runFor(2000);
-  await expect(page.locator(".task-panel .status-pill")).toHaveText("已完成");
-  await expect(page.locator(".summary-panel")).toHaveCount(1);
   await expect(page.locator(".overview h3")).toHaveText("重新生成的新笔记");
-  await expect(page.locator(".evidence-panel")).toHaveCount(1);
+  await expect(page.locator("#video-notes.reader-paper")).toBeVisible();
+  await expect(page.locator(".task-panel")).toHaveCount(0);
+  await expect(page.locator(".summary-panel")).toHaveCount(1);
   await expect(page.locator("#block-evidence-C1")).toHaveCount(0);
-  await expect(page.locator("#video-notes").getByRole("link", { name: "下载 TXT", exact: true })).toHaveAttribute("href", "/api/v1/analyses/first-regenerated-task/notes");
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await expect(page.getByRole("link", { name: "下载 TXT", exact: true })).toHaveAttribute("href", "/api/v1/analyses/first-regenerated-task/notes");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "字幕", exact: true }).click();
+  await expect(page.locator(".evidence-panel")).toHaveCount(1);
   await expect(page.locator(".transcript-actions a").last()).toHaveAttribute("href", /task_id=first-regenerated-task&format=json$/);
   expect(state.writes.filter((path) => path.endsWith("/analyses"))).toEqual(["/api/v1/videos/first/analyses"]);
 });

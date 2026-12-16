@@ -488,9 +488,12 @@ test("从阅读页重新生成文档，正文和下载自动跟随新版本，�
   const second = await (await submitted).json();
   expect(second.task_id).not.toBe(first.task_id);
   await expect(notes.getByRole("heading", { name: "简洁文档重点", exact: true })).toBeVisible();
-  const txt = notes.getByRole("link", { name: "下载 TXT" });
+  await expect(page.locator("#document-notes.reader-paper")).toBeVisible();
+  await expect(page.locator("#document-generation")).toHaveCount(0);
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  const txt = page.getByRole("link", { name: "下载 TXT" });
   await expect(txt).toHaveAttribute("href", `/api/v1/document-analyses/${second.task_id}/notes?format=txt`);
-  await notes.getByRole("button", { name: "上一份笔记", exact: true }).click();
+  await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
   await expect(notes.locator(".overview h3")).toHaveText("文档主题总结");
   await page.getByRole("button", { name: "版本与导出" }).click();
   await expect(page.getByRole("link", { name: "下载 TXT" })).toHaveAttribute("href", `/api/v1/document-analyses/${first.task_id}/notes?format=txt`);

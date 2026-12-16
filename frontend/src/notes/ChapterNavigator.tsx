@@ -50,12 +50,13 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
   const progress = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLElement>(null);
   const compact = useRef<HTMLElement>(null);
+  const hasChapters = chapters.length > 0;
   const [inChapters, setInChapters] = useState(false);
   const [bookmark, setBookmark] = useState<{ y: number; section?: HTMLElement } | null>(null);
 
   useEffect(() => {
     const root = notesRef.current;
-    if (!root) return;
+    if (!root || !hasChapters) return;
     let items: Entry[] = [];
     let frame = 0;
     const measure = () => {
@@ -107,7 +108,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
       window.removeEventListener("resize", schedule);
       cancelAnimationFrame(frame);
     };
-  }, [notesRef, toolbar]);
+  }, [notesRef, toolbar, hasChapters]);
 
   useEffect(() => {
     followHeading(scroller.current);
@@ -139,7 +140,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
   const video = anchorPrefix === "note-block";
   const current = inChapters && chapters[active];
   return <>
-    {toolbar && createPortal(<>
+    {toolbar && hasChapters && createPortal(<>
       <div className="reader-progress" ref={progress} />
       {current && <span className="reader-position" title={current.title}>第 {active + 1} 章 · {current.title}</span>}
       <nav className="compact-chapters" ref={compact} aria-label="章节速览">
@@ -162,7 +163,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
       <PanelResize side="left" />
       <div className="reader-cover">
         <FileCover file={file} noteTitle={noteTitle} />
-        <div><strong title={filename}>{filename}</strong><small>{video ? "视频" : "文档"} · {chapters.length} 章</small></div>
+        <div><strong title={filename}>{filename}</strong><small>{video ? "视频" : "文档"}{hasChapters && ` · ${chapters.length} 章`}</small></div>
       </div>
       <div className="reader-tabs" role="group" aria-label="侧栏内容">
         {tabs.map(label => <button key={label} type="button" aria-label={label} title={label}
@@ -175,6 +176,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
         </button>}
       </div>
       {tab !== "文件列表" && <nav ref={scroller} className="chapter-navigator" aria-label="笔记章节导航">
+        {!hasChapters && !focus && <p>章节生成后会显示在这里。</p>}
         {focus && !entries.some(entry => entry.marked) && <p>还没有重点，点击正文中的 ☆ 即可标记。</p>}
         {chapters.map((chapter, index) => {
           const entry = entries[index];

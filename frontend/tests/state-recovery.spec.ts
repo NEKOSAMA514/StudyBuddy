@@ -57,6 +57,15 @@ for (const kind of ["video", "document"] as const) {
     await page.clock.install();
     await page.goto("/#summary/file");
     state.failures = 2;
+    await expect(page.locator("#" + kind + "-notes.reader-paper .task-panel .status-pill")).toHaveText("已停止");
+    await expect(page.locator(".reader-cover")).toBeVisible();
+    const steps = page.locator(".workflow-steps li:visible");
+    await expect(steps).toHaveCount(1);
+    await page.getByRole("button", { name: "展开详情", exact: true }).click();
+    await expect(steps).toHaveCount(kind === "video" ? 6 : 5);
+    await expect(page.getByRole("region", { name: "任务动态", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "收起详情", exact: true }).click();
+    await expect(page.getByRole("button", { name: "阅读设置" })).toBeVisible();
     await page.getByRole("button", { name: "继续处理", exact: true }).click();
     await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "继续处理", exact: true })).toHaveCount(0);
@@ -145,6 +154,9 @@ for (const kind of ["video", "document"] as const) for (const action of ["start"
         await expect.poll(() => state.reads).toBe(action === "stop" ? before + 1 : before);
       } else {
         await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
+        await expect(page.locator("#" + kind + "-notes.reader-paper .task-panel")).toBeVisible();
+        await expect(page.locator(".reader-toolbar .format-button")).toBeVisible();
+        await expect(page.locator(".empty-summary, .player-panel:not(.floating-player), .document-heading")).toHaveCount(0);
         await expect.poll(() => state.reads).toBe(1);
         if (scenario === "leave") {
           await page.locator(".detail-back").focus();
@@ -161,6 +173,7 @@ for (const kind of ["video", "document"] as const) for (const action of ["start"
             await expect.poll(() => state.reads).toBe(3);
           }
           await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toHaveCount(0);
+          await expect(page.locator("#" + kind + "-notes.reader-paper .task-panel")).toBeVisible();
           await expect(page.getByRole("button", { name: action === "stop" ? "继续处理" : "停止处理", exact: true })).toBeEnabled();
         }
       }
@@ -223,7 +236,9 @@ for (const initial of ["running", "done"] as const) {
     await page.goto("/#summary/file");
     await expect(page.getByRole("heading", { name: "恢复测试", exact: true })).toBeVisible();
     if (initial === "running") {
+      await page.getByRole("button", { name: "原文", exact: true }).click();
       await expect(page.getByRole("region", { name: "文档内容预览", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "关闭资料面板", exact: true }).click();
       expect(state.reads).toBe(0);
       state.extraction.status = "done";
       await page.clock.runFor(1600);
