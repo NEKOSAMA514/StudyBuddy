@@ -4,6 +4,7 @@ import queue
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
 from ..db import now
@@ -111,10 +112,31 @@ class Worker:
             self.submit(kind, task_id, attempt)
         self.thread.start()
 
-    def submit(self, kind, task_id, attempt):
+    @contextmanager
+    def dispatch_after_commit(self, kind):
+        """与创建/控制事务配对，提交后发信号；提交回执丢失时只核对排队项。"""
+        ticket = None
+
+        def remember(task):
+            nonlocal ticket
+            ticket = task.id, task.attempts, task.status
+
+        with self.lock:
+            try:
+                yield remember
+            finally:
+                # 即使提交抛错，也可能已经落库。只投递原尝试；若实际回滚，领取校验会跳过。
+                if ticket and ticket[2] == "queued":
+                    self.submit(kind, ticket[0], ticket[1], from_transaction=True)
+            # 停止只通知已提交的运行中任务，释放控制锁后可能已是下一次尝试。
+            if ticket and ticket[2] == "stopping":
+                self.cancel(kind, ticket[0])
+
+    def submit(self, kind, task_id, attempt, *, from_transaction=False):
         item = kind, task_id, attempt
         with self._dispatch_lock:
-            if self.stopping.is_set() or self.active == item:
+            # 上次事务实际回滚时，用户再次提交会复用尝试号。正在退出的旧票不能吞掉新票。
+            if self.stopping.is_set() or (self.active == item and not from_transaction):
                 return
             # 只把更新的尝试排到队尾；晚到的旧提交不能挤掉新尝试。
             with self.pending.mutex:

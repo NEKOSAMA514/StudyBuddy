@@ -35,7 +35,7 @@ class AnalysisService:
     # 固定本次连接与识别配置，复用相同活动任务，提交记录后才入队。
     def analyze(self, video_id: str, value: AnalysisInput | None = None):
         from pathlib import Path
-        with self.worker.lock:
+        with self.worker.dispatch_after_commit("video") as remember:
             with self.sessions.begin() as session:
                 video = get_video(session, video_id)
                 current = self.get_settings()
@@ -57,7 +57,7 @@ class AnalysisService:
                 session.flush()
                 in_session(session, task, getattr(self.worker, "diagnostics", None))
                 task_id = task.id
-            self.worker.submit("video", task_id, task.attempts)
+                remember(task)
         return {"task_id": task_id, "status": "queued", "reused": False}
 
     def analysis_preview(self, video_id, value):
@@ -88,7 +88,7 @@ class AnalysisService:
             return [public(task) for task in note_versions(session, "video", video_id)]
 
     def stop_task(self, task_id: str):
-        with self.worker.lock:
+        with self.worker.dispatch_after_commit("video") as remember:
             with self.sessions.begin() as session:
                 # 与工作线程完成任务的写入串行，避免把已完成任务覆盖成停止中。
                 session.connection().exec_driver_sql("BEGIN IMMEDIATE")
@@ -102,11 +102,11 @@ class AnalysisService:
                 task.updated_at = now()
                 in_session(session, task, getattr(self.worker, "diagnostics", None))
                 result = {"task_id": task.id, "status": task.status}
-        self.worker.cancel("video", task_id)
+                remember(task)
         return result
 
     def resume_task(self, task_id: str):
-        with self.worker.lock:
+        with self.worker.dispatch_after_commit("video") as remember:
             with self.sessions.begin() as session:
                 session.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 task = get_task(session, task_id)
@@ -121,11 +121,11 @@ class AnalysisService:
                 task.attempts += 1
                 task.updated_at = now()
                 in_session(session, task, getattr(self.worker, "diagnostics", None), message="继续处理，排队中")
-            self.worker.submit("video", task_id, task.attempts)
+                remember(task)
         return {"task_id": task_id, "status": "queued"}
 
     def retry(self, task_id: str):
-        with self.worker.lock:
+        with self.worker.dispatch_after_commit("video") as remember:
             with self.sessions.begin() as session:
                 session.connection().exec_driver_sql("BEGIN IMMEDIATE")
                 task = get_task(session, task_id)
@@ -140,7 +140,7 @@ class AnalysisService:
                 task.attempts += 1
                 task.updated_at = now()
                 in_session(session, task, getattr(self.worker, "diagnostics", None), message="重试任务，排队中")
-            self.worker.submit("video", task_id, task.attempts)
+                remember(task)
         return {"task_id": task_id, "status": "queued"}
 
     def analysis(self, analysis_id: str):

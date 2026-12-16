@@ -271,3 +271,104 @@ def test_restart_does_not_rerun_claimed_generation(app, client, queued):
             assert session.get(table, identifier).result == draft
     finally:
         worker.stop()
+
+
+@pytest.mark.parametrize("action", ["create", "resume", "retry"])
+@pytest.mark.parametrize("event_name", ["before_commit", "after_commit"])
+def test_api_queue_commit_uncertainty_checks_only_original_ticket(app, client, queued, action, event_name):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import event
+    kind, table, _, identifier, url, calls = queued
+    worker = app.state.worker
+    assert client.post(url + "/stop").json()["status"] == "paused"
+    worker.pending.get_nowait()
+    worker.pending.task_done()
+    with app.state.sessions.begin() as session:
+        task = session.get(table, identifier)
+        if action == "retry":
+            task.status = "failed"
+        source = task.video_id if kind == "video" else task.document_id
+    captured = []
+
+    def fail_ack(session):
+        if session.in_nested_transaction() or captured:
+            return
+        for task in session.identity_map.values():
+            if isinstance(task, table) and task.status == "queued":
+                captured.append((task.id, task.attempts))
+                raise busy()
+
+    event.listen(Session, event_name, fail_ack)
+    try:
+        api = TestClient(app, raise_server_exceptions=False)
+        if action == "create":
+            response = api.post(f"/api/v1/{kind}s/{source}/analyses", json={"note_style": "concise"})
+        else:
+            response = api.post(url + "/" + action)
+        assert response.status_code == 500
+    finally:
+        event.remove(Session, event_name, fail_ack)
+    assert len(captured) == 1
+    task_id, attempt = captured[0]
+    assert attempt == (1 if action == "create" else 2)
+    assert list(worker.pending.queue) == [(kind, task_id, attempt)]
+    # 不跑 start() 的重启扫库，必须由本轮 API 交接完成。
+    worker.thread.start()
+    try:
+        drain(worker)
+        with app.state.sessions() as session:
+            current = session.get(table, task_id)
+            if event_name == "after_commit":
+                assert current.status == "succeeded" and calls == ["concise"]
+            else:
+                assert current is None if action == "create" else current.attempts == 1
+                assert not calls
+    finally:
+        worker.stop()
+
+
+def test_committed_resume_is_not_swallowed_by_rolled_back_ticket(app, client, queued, monkeypatch):
+    kind, _, pipeline, identifier, url, calls = queued
+    worker = app.state.worker
+    assert client.post(url + "/stop").json()["status"] == "paused"
+    original = pipeline.run
+    observed = []
+
+    def dispatch(task_id, **kwargs):
+        original(task_id, **kwargs)
+        if kwargs["attempt"] == 2 and not observed:
+            # 回滚票已读到 paused/1，但尚未退出 active。用户的再次提交落库为 queued/2。
+            observed.append(worker.active)
+            assert client.post(url + "/resume").json()["status"] == "queued"
+
+    monkeypatch.setattr(pipeline, "run", dispatch)
+    worker.submit(kind, identifier, 2)
+    worker.thread.start()
+    try:
+        drain(worker)
+        assert observed == [(kind, identifier, 2)] and calls == ["concise"]
+        assert client.get(url).json()["status"] == "succeeded"
+    finally:
+        worker.stop()
+
+
+def test_stop_signal_delivered_after_commit_before_resume_can_start(app, client, queued, monkeypatch):
+    kind, table, _, identifier, url, _ = queued
+    worker = app.state.worker
+    signals = []
+
+    def cancel(which, key):
+        acquired = worker.lock.acquire(blocking=False)
+        if acquired:
+            worker.lock.release()
+        with app.state.sessions() as session:
+            signals.append((which, key, acquired, session.get(table, key).status))
+
+    monkeypatch.setattr(worker, "cancel", cancel)
+    assert client.post(url + "/stop").json()["status"] == "paused"
+    assert not signals
+    assert client.post(url + "/resume").json()["status"] == "queued"
+    with app.state.sessions.begin() as session:
+        session.get(table, identifier).status = "running"
+    assert client.post(url + "/stop").json()["status"] == "stopping"
+    assert signals == [(kind, identifier, False, "stopping")]
