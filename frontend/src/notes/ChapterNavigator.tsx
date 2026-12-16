@@ -35,13 +35,14 @@ function headingLabel(node: HTMLElement) {
 }
 
 // 使用已经渲染的 Markdown 标题，避免对公式、代码块和链接再做一次文本解析。
-export function ChapterNavigator({ chapters, notesRef, mapAction, anchorPrefix = "note-block" }: {
+export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anchorPrefix = "note-block" }: {
+  noteTitle?: string;
   chapters: NavigableChapter[];
   notesRef: RefObject<HTMLElement | null>;
   anchorPrefix?: string;
   mapAction?: { label: string; disabled?: boolean; onSelect: () => void };
 }) {
-  const { rail, toolbar, closeSidebar, filename, fileId } = useContext(ReaderContext);
+  const { rail, toolbar, closeSidebar, file } = useContext(ReaderContext);
   const [tab, setTab] = useState<typeof tabs[number]>("章节目录");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [active, setActive] = useState(0);
@@ -131,7 +132,8 @@ export function ChapterNavigator({ chapters, notesRef, mapAction, anchorPrefix =
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
-  if (!rail) return null;
+  if (!rail || !file) return null;
+  const { filename } = file;
   const focus = tab === "重点章节";
   const count = entries.filter(entry => entry.marked).length;
   const video = anchorPrefix === "note-block";
@@ -159,7 +161,7 @@ export function ChapterNavigator({ chapters, notesRef, mapAction, anchorPrefix =
     {createPortal(<>
       <PanelResize side="left" />
       <div className="reader-cover">
-        <FileCover id={fileId} name={filename} video={video} />
+        <FileCover file={file} noteTitle={noteTitle} />
         <div><strong title={filename}>{filename}</strong><small>{video ? "视频" : "文档"} · {chapters.length} 章</small></div>
       </div>
       <div className="reader-tabs" role="group" aria-label="侧栏内容">

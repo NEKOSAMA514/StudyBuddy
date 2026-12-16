@@ -1,6 +1,7 @@
 import { noteCenterLink, noteLocationLink } from "../navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { FileCover } from "../files/FileCover";
+import type { LibraryFile } from "../types";
 import { Icon } from "../Icon";
 import { setNoteMark } from "./NoteMarks";
 import { api } from "../api";
@@ -24,7 +25,9 @@ function Highlight({ text, ranges }: { text: string; ranges: number[][] }) {
 }
 
 // 章节标题优先，摘要次之，文件和版本弱化；复用已有面板、控件与主题。
-export function NoteSearch({ query, page, view = "search" }: { query: string; page: number; view?: "search" | "marks" }) {
+export function NoteSearch({ files, query, page, view = "search" }: {
+  files: LibraryFile[]; query: string; page: number; view?: "search" | "marks";
+}) {
   return <section className={view === "marks" ? "note-search marks" : "note-search search-results"} aria-label="笔记中心">
     <div className="shelf-heading">
       <h1>{view === "marks" ? "我的重点" : "搜索结果"}</h1>
@@ -32,7 +35,7 @@ export function NoteSearch({ query, page, view = "search" }: { query: string; pa
         <Icon name="search" /> 搜索笔记
       </a>}
     </div>
-    {view === "marks" ? <MarkedNotes key={page} page={page} query={query} /> : <SearchResults query={query} page={page} />}
+    {view === "marks" ? <MarkedNotes key={page} page={page} query={query} files={files} /> : <SearchResults query={query} page={page} />}
   </section>;
 }
 
@@ -95,7 +98,7 @@ type MarkedItem = {
 type MarkedResult = { items: MarkedItem[]; total: number; page: number; page_size: number };
 
 // 读取当前页仍有效的版本重点，并保留返回重点列表的位置。
-function MarkedNotes({ page, query }: { page: number; query: string }) {
+function MarkedNotes({ page, query, files }: { page: number; query: string; files: LibraryFile[] }) {
   const [attempt, setAttempt] = useState(0);
   const [kind, setKind] = useState<"all" | "video" | "document">("all");
   const [removing, setRemoving] = useState("");
@@ -163,8 +166,10 @@ function MarkedNotes({ page, query }: { page: number; query: string }) {
         {[...groups].map(([id, items]) => <section className="note-search-group" key={id} aria-label={items[0].filename}>
           {items.map(item => {
             const target = JSON.stringify([item.kind, item.task_id, item.chapter_id, item.heading_index]);
+            const file = files.find(f => f.id === item.file_id && (f.kind || "video") === item.kind)
+              || { id: item.file_id, filename: item.filename, kind: item.kind };
             return <article className="note-search-hit" key={target}>
-              <FileCover id={item.file_id} name={item.filename} video={item.kind === "video"} />
+              <FileCover file={file} noteTitle={item.note_title} />
               <span className="muted">{item.filename}{item.version === 2 && " · 上一份笔记"}
                 {item.note_title && !item.filename.startsWith(item.note_title) && ` · ${item.note_title}`}
                 {item.heading_index > 0 && ` · ${item.chapter_title}`}</span>

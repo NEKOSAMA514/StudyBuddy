@@ -1,7 +1,7 @@
 """共用完整笔记的排序、保留和访问规则。"""
 from itertools import islice
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
 from .db import DocumentTask, Task
 from .errors import AppError
@@ -21,6 +21,30 @@ def _version_fields(kind):
     if kind == "video":
         return Task, Task.video_id, Task.updated_at
     return DocumentTask, DocumentTask.document_id, DocumentTask.completed_at
+
+
+# 按版本顺序批量选取最近的完整标题；活动任务的草稿不能覆盖已有封面。
+# 只从 SQLite 投影判断可读性所需的字段和章数，不把所有历史正文读入内存。
+def add_note_titles(session, kind, files):
+    pending = {item["id"]: item for item in files if item["latest_task"]}
+    if not pending:
+        return
+    model, file_key, date = _version_fields(kind)
+    result = model.result
+    query = (select(file_key.label("file_id"),
+                    case((func.json_type(result, "$.title") == "text", result["title"].as_string())).label("title"),
+                    func.json_array_length(result, "$.chapters").label("chapters"),
+                    func.coalesce(result["complete"].as_boolean(), kind == "video").label("complete"),
+                    result["format_version"].as_integer().label("format_version"),
+                    func.coalesce(result["note_style"].as_string(), "detailed").label("note_style"))
+             .where(model.status == "succeeded", result.is_not(None))
+             .order_by(date.desc(), model.id.desc()))
+    for row in session.execute(query).mappings():
+        if row["file_id"] in pending and is_complete_note(kind, row):
+            item = pending.pop(row["file_id"])
+            title = (row["title"] or "").strip()
+            if title:
+                item["note_title"] = title
 
 
 def _version_query(kind, file_id):

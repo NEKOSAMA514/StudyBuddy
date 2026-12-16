@@ -1,15 +1,15 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent, type CSSProperties } from "react";
 import { Icon } from "../Icon";
+import type { LibraryFile } from "../types";
 import { createPortal } from "react-dom";
 
 export const ReaderContext = createContext<{
   rail: HTMLDivElement | null;
   toolbar: HTMLDivElement | null;
-  fileId: string;
-  filename: string;
+  file?: LibraryFile;
   backLabel: string;
   closeSidebar: () => void;
-}>({ rail: null, toolbar: null, fileId: "", filename: "", backLabel: "资料库", closeSidebar: () => {} });
+}>({ rail: null, toolbar: null, backLabel: "资料库", closeSidebar: () => {} });
 
 export const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max));
 
@@ -104,7 +104,8 @@ export function useReadingPreferences() {
 export function ReaderToolbar({ tools, shortcuts, menu, settings, onBack }: {
   tools: ReactNode; shortcuts: ReactNode; menu: ReactNode; settings: ReactNode; onBack: () => void;
 }) {
-  const { toolbar, filename, backLabel } = useContext(ReaderContext);
+  const { toolbar, file, backLabel } = useContext(ReaderContext);
+  const filename = file?.filename || "";
   const formatId = useId();
   const menuId = useId();
   if (!toolbar) return null;

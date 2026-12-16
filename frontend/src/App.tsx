@@ -149,7 +149,7 @@ export function App() {
           setSidebarOpen(false);
         }}
       />
-      <ReaderContext.Provider value={{ rail, toolbar, fileId: activeFileId || "", filename: selectedFile?.filename || "",
+      <ReaderContext.Provider value={{ rail, toolbar, file: selectedFile,
         backLabel: route.target ? route.target.returnTo.view === "marks" ? "我的重点" : "搜索结果" : fromDesk ? "工作台" : "资料库",
         closeSidebar: () => setSidebarOpen(false) }}>
       <main>
@@ -182,7 +182,7 @@ export function App() {
           </p>
         )}
         {route.mode === "notes" ? (
-          <NoteSearch key={searchAttempt} query={route.query || ""} page={route.page || 1} view={route.view || "search"} />
+          <NoteSearch key={searchAttempt} files={files.library} query={route.query || ""} page={route.page || 1} view={route.view || "search"} />
         ) : !route.fileId ? (
           <FileLibrary
             home={route.mode === "home"}

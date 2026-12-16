@@ -194,7 +194,11 @@ test("分段追加和展开依据保留阅读位置与已有节点", async ({ pa
 });
 
 test("切换笔记版本和视频更新导航，不保留旧章节预览", async ({ page }) => {
-  await workspace(page);
+  const state = await workspace(page);
+  state.results.previous.title = "上一版 v1.0";
+  state.results.other.title = "另一份笔记";
+  const cover = page.locator(".reader-cover .file-cover strong");
+  await expect(cover).toHaveText("章节导航测试");
   await scrollTo(page, "#video-notes");
   await page.locator(".chapter-mark").nth(1).hover();
   await page.getByRole("button", { name: "版本与导出" }).click();
@@ -202,11 +206,14 @@ test("切换笔记版本和视频更新导航，不保留旧章节预览", async
   await expect(page.locator(".chapter-mark")).toHaveCount(3);
   await expect(page.locator(".chapter-mark").first()).toHaveAttribute("aria-label", /旧章1/);
   await expect(page.locator(".chapter-mark").first()).not.toContainText("章节1");
+  await expect(cover).toHaveText("上一版 v1.0");
   await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "最新笔记", exact: true }).click();
   await expect(page.locator(".chapter-mark")).toHaveCount(5);
+  await expect(cover).toHaveText("章节导航测试");
   await page.evaluate(() => { location.hash = "summary/second"; });
   await expect(page.locator("#note-block-C1 h3")).toHaveText("另一个视频1");
+  await expect(cover).toHaveText("另一份笔记");
   await scrollTo(page, "#video-notes");
   await expect(page.locator(".chapter-mark")).toHaveCount(2);
 });

@@ -37,7 +37,7 @@ export function Home({ files, busy, loading, navigate }: {
         const detail = file.kind === "document" ? (file.extracted === false ? "原件已保存" : file.unit_count + " 个内容块") : clock(file.duration);
         return <button key={file.id} type="button" disabled={busy} className="recent-entry"
           onClick={() => navigate("summary", file.id)} title={file.filename}>
-          <FileCover id={file.id} name={file.filename} video={file.kind !== "document"} />
+          <FileCover file={file} />
           <span className="recent-copy">
             <small>{kind} · {task?.note_style ? task.note_style === "concise" ? "简洁笔记" : "详尽笔记" : fileStatusLabel(file)}</small>
             <strong>{file.filename}</strong>

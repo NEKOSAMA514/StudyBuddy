@@ -2,6 +2,7 @@ from .urls import video_url
 from copy import deepcopy
 import json
 import math
+import re
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit, urlunsplit
@@ -9,8 +10,37 @@ from yt_dlp import YoutubeDL
 from ..errors import AppError
 from .process import downloader_args, format_selector, run_process
 from .bilibili import is_bilibili, read_parts
+from .subtitles import youtube_source
 from .bilibili_streams import is_usable_private_format, sanitize_info
 from ..util.media_process_errors import stream_failure
+
+
+# 只复用解析得到的公开静态图。签名、凭据和其他站点地址不随资料保存。
+def _public_thumbnail(origin, value):
+    if not isinstance(value, str):
+        return None
+    url = value.partition("?")[0].partition("#")[0]
+    if origin.get("platform") == "bilibili":
+        if re.fullmatch(r"https?://i[0-9]+\.hdslb\.com/bfs/archive/[\w-]+\.(?:jpe?g|png|webp|avif)", url, re.ASCII):
+            return url.replace("http://", "https://", 1)
+    if origin.get("platform") == "youtube":
+        match = re.fullmatch(r"https?://i[0-9]*\.ytimg\.com/vi(?:_webp)?/([\w-]{11})/[\w-]+\.(?:jpg|webp)", url, re.ASCII)
+        if match and match[1] == origin.get("video_id"):
+            return url.replace("http://", "https://", 1)
+    return None
+
+
+def source_and_thumbnail(task):
+    metadata = task.get("metadata")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    origin = metadata.get("source")
+    if not isinstance(origin, dict) or not origin:
+        url = task.get("url")
+        try:
+            origin = youtube_source(url) if isinstance(url, str) else None
+        except ValueError:
+            origin = None
+    return origin, _public_thumbnail(origin or {}, metadata.get("thumbnail"))
 
 
 def quality_option(info, height):

@@ -7,7 +7,7 @@ test.beforeAll(async ({ request }) => {
   expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
 });
 
-async function reader(page: Page, kind: "video" | "document", failures = { notes: false, versions: false }, style: "concise" | "detailed" = "concise", extraFiles = 0) {
+async function reader(page: Page, kind: "video" | "document", failures = { notes: false, versions: false }, style: "concise" | "detailed" = "concise", extraFiles = 0, thumbnail?: string) {
   let reads = 0;
   const id = `reader-${kind}`, taskId = `${id}-task`;
   const base = { id: taskId, video_id: id, document_id: id, status: "succeeded", stage: "completed",
@@ -15,7 +15,7 @@ async function reader(page: Page, kind: "video" | "document", failures = { notes
     notes_state: "ready", notes_revision: 1, config: {}, timings: {}, warnings: [], error: null };
   const task = kind === "video" ? taskResponse(base) : { ...base, progress: { stage_labels: {}, segment: 1, total_segments: 1 }, request_count: 1 };
   const filename = extraFiles ? "实验课：树和图的遍历与最短路径（演示资料）" + (kind === "video" ? ".mp4" : ".md") : "阅读检查";
-  const file = { id, kind, filename, duration: 120, format: "md", unit_count: 1,
+  const file = { id, kind, filename, media_info: thumbnail ? { thumbnail } : undefined, duration: 120, format: "md", unit_count: 1,
     character_count: 50, size_bytes: 100, pinned: false, created_at: base.created_at, latest_task: task };
   const result = { note_style: style, format_version: kind === "video" ? 4 : 1, complete: true,
     completed_segments: 1, total_segments: 1, title: "阅读检查", tags: [], overview_paragraphs: [], source_issues: [], evidence_ids: [],
@@ -88,6 +88,89 @@ test(kind + " 阅读器长文件列表不会盖住封面或截获页签点击", 
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.locator("main .desktop-sidebar-toggle").click();
+  await expect(page.locator(".reader-cover .file-cover strong")).toHaveText("阅读检查");
+});
+
+test("工作台、资料库和重点复用平台封面，本地标题按版本显示，坏图回退且不预读正文", async ({ page }) => {
+  const created_at = "2026-10-20T00:00:00Z";
+  const latest_task = { status: "succeeded", notes_state: "ready", updated_at: created_at };
+  const base = { duration: 60, size_bytes: 100, created_at, latest_task };
+  const thumbnail = "https://i0.hdslb.com/bfs/archive/abc.jpg";
+  const videos = [
+    { ...base, id: "platform", filename: "平台课.mp4", media_info: { thumbnail }, note_title: "平台笔记" },
+    { ...base, id: "broken", filename: "失效图片.mp4", media_info: { thumbnail: thumbnail + "404" }, note_title: "离线回退" },
+    { ...base, id: "local", filename: "实验.mp4", note_title: "本地笔记 v1.2" },
+  ];
+  const documents = [{ ...base, kind: "document", id: "doc", filename: "原稿.md", format: "md", unit_count: 2, latest_task: null }];
+  const mark = { kind: "video", task_id: "old", version: 2, chapter_id: "C1", heading_index: 0, title: "上一版第一章" };
+  const items = [videos[0], videos[2]].map(file => ({ ...mark, file_id: file.id, filename: file.filename, note_title: "历史版本 v1.0" }));
+  const extra: string[] = [];
+  await page.route("https://i0.hdslb.com/**", route => route.request().url() === thumbnail
+    ? route.fulfill({ contentType: "image/svg+xml", body: readFileSync("public/download.svg") })
+    : route.fulfill({ status: 404, body: "" }));
+  await page.route("**/api/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/health")) return route.fulfill({ json: { model_configured: true } });
+    if (path.endsWith("/videos")) return route.fulfill({ json: videos });
+    if (path.endsWith("/documents")) return route.fulfill({ json: documents });
+    if (path.endsWith("/note-marks")) return route.fulfill({ json: { items, total: 2, page: 1, page_size: 20 } });
+    extra.push(path);
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto("/");
+  const recent = page.locator(".recent-grid");
+  await expect(recent.locator(".file-cover img")).toHaveCount(1);
+  await expect(recent.locator(".file-cover img")).toHaveAttribute("src", thumbnail);
+  await expect(recent.locator(".file-cover img")).toHaveJSProperty("complete", true);
+  expect(await recent.locator(".file-cover img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(recent.locator(".file-cover strong")).toHaveText(["离线回退", "本地笔记 v1.2"]);
+  await page.locator(".recent-header button").click();
+  await page.reload();
+  const shelf = page.locator(".shelf-entry");
+  await expect(shelf.filter({ hasText: "原稿.md" }).locator(".file-cover strong")).toHaveText("原稿");
+  await expect(shelf.filter({ hasText: "实验.mp4" }).locator(".file-cover strong")).toHaveText("本地笔记 v1.2");
+  await expect(shelf.filter({ hasText: "失效图片.mp4" }).locator(".file-cover strong")).toHaveText("离线回退");
+  await expect(shelf.locator("img")).toHaveAttribute("src", thumbnail);
+  await page.screenshot({ path: test.info().outputPath("covers.png") });
+  await page.getByRole("link", { name: "我的重点" }).click();
+  await expect(page.locator(".marks .file-cover img")).toHaveAttribute("src", thumbnail);
+  await expect(page.locator(".marks .file-cover strong")).toHaveText("历史版本 v1.0");
+  expect(extra).toEqual([]);
+});
+
+test("阅读器使用平台原封面，不以笔记标题覆盖图片", async ({ page }) => {
+  const thumbnail = "https://i0.hdslb.com/bfs/archive/reader.jpg";
+  await page.route(thumbnail, route => route.fulfill({ contentType: "image/svg+xml", body: readFileSync("public/download.svg") }));
+  await reader(page, "video", undefined, "detailed", 0, thumbnail);
+  const image = page.locator(".reader-cover .file-cover img");
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute("src", thumbnail);
+  await expect(image).toHaveJSProperty("complete", true);
+  expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator(".reader-cover .file-cover strong")).toHaveCount(0);
+});
+
+test("本地视频和文档在生成完成后自动把文件名封面换成笔记标题", async ({ page }) => {
+  const created_at = "2026-10-20T00:00:00Z";
+  let ready = false;
+  await page.route("**/api/v1/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/health")) return route.fulfill({ json: { model_configured: true } });
+    const video = path.endsWith("/videos");
+    if (!video && !path.endsWith("/documents")) throw new Error("Unexpected request: " + path);
+    const file = video ? { id: "video", filename: "课程.mp4", duration: 60 }
+      : { id: "doc", kind: "document", filename: "课件.md", format: "md", unit_count: 1 };
+    const latest_task = { status: ready ? "succeeded" : "running", updated_at: created_at };
+    return route.fulfill({ json: [{ ...file, created_at, size_bytes: 100, latest_task,
+      note_title: ready ? (video ? "视频笔记 v1.2" : "文档笔记 v2.0") : undefined }] });
+  });
+  await page.goto("/#summary");
+  const cover = (name: string) => page.locator(".shelf-entry").filter({ hasText: name }).locator(".file-cover strong");
+  await expect(cover("课程.mp4")).toHaveText("课程");
+  await expect(cover("课件.md")).toHaveText("课件");
+  ready = true;
+  await expect(cover("课程.mp4")).toHaveText("视频笔记 v1.2");
+  await expect(cover("课件.md")).toHaveText("文档笔记 v2.0");
 });
 
 async function contrast(page: Page, selector: string) {
