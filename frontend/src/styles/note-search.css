@@ -27,7 +27,7 @@
 
 .marks .note-search-hit {
   display: grid;
-  grid-template-columns: 99px minmax(0, 1fr) 39px;
+  grid-template-columns: auto minmax(0, 1fr) 39px;
   grid-template-rows: auto auto auto;
   column-gap: 18px;
   border-bottom: 1px solid var(--border);

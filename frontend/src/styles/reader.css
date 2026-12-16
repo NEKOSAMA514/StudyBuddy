@@ -71,8 +71,8 @@
   padding: 23px 5px;
   border-bottom: 1px solid var(--reading-line);
 }
-.reader-cover .file-cover { width: 73px; padding: 4px; }
-.reader-cover .file-cover strong { font-size: 9px; margin-top: 2px; }
+.reader-cover .file-cover { width: 92px; padding: 5px; }
+.reader-cover .file-cover strong { font-size: 11px; margin-top: 2px; }
 .reader-cover .file-cover::after { content: none; }
 .reader-cover > div { min-width: 0; }
 .reader-cover > div strong {

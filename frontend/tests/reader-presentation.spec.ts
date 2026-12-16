@@ -66,6 +66,7 @@ test(kind + " 阅读器长文件列表不会盖住封面或截获页签点击", 
   for (const [width, height] of [[1280, 800], [841, 720], [840, 720], [375, 812], [667, 320]]) {
     await page.setViewportSize({ width, height });
     if (width <= 840) await page.locator("main .sidebar-toggle").click();
+    expect((await page.locator(".reader-cover .file-cover").boundingBox())!.width).toBeGreaterThanOrEqual(90);
     await tabs.getByRole("button", { name: "文件列表" }).click();
     await expect(files).toBeInViewport();
     if (width === 1280 || width === 375 || height === 320)
@@ -124,6 +125,8 @@ test("工作台、资料库和重点复用平台封面，本地标题按版本�
   await expect(recent.locator(".file-cover img")).toHaveJSProperty("complete", true);
   expect(await recent.locator(".file-cover img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await expect(recent.locator(".file-cover strong")).toHaveText(["离线回退", "本地笔记 v1.2"]);
+  expect((await recent.locator(".file-cover").first().boundingBox())!.width).toBeGreaterThanOrEqual(
+    page.viewportSize()!.width >= 1280 ? 144 : 100);
   await page.locator(".recent-header button").click();
   await page.reload();
   const shelf = page.locator(".shelf-entry");
@@ -131,10 +134,23 @@ test("工作台、资料库和重点复用平台封面，本地标题按版本�
   await expect(shelf.filter({ hasText: "实验.mp4" }).locator(".file-cover strong")).toHaveText("本地笔记 v1.2");
   await expect(shelf.filter({ hasText: "失效图片.mp4" }).locator(".file-cover strong")).toHaveText("离线回退");
   await expect(shelf.locator("img")).toHaveAttribute("src", thumbnail);
+  const desktop = page.viewportSize()!;
+  expect((await shelf.locator("img").boundingBox())!.width).toBeGreaterThanOrEqual(desktop.width >= 1280 ? 116 : 92);
   await page.screenshot({ path: test.info().outputPath("covers.png") });
+  for (const width of [375, 320]) {
+    await page.setViewportSize({ width, height: 812 });
+    const row = page.locator(".file-list tbody tr").first();
+    const name = (await row.locator(".file-name").boundingBox())!;
+    const status = (await row.locator(".status-pill").boundingBox())!;
+    expect(Math.abs(status.x - name.x)).toBeLessThan(1);
+    expect(name.width).toBeGreaterThan(80);
+    expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.setViewportSize(desktop);
   await page.getByRole("link", { name: "我的重点" }).click();
   await expect(page.locator(".marks .file-cover img")).toHaveAttribute("src", thumbnail);
   await expect(page.locator(".marks .file-cover strong")).toHaveText("历史版本 v1.0");
+  expect((await page.locator(".marks .file-cover img").boundingBox())!.width).toBeGreaterThanOrEqual(116);
   expect(extra).toEqual([]);
 });
 
