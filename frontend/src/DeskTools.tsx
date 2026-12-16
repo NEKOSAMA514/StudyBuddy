@@ -4,7 +4,6 @@ import { noteCenterLink } from "./navigation";
 
 export function Brand({ onClick }: { onClick?: () => void }) {
   return <a className="brand" href="#" aria-label="StudyBuddy 工作台" onClick={onClick}>
-    <img src="/favicon.svg" width="36" height="36" alt="" />
     <span>Study<span>Buddy</span></span>
   </a>;
 }
