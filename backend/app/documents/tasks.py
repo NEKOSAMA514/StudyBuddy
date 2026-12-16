@@ -100,7 +100,7 @@ class DocumentAnalyses:
             session.flush()
             in_session(session, task, getattr(self.worker, "diagnostics", None))
             task_id = task.id
-        self.worker.submit("document", task_id)
+        self.worker.submit("document", task_id, task.attempts)
         return {"task_id": task_id, "status": "queued", "reused": False}
 
     def status(self, identifier):
@@ -132,5 +132,5 @@ class DocumentAnalyses:
         if action == "stop":
             self.worker.cancel("document", identifier)
         else:
-            self.worker.submit("document", identifier)
+            self.worker.submit("document", identifier, task.attempts)
         return result

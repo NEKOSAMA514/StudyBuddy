@@ -55,9 +55,9 @@ def test_old_task_rejoins_mixed_queue_and_remains_current_after_restart(client, 
         with app.state.sessions.begin() as session:
             session.get(tables[kind], first).status = 'failed'
     assert client.post(controls[kind] + first + '/' + action).status_code == 202
-    before = [(k, identifier) for k, identifier in app.state.worker.pending.queue
+    before = [(k, identifier, attempt) for k, identifier, attempt in app.state.worker.pending.queue
               if client.get(controls[k] + identifier).json()['status'] == 'queued']
-    assert before == [(other_kind, other), (kind, first)]
+    assert before == [(other_kind, other, 1), (kind, first, 2)]
     for _ in range(2):
         listed = client.get('/api/v1/videos' if kind == 'video' else '/api/v1/documents').json()
         assert listed[0]['latest_task'] == client.get(controls[kind] + first).json()

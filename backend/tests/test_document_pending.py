@@ -212,7 +212,7 @@ def test_restart_between_material_commit_and_import_mapping(client, app, monkeyp
         with app.state.sessions() as session:
             tasks = session.query(DocumentTask).all()
             assert len(tasks) == 1 and tasks[0].id == state['task_id']
-        assert list(app.state.worker.pending.queue).count(('document', state['task_id'])) == 1
+        assert list(app.state.worker.pending.queue).count(('document', state['task_id'], 1)) == 1
         assert (material/'content.json').read_bytes() == saved
     finally:
         reopened.close()

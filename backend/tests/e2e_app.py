@@ -216,7 +216,7 @@ def factory():
             video = session.get(Video, video_id)
             video.duration, video.audio_codec = (120 if preview else 2400), "aac"
             session.add(Task(id=task_id, video_id=video_id, config=config))
-        app.state.worker.submit("video", task_id)
+        app.state.worker.submit("video", task_id, 1)
         return {"task_id": task_id}
 
     @app.post("/__test__/segmented/{video_id}/release")

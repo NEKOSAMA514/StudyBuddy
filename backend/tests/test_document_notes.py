@@ -496,8 +496,8 @@ def test_shared_worker_dispatches_both_kinds_in_order_and_recovers_each(client, 
             session.get(table, identifier).status = "succeeded"
         if len(calls) == 3:
             done.set()
-    monkeypatch.setattr(app.state.pipeline, "run", lambda identifier, shutdown=None: run(Task, identifier))
-    monkeypatch.setattr(app.state.document_pipeline, "run", lambda identifier, shutdown=None: run(DocumentTask, identifier))
+    monkeypatch.setattr(app.state.pipeline, "run", lambda identifier, shutdown=None, attempt=None: run(Task, identifier))
+    monkeypatch.setattr(app.state.document_pipeline, "run", lambda identifier, shutdown=None, attempt=None: run(DocumentTask, identifier))
     worker = Worker(app.state.sessions, app.state.diagnostics, {"video": (Task, app.state.pipeline)})
     worker.register("document", DocumentTask, app.state.document_pipeline)
     worker.start()
@@ -521,8 +521,8 @@ def test_queued_resume_moves_to_tail_and_older_active_task_is_visible(client, ap
     listing = client.get("/api/v1/documents").json()
     assert next(d for d in listing if d["id"] == doc["id"])["latest_task"]["id"] == first
     pending = list(app.state.worker.pending.queue)
-    assert pending.count(("document", first)) == 1 and pending[-1] == ("document", first)
-    assert pending.index(("document", other)) < pending.index(("document", first))
+    assert pending.count(("document", first, 2)) == 1 and pending[-1] == ("document", first, 2)
+    assert pending.index(("document", other, 1)) < pending.index(("document", first, 2))
 
 
 def test_outline_boundary_repair_is_counted_and_keeps_contiguous_sources(client, app, document_models):

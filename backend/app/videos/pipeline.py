@@ -18,7 +18,8 @@ from .detailed import DetailedVideoGeneration
 from .notes import retain_two_notes
 from ..note_versions import is_complete_note
 from ..analysis.checkpoints import CheckpointCleanup
-from ..analysis.activity import TaskActivity, fail_preflight, in_session, merge_config
+from ..analysis.activity import TaskActivity, in_session, merge_config
+from ..analysis.worker import claim_task
 from ..util.json_io import atomic_json
 from ..settings.model_profiles import execution_settings
 from ..recognition.media import Recognizer
@@ -176,11 +177,13 @@ class Pipeline:
                 self.subtitle_control = None
 
     # 领取任务后按原执行快照复用或补做识别，再运行对应笔记风格的生成器。
-    def run(self, task_id, *, shutdown=None):
-        self.shutdown = shutdown
+    def run(self, task_id, *, shutdown=None, attempt=None):
         settings = self.get_settings()
+        task = claim_task(self.sessions, Task, task_id, attempt, shutdown, self.diagnostics, check_generation)
+        if task is None:
+            return
+        self.shutdown = shutdown
         warnings, timings = [], {}
-        claimed = False
         stage = "checking"
         total = time.monotonic()
         tick = total
@@ -201,24 +204,7 @@ class Pipeline:
             timings["total"] = round(end - total, 3)
 
         try:
-            if shutdown is not None and shutdown.is_set():
-                return
-            # 先检查版本，再领取任务、执行识别或更新配置。
-            with self.sessions.begin() as session:
-                task = session.get(Task, task_id)
-                if not task or task.status != "queued":
-                    return
-                try:
-                    check_generation(task.config)
-                except AppError as exc:
-                    fail_preflight(session, task, self.diagnostics, exc)
-                    return
-                claimed = session.execute(sql_update(Task).where(Task.id == task_id, Task.status == "queued")
-                    .values(status="running", error=None, updated_at=now())).rowcount
-            if not claimed:
-                return
             with self.sessions() as session:
-                task = session.get(Task, task_id)
                 video = session.get(Video, task.video_id)
             activity = TaskActivity(self.sessions, Task, task_id, task.attempts, self.diagnostics)
             activity("preparing", message="检查视频材料" if task.attempts == 1 else "继续处理，检查可复用材料")
@@ -523,15 +509,14 @@ class Pipeline:
             self.update(task_id, status="failed", error=reference, warnings=warnings, timings=timings)
             logger.warning("task=%s status=failed stage=%s code=%s", task_id, stage, error.code)
         finally:
-            if claimed:
-                finish_timings()
-                try:
-                    with self.sessions.begin() as session:
-                        task = session.get(Task, task_id)
-                        if task:
-                            task.timings = dict(timings)
-                except Exception as exc:
-                    self.diagnostics.record("task_timings_save_failed", "执行耗时保存失败，保留任务原有状态和退出原因。", exc, task_id=task_id)
+            finish_timings()
+            try:
+                with self.sessions.begin() as session:
+                    current = session.get(Task, task_id)
+                    if current and current.attempts == task.attempts:
+                        current.timings = dict(timings)
+            except Exception as exc:
+                self.diagnostics.record("task_timings_save_failed", "执行耗时保存失败，保留任务原有状态和退出原因。", exc, task_id=task_id)
             self.shutdown = None
 
     # 每帧证据与 OCR 进度一并提交，取消或失败后可从已确认位置接续。
