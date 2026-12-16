@@ -204,7 +204,7 @@
 }
 
 /* 通用表单外观，间距由各表单维护。 */
-.settings-card input:not([type="checkbox"]),
+.settings-card input:not([type="checkbox"], [type="radio"]),
 .settings-card select,
 .settings-card textarea,
 .api-profile-selection select,

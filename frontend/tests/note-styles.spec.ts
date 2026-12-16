@@ -159,15 +159,15 @@ for (const kind of ["video", "document"] as const) {
 test("风格默认值与补充要求可保存，简洁模式也可设置各阶段输出上限", async ({ page, request }) => {
   await page.goto("/#settings");
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
-  await expect(page.getByLabel("默认笔记风格")).toHaveValue("detailed");
+  await expect(page.getByRole("radio", { name: "详尽", exact: true })).toBeChecked();
   await page.getByText("高级生成设置", { exact: true }).click();
   await page.getByLabel("正文合批预算（字符）", { exact: true }).fill("12000");
-  await page.getByLabel("默认笔记风格").selectOption("concise");
+  await page.getByRole("radio", { name: "简洁", exact: true }).check();
   const prompt = page.getByLabel("笔记补充要求（选填）");
   await prompt.fill("突出重点");
   await expect(prompt).toHaveAccessibleDescription("留空使用默认规则。补充要求可调整笔记的组织和讲解方式。");
   await page.getByRole("button", { name: "清空补充要求", exact: true }).click();
-  await expect(page.getByLabel("默认笔记风格")).toHaveValue("concise");
+  await expect(page.getByRole("radio", { name: "简洁", exact: true })).toBeChecked();
   const save = page.getByRole("button", { name: "保存笔记风格", exact: true });
   await expect(save).toHaveAccessibleDescription("笔记风格和补充要求在下次生成笔记时生效。调整思维导图上限后，可直接重试导图。");
   await save.click();
@@ -176,7 +176,7 @@ test("风格默认值与补充要求可保存，简洁模式也可设置各阶�
   expect(await page.getByRole("dialog", { name: "设置", exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.reload();
   await page.getByRole("tab", { name: "笔记风格", exact: true }).click();
-  await expect(page.getByLabel("默认笔记风格")).toHaveValue("concise");
+  await expect(page.getByRole("radio", { name: "简洁", exact: true })).toBeChecked();
   const advanced = page.getByText("高级生成设置", { exact: true });
   await advanced.click();
   const generation = page.locator("details").filter({ has: advanced });
@@ -196,7 +196,7 @@ test("风格默认值与补充要求可保存，简洁模式也可设置各阶�
     note_style: "concise", input_text_limit: 18000, video_body_input_text_limit: 12000,
     output_tokens: { ...noteGenerationBudgets.output_tokens, overview: 8000 },
   });
-  await page.getByLabel("默认笔记风格").selectOption("detailed");
+  await page.getByRole("radio", { name: "详尽", exact: true }).check();
   await expect(page.getByLabel("正文合批预算（字符）", { exact: true })).toHaveValue("12000");
   await expect(overviewOutput).toHaveValue("8000");
 });
