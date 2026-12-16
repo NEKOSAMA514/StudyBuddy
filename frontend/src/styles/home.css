@@ -193,7 +193,7 @@
   position: relative;
   display: block;
   flex: none;
-  width: 99px;
+  width: 120px;
   aspect-ratio: 1.7;
   padding: 5px 7px;
   border-left: 7px solid var(--binding);
@@ -231,9 +231,9 @@
   overflow-wrap: anywhere;
   overflow: hidden;
   margin-top: 4px;
-  font: bold 11px/1.22 Georgia, "SimSun", serif;
+  font: bold 12px/1.22 Georgia, "SimSun", serif;
 }
-.recent-entry .file-cover { width: clamp(110px, 10vw, 176px); padding: 8px; }
+.recent-entry .file-cover { width: clamp(128px, 12vw, 208px); padding: 8px; }
 .recent-entry .file-cover strong { font-size: 13px; }
 
 @media (min-width: 1900px) {
@@ -247,7 +247,7 @@
   .intake-copy > span { font-size: 13px; }
   .video-link-controls button.primary { min-width: 82px; padding-inline: 10px; font-size: 14px; }
   .video-link-field { padding-inline: 9px; gap: 6px; }
-  .recent-entry .file-cover { width: 90px; padding: 5px; }
+  .recent-entry .file-cover { width: 108px; padding: 5px; }
   .recent-entry .file-cover strong { font-size: 11px; }
 }
 @media (max-width: 970px) {
@@ -274,9 +274,8 @@
   .video-link-field input#video-link { font-size: 16px; }
   .recent-grid { gap: 0; margin-top: 6px; }
   .recent-entry { background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 12px 0; gap: 11px; }
-  .recent-entry .file-cover { width: 80px; }
+  .recent-entry .file-cover { width: 96px; }
   .file-cover::after { content: none; }
-  .recent-entry .file-cover strong { font-size: 10px; }
   .recent-copy { gap: 2px; }
   .recent-copy strong { font-size: 15px; }
   .recent-copy small, .recent-copy > span { font-size: 12px; }
