@@ -51,8 +51,7 @@
   .topbar { height: 58px; gap: 4px; padding-inline: 8px; }
   .topbar-left { gap: 6px; }
   .desk-title { display: none; }
-  .topbar-left .brand { display: inline-flex; gap: 6px; font-size: 16px; }
-  .topbar-left img { height: 29px; width: 29px; }
+  .topbar-left .brand { display: inline-flex; font-size: 16px; }
   .desk-field { display: none; }
   .search-open { display: grid; }
   .topbar:has(.desk-search.expanded) :is(.topbar-left, .topbar-theme, .search-open) { display: none; }

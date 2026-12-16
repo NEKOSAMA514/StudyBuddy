@@ -367,6 +367,20 @@ test("翻页和往返我的重点时，以已提交的关键词为准", async ({
   expect(state.unexpected).toEqual([]);
 });
 
+test("桌面侧栏和手机顶栏只保留 StudyBuddy 文字，并可返回工作台", async ({ page }) => {
+  await mockSearch(page);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/#summary");
+    const home = page.locator(width > 700 ? "#main-sidebar" : "main").getByRole("link", { name: "StudyBuddy 工作台" });
+    await expect(home).toBeVisible();
+    await expect(home).toHaveText("StudyBuddy");
+    await expect(page.locator(".brand :is(img,svg)")).toHaveCount(0);
+    await home.click();
+    await expect(page.getByRole("heading", { name: "新建笔记" })).toBeVisible();
+  }
+});
+
 test("手机抽屉关闭时不能聚焦，点品牌返回工作台并收起遮罩", async ({ page }) => {
   await mockSearch(page);
   await page.setViewportSize({ width: 390, height: 780 });
