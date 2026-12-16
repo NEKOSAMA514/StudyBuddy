@@ -17,7 +17,7 @@ from ..util.json_io import atomic_json
 from .extraction import EXTRACTION_VERSION, MAX_TEXT, MAX_UNITS, document_io_error, format_error, validate_archive
 from .pdf import PdfDocument, page_images, image_entries
 from .image_text import ImageText
-from .mineru import MinerUClient, MODES, CLOUD_FORMATS, page_markdown, supplement, read_json
+from .mineru import MinerUClient, MODES, CLOUD_FORMATS, page_markdown, supplement, read_json, remote_state, confirmed_failure
 from ..recognition.model_catalog import model_ready, runtime_ready
 
 ACTIVE = {"queued", "running"}
@@ -128,7 +128,7 @@ class DocumentImports:
                 state.update(status="queued", error=None, model=model, task_id=task_id)
                 # 只清除明确失败的云端请求；成功或状态未明的请求继续查询。
                 for path in (self.folder(identifier) / state["run_id"]).glob("*/remote.json"):
-                    if read_json(path, {}).get("failed"):
+                    if confirmed_failure(remote_state(path)):
                         path.unlink()
             else:
                 ocr = {key: getattr(current, key) for key in ("ocr_engine", "ocr_languages", "ocr_min_confidence", "asr_threads")}

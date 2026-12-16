@@ -24,6 +24,26 @@ def read_json(path, default=None):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else default
 
 
+def submission_uncertain():
+    return AppError("mineru_submission_uncertain", "上次提交未取得可用任务编号，无法确认云端是否已接收；不会重复提交，可整份改用本地提取。",
+                    reason="submission_uncertain")
+
+
+def remote_state(path):
+    """只有从未创建过提交记录才能新建任务，损坏的记录不能等同于空目录。"""
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (ValueError, RecursionError):
+        return {"submission_uncertain": True}
+    return state if isinstance(state, dict) else {"submission_uncertain": True}
+
+
+def confirmed_failure(state):
+    return state is not None and state.get("failed") is True and not state.get("submission_uncertain")
+
+
 def trusted_url(url):
     parts = urlsplit(url)
     domains = ("mineru.net", "aliyuncs.com", "openxlab.org.cn", "shlab.tech")
@@ -50,9 +70,21 @@ class MinerUClient:
             try:
                 response = client.request(method, API + path, **kwargs)
                 response.raise_for_status()
-                value = response.json()
-                if value.get("code") != 0:
-                    raise AppError("mineru_failed", f"MinerU 请求失败（代码 {self.reason(value.get('code'))}）：{self.reason(value.get('msg'))}")
+                try:
+                    value = response.json()
+                except (ValueError, RecursionError) as exc:
+                    if method == "POST":
+                        raise submission_uncertain() from exc
+                    raise
+                if not isinstance(value, dict) or type(value.get("code")) is not int:
+                    if method == "POST":
+                        raise submission_uncertain()
+                    raise AppError("mineru_failed", "MinerU 返回的任务状态无效，已保留原任务编号。")
+                if value["code"] != 0:
+                    raise AppError("mineru_failed", f"MinerU 请求失败（代码 {self.reason(value['code'])}）：{self.reason(value.get('msg'))}",
+                                   reason="provider_rejected")
+                if method == "POST" and not isinstance(value.get("data"), dict):
+                    raise submission_uncertain()
                 return value["data"]
             except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as exc:
                 retryable = not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code in {408, 429, 500, 502, 503, 504}
@@ -92,33 +124,40 @@ class MinerUClient:
             self.report("复用结果", "复用已下载的解析结果")
             return markdown.read_text(encoding="utf-8"), read_json(folder / "pages.json")
         state_path = folder / "remote.json"
-        state = read_json(state_path, {})
+        state = remote_state(state_path)
         headers = {"Authorization": "Bearer " + self.token} if mode == "mineru_vlm" else {}
         with Client(timeout=60, headers=headers, follow_redirects=False) as api, Client(timeout=180, follow_redirects=False) as storage:
-            if not state:
+            if state is None:
                 atomic_json(state_path, {"submission_uncertain": True})
                 self.report("提交解析", "申请云端解析任务")
                 try:
                     if mode == "mineru_agent":
                         data = self.api(api, "POST", "/api/v1/agent/parse/file", json={"file_name": "batch" + source.suffix.lower(), "language": "ch",
                             "enable_formula": True, "enable_table": True, "is_ocr": False})
-                        state = {"task_id": data["task_id"], "upload_url": data["file_url"], "uploaded": False}
+                        task_id, upload_url = data.get("task_id"), data.get("file_url")
                     else:
                         data = self.api(api, "POST", "/api/v4/file-urls/batch", json={"files": [{"name": "batch" + source.suffix.lower(), "is_ocr": True}],
                             "model_version": "vlm", "enable_formula": True, "enable_table": True, "language": "ch"})
-                        state = {"task_id": data["batch_id"], "upload_url": data["file_urls"][0], "uploaded": False}
-                except AppError:
-                    atomic_json(state_path, {"failed": True})
+                        urls = data.get("file_urls")
+                        task_id = data.get("batch_id")
+                        upload_url = urls[0] if isinstance(urls, list) and urls else None
+                    if not isinstance(task_id, str) or not task_id.strip():
+                        raise submission_uncertain()
+                    # 编号本身足以恢复查询，不因缺少上传地址而丢弃已创建的任务。
+                    state = {"task_id": task_id, "upload_url": upload_url, "uploaded": False}
+                except AppError as exc:
+                    if exc.details.get("reason") == "provider_rejected":
+                        atomic_json(state_path, {"failed": True})
                     raise
                 except httpx.HTTPStatusError as exc:
                     if 400 <= exc.response.status_code < 500 and exc.response.status_code != 408:
                         atomic_json(state_path, {"failed": True})
                     raise
                 atomic_json(state_path, state)
-            if state.get("submission_uncertain"):
-                raise AppError("mineru_submission_uncertain", "上次提交未取得任务编号，无法确认云端是否已接收；不会重复提交，可整份改用本地提取。")
-            if state.get("failed"):
+            if confirmed_failure(state):
                 raise AppError("mineru_failed", "上次请求已明确失败，请手动重试未完成部分。")
+            if not isinstance(state.get("task_id"), str) or not state["task_id"].strip():
+                raise submission_uncertain()
 
             def status():
                 path = "/api/v1/agent/parse/" if mode == "mineru_agent" else "/api/v4/extract-results/batch/"
@@ -126,21 +165,25 @@ class MinerUClient:
                 return result if mode == "mineru_agent" else result["extract_result"][0]
 
             # 上传响应丢失时先查询原任务，不重新创建解析任务。
-            result = status()
-            if not state["uploaded"] and result["state"] == "waiting-file":
-                self.report("上传文件", "正在上传待解析文件")
-                self.check()
-                with source.open("rb") as stream:
-                    response = storage.put(trusted_url(state["upload_url"]), content=stream)
-                response.raise_for_status()
-                state["uploaded"] = True
-                atomic_json(state_path, state)
             for _ in range(600):
                 self.check()
                 result = status()
                 current = result["state"]
                 if current == "done":
                     break
+                if current == "waiting-file" and not state.get("uploaded"):
+                    upload_url = state.get("upload_url")
+                    if not isinstance(upload_url, str) or not upload_url:
+                        raise AppError("mineru_failed", "云端任务缺少上传地址，已保留原任务编号，不会重复提交。",
+                                       reason="upload_url_missing")
+                    self.report("上传文件", "正在上传待解析文件")
+                    self.check()
+                    with source.open("rb") as stream:
+                        response = storage.put(trusted_url(upload_url), content=stream)
+                    response.raise_for_status()
+                    state["uploaded"] = True
+                    atomic_json(state_path, state)
+                    continue
                 if current == "failed":
                     # 失败是明确终态；手动重试才允许创建替代请求。
                     state["failed"] = True
