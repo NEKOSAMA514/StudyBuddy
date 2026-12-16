@@ -31,9 +31,12 @@
     top: 0;
     transform: translateX(-100%);
     z-index: 102;
-    transition: transform 0.2s;
+    transition: transform 0.2s, visibility 0s 0.2s;
+    visibility: hidden;
   }
   .sidebar-open .sidebar {
+    visibility: visible;
+    transition-delay: 0s;
     transform: translateX(0);
   }
   .sidebar-toggle { display: grid; }
