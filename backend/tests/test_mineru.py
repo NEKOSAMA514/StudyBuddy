@@ -597,3 +597,80 @@ def test_actual_ocr_and_network_wait_do_not_hold_pdfium_lock(configured, monkeyp
             assert result and len(future.result(timeout=2)[0]) == 1
         finally:
             release.set()
+
+
+@pytest.mark.parametrize("reply", [{}, {"code": False}, {"code": "unexpected"}, {"code": 0, "data": {}}])
+def test_unknown_cloud_reply_does_not_create_a_second_job_on_manual_retry(client, configured, monkeypatch, reply):
+    calls = []
+
+    def handle(request):
+        calls.append(request.method)
+        return httpx.Response(200, json=reply)
+
+    monkeypatch.setattr(mineru, "Client", lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handle), **kwargs))
+    monkeypatch.setattr(configured, "images", lambda *args: ([], []))
+    document = pending(client)
+    base = f"/api/v1/documents/{document['id']}"
+    for _ in range(2):
+        assert client.post(base + "/extract", json={"parser": "mineru_agent"}).status_code == 202
+        drain(configured)
+        state = client.get(base + "/extraction").json()
+        assert state["status"] == "failed"
+        assert state["error"]["code"] == "mineru_submission_uncertain"
+        assert state["error"]["error_id"] and state["error"]["stage"] == "document_cloud"
+    assert calls == ["POST"]
+
+
+@pytest.mark.parametrize("cached", ["{}", "null", "{broken", '{"failed":"false"}'])
+def test_unreadable_existing_remote_record_is_not_a_new_job(tmp_path, monkeypatch, cached):
+    calls = []
+
+    def handle(request):
+        calls.append(request.method)
+        return httpx.Response(400)
+
+    monkeypatch.setattr(mineru, "Client", lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handle), **kwargs))
+    (tmp_path / "remote.json").write_text(cached, encoding="utf-8")
+    adapter = mineru.MinerUClient("", lambda: None, lambda _: None, lambda *_: None)
+    with pytest.raises(AppError) as caught:
+        adapter.parse(tmp_path / "source.pdf", tmp_path, "mineru_agent", 1)
+    assert caught.value.code == "mineru_submission_uncertain" and not calls
+    assert (tmp_path / "remote.json").read_text(encoding="utf-8") == cached
+
+
+@pytest.mark.parametrize("mode", ["mineru_agent", "mineru_vlm"])
+@pytest.mark.parametrize("failure", ["missing_upload_url", "lost_upload_reply"])
+def test_known_id_survives_partial_submit_or_upload_reply(tmp_path, monkeypatch, mode, failure):
+    calls = []
+    source = tmp_path / "batch.pdf"
+    source.write_bytes(sample("pdf"))
+    waiting = True
+
+    def handle(request):
+        nonlocal waiting
+        calls.append(request.method)
+        if request.method == "POST":
+            data = {"task_id": "original", "batch_id": "original"}
+            if failure == "lost_upload_reply":
+                url = "https://cdn-mineru.openxlab.org.cn/upload"
+                data.update(file_url=url, file_urls=[url])
+            return httpx.Response(200, json={"code": 0, "data": data})
+        if request.method == "PUT":
+            raise httpx.ReadTimeout("upload reply lost", request=request)
+        if request.url.host == "mineru.net":
+            assert request.url.path.endswith("/original")
+            result = {"state": "waiting-file" if waiting else "done",
+                      "markdown_url": "https://cdn-mineru.openxlab.org.cn/full.md",
+                      "full_zip_url": "https://cdn-mineru.openxlab.org.cn/result.zip"}
+            waiting = False
+            return httpx.Response(200, json={"code": 0, "data": result if mode == "mineru_agent" else {"extract_result": [result]}})
+        return httpx.Response(200, content=b"# Official" if mode == "mineru_agent" else zip_result())
+
+    monkeypatch.setattr(mineru, "Client", lambda **kwargs: httpx.Client(transport=httpx.MockTransport(handle), **kwargs))
+    adapter = mineru.MinerUClient("test-only", lambda: None, lambda _: None, lambda *_: None)
+    with pytest.raises(httpx.ReadTimeout if failure == "lost_upload_reply" else AppError):
+        adapter.parse(source, tmp_path, mode, 2)
+    assert mineru.read_json(tmp_path / "remote.json")["task_id"] == "original"
+    text, _ = adapter.parse(source, tmp_path, mode, 2)
+    assert text.startswith("# Official")
+    assert calls == ["POST", "GET"] + (["PUT"] if failure == "lost_upload_reply" else []) + ["GET", "GET"]
