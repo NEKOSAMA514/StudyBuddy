@@ -78,6 +78,43 @@ def test_signed_device_collision_and_indirect_urls_are_rejected():
     assert partner_device_targets(rejected) == {}
 
 
+@pytest.mark.parametrize("host", ["edge.bilivideo.com", "edge.bilivideo.cn"])
+def test_mixed_snapshot_keeps_original_first_party_tracks_under_guard(host):
+    video = OTHER.replace("edge.bilivideo.com", host)
+    audio = video.replace("synthetic.m4s", "audio.m4s")
+    tracks = [fmt(video), fmt(audio)]
+    assert not partner_device_targets(private({"formats": tracks}))
+    targets = partner_device_targets(private({"formats": [*tracks, fmt()]}))
+    assert targets == {URL: DEVICE, video: DEVICE, audio: DEVICE}
+
+    class Base:
+        def process_info(self, info):
+            return info
+
+    downloader = protected_downloader(Base, PartnerScope(targets))()
+    for pair in (tracks, [fmt(), fmt(audio)], [fmt(video), fmt()]):
+        assert downloader.process_info({"requested_formats": pair})["requested_formats"] == pair
+    with pytest.raises(DownloadError):
+        downloader.process_info({"requested_formats": [fmt(video), fmt(audio + "&extra=1")]})
+
+
+@pytest.mark.parametrize("candidate", [
+    fmt(OTHER.replace("edge.bilivideo.com", "edge.bilivideo.com.invalid")),
+    fmt(OTHER.replace("synthetic-device%2FA", "different-device")),
+    fmt(OTHER.replace("buvid=", "Buvid=")),
+    fmt(OTHER + "&buvid=synthetic-device%2FA"),
+    fmt(OTHER + "&buvid3=synthetic-device%2FA"),
+    fmt(OTHER, fragments=[{"url": OTHER}]),
+    fmt(OTHER, protocol="m3u8_native"),
+])
+def test_mixed_snapshot_rejects_unverified_first_party_tracks(candidate):
+    info = {"formats": [fmt(), candidate], "requested_formats": [fmt(OTHER)]}
+    targets = partner_device_targets(info)
+    assert targets == {URL: DEVICE}
+    with pytest.raises(DownloadError):
+        PartnerScope(targets).check_format(candidate, DownloadError)
+
+
 @pytest.mark.parametrize("protected", [False, True])
 def test_stdin_selects_guard_only_for_partner_device_snapshot(monkeypatch, tmp_path, protected):
     selected = URL if protected else "https://ordinary.invalid/synthetic.mp4"
