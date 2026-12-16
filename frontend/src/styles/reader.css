@@ -380,7 +380,7 @@
 
 .chapter-meta button:hover { color: var(--reading-link); background: var(--reading-wash); }
 .reader-paper .summary-section > .note-heading h3 {
-  font-size: 1.44em;
+  font-size: calc(var(--reader-size) * 26 / 17);
   margin: 0 0 12px;
   line-height: 1.5;
   color: var(--reading-title);
@@ -390,14 +390,18 @@
 .reader-paper .markdown-content :is(h1,h2,h3,h4,h5,h6) {
   position: relative;
   padding-left: 15px;
-  font-size: 1.15em;
   font-weight: 650;
   line-height: 1.55;
   color: var(--reading-title);
   scroll-margin-top: 80px;
 }
-.reader-paper .note-mind-map > h4, .reader-paper .markdown-content h2 { font-size: 1.28em; }
-.reader-paper .markdown-content h3 { font-size: 1.2em; }
+/* 沿用 17px 正文时的六级标题体系；用户调字号后各级同步缩放。 */
+.reader-paper .markdown-content h1 { font-size: calc(var(--reader-size) * 26 / 17); }
+.reader-paper .note-mind-map > h4, .reader-paper .markdown-content h2 { font-size: calc(var(--reader-size) * 22 / 17); }
+.reader-paper .markdown-content h3 { font-size: calc(var(--reader-size) * 20 / 17); }
+.reader-paper .markdown-content h4 { font-size: calc(var(--reader-size) * 18 / 17); }
+.reader-paper .markdown-content h5 { font-size: var(--reader-size); }
+.reader-paper .markdown-content h6 { font-size: calc(var(--reader-size) * 16 / 17); }
 .reader-paper .markdown-content > :is(h1,h2,h3,h4,h5,h6):not(:first-child) { margin-top: 1.65em; }
 .reader-paper .note-mind-map > h4::before,
 .reader-paper .markdown-content :is(h1,h2,h3,h4,h5,h6)::before {
@@ -565,8 +569,8 @@
   .reader-popover { inset: 54px 12px auto auto; }
   .reader-aside { top: clamp(64px, var(--source-top, 64px), 70dvh); width: calc(100vw - 16px); right: 8px; bottom: 8px; }
   .reader-paper { padding-top: 20px; }
-  .reader-paper .overview h3, .reader-paper > .note-title { font-size: 1.5em; }
-  .reader-paper .summary-section > .note-heading h3 { font-size: 1.35em; margin-block: 0 8px; }
+  .reader-paper .overview h3, .reader-paper > .note-title { font-size: 1.67em; }
+  .reader-paper .summary-section > .note-heading h3 { margin-block: 0 8px; }
   .chapter-meta { gap: 2px 6px; }
   .reader-paper .markdown-table :is(th, td) { padding: 8px; min-width: 90px; }
 }

@@ -148,7 +148,7 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
     expect(await element.evaluate(node => (node as any).keptForSearch)).toBe(true);
     expect(await page.evaluate(() => scrollY)).toBe(0);
     await page.reload(); await expect(page.locator(`#${anchor}`)).toBeFocused();
-    await page.getByRole("link", { name: "返回笔记中心", exact: false }).click();
+    await page.getByRole("button", { name: "返回", exact: true }).click();
     await expect(page.getByRole("searchbox")).toHaveValue("酶");
     expect(state.unexpected).toEqual([]); expect(state.writes).toEqual([]);
   });
@@ -334,10 +334,12 @@ test("隔离笔记真实搜索接口与来源定位闭环", async ({ page, reque
     await expect(group).toBeVisible();
     await group.getByRole("link").first().click();
     await expect(page.locator("#document-note-C1")).toBeFocused();
+    await page.getByRole("button", { name: "版本与导出" }).click();
     await expect(page.getByRole("link", { name: "下载 Markdown", exact: true })).toHaveAttribute("href", new RegExp(taskId));
+    await page.keyboard.press("Escape");
     await expect(page.locator("#document-notes .cite-button, #document-notes .document-sources")).toHaveCount(0);
     await expect(page.locator("#document-note-C1 .document-source-label")).toContainText("来源：");
-    await page.locator(".document-preview summary").click();
+    await page.getByRole("button", { name: "原文", exact: true }).click();
     await expect(page.locator("#document-unit-D1")).toBeVisible();
     expect(writes).toEqual([]);
   } finally {
