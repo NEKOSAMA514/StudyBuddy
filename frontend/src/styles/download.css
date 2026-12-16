@@ -1,9 +1,4 @@
 /* 链接解析、画质和下载状态沿用面板间距，扫码弹窗的操作单独布局。 */
-.video-download {
-  padding: 24px;
-  margin-bottom: 24px;
-}
-
 .bilibili-login-actions {
   display: flex;
   align-items: center;
@@ -56,12 +51,6 @@
   margin: 20px auto;
 }
 
-.video-download .panel-header {
-  padding: 0;
-  margin-bottom: 18px;
-}
-
-.video-link-form label,
 .video-quality-controls label {
   font-size: 13px;
   color: var(--text-secondary, #888);
@@ -74,10 +63,6 @@
   gap: 12px;
 }
 
-.video-link-controls {
-  margin-top: 8px;
-}
-
 .video-link-controls input {
   flex: 1;
   min-width: 0;
@@ -87,7 +72,6 @@
   border-radius: 9px;
 }
 
-.video-link-controls input,
 .video-quality-controls select {
   padding: 10px 12px;
   border: 1px solid var(--control-border);

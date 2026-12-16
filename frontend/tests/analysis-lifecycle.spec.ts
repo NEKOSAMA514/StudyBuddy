@@ -740,14 +740,14 @@ test("直接打开设置返回首页，空和未知地址兼容原导航", async
   await page.goto("/#settings");
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page.locator(".home-screen h1")).toHaveText(
-    "今天，想从哪里开始？",
+    "新建笔记",
   );
   for (const hash of ["#", "#unknown", "#summary/one/extra", ""]) {
     await page.evaluate((hash) => {
       location.hash = hash;
     }, hash);
     await expect(page.locator(".home-screen h1")).toHaveText(
-      "今天，想从哪里开始？",
+      "新建笔记",
     );
   }
   await page.evaluate(() => {

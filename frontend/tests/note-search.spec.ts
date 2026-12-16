@@ -99,7 +99,7 @@ test("搜索提交、高亮、分页、URL恢复、空结果和失败重试", as
   await expect(page.locator(".note-search-group")).toHaveCount(1);
   state.failSearch = true;
   await page.getByRole("button", { name: "搜索", exact: true }).click();
-  await expect(page.locator(".note-search-state").getByText("搜索读取失败", { exact: true })).toBeVisible();
+  await expect(page.locator(".note-search-state").getByText("搜索读取失败（错误编号：search-failure）", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "重新搜索" }).click();
   await expect(page.locator(".note-search-group")).toHaveCount(2);
   await input.fill("空"); await input.press("Enter");

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import { notifyError } from "./notifications";
 import { errorText, reportClientError } from "./api";
 import { BilibiliLogin } from "./BilibiliLogin";
@@ -25,15 +26,19 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
   const { session: bilibiliSession, intent: loginIntent, continueAnonymously, open: openLogin, close: closeLogin, complete: completeLogin } = login;
 
   return <section className="panel video-download" aria-label="视频链接下载">
-    <div className="panel-header"><h2>从视频链接下载</h2><span>B 站、YouTube 等</span></div>
+    <label htmlFor="video-link" className="intake-copy"><strong>下载视频</strong>
+      <span>粘贴视频网址、分享文案或 BV 号</span>
+      <img className="entry-art" alt="" src="/download.svg" />
+    </label>
     <form className="video-link-form" onSubmit={event => { event.preventDefault(); void parse(); }}>
-      <label htmlFor="video-link">视频链接</label>
       <div className="video-link-controls">
-        <input id="video-link" type="text" required placeholder="粘贴视频链接、B站分享文案或 BV 号" value={url} disabled={busy || running}
-          onChange={event => changeUrl(event.target.value)} />
+        <div className="video-link-field"><Icon name="link" />
+        <input id="video-link" aria-label="视频链接" type="text" required autoComplete="off" placeholder="视频链接或 BV 号" value={url} disabled={busy || running}
+          onChange={event => changeUrl(event.target.value)} /></div>
         <button type="submit" className={metadataReady ? "secondary" : "primary"} disabled={busy || running || !url.trim()}>{busy && !task ? "正在解析…" : "解析链接"}</button>
       </div>
     </form>
+    <small>B 站、YouTube 等</small>
     {bilibiliLink && (bilibiliMode === "anonymous" || bilibiliSession?.state === "logged_in") && <div className="bilibili-parse-mode">
       {bilibiliMode === "anonymous" ? <span role="status">本轮使用匿名解析和下载。</span>
         : <span>默认使用已登录的 B 站会话。</span>}

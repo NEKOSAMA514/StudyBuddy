@@ -22,7 +22,7 @@ function Highlight({ text, ranges }: { text: string; ranges: number[][] }) {
 
 // 章节标题优先，摘要次之，文件和版本弱化；复用已有面板、控件与主题。
 export function NoteSearch({ query, page, view = "search" }: { query: string; page: number; view?: "search" | "marks" }) {
-  return <section className="note-search" aria-label="笔记中心">
+  return <section className={view === "marks" ? "note-search marks" : "note-search search-results"} aria-label="笔记中心">
     <div className="heading"><h1>{view === "marks" ? "我的重点" : "搜索结果"}</h1></div>
     <nav className="note-center-views" aria-label="笔记中心内容">
       <a className="secondary" aria-current={view === "search" ? "page" : undefined}

@@ -47,16 +47,16 @@ test("主页及侧栏入口显示上传和文件列表，不恢复上次文件",
   const video = await save(request, "历史文件.mp4");
   await page.addInitScript(id => localStorage.setItem("studybuddy-video", id), video.id);
   await page.goto("/#");
-  await page.locator(".home-options").getByRole("button", { name: /^笔记中心/ }).click();
+  await page.locator(".recents").getByRole("button", { name: "资料库" }).click();
   await expect(page).toHaveURL(/#summary$/);
-  await expect(page.getByRole("heading", { name: "资料管理", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "资料库", exact: true })).toBeVisible();
   const list = page.getByRole("region", { name: "文件列表", exact: true });
   await expect(list.getByText(video.filename, { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "文件上传", exact: true })).toBeVisible();
   await expect(page.locator(".player-panel")).toHaveCount(0);
   await list.getByRole("button", { name: video.filename, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#summary/${video.id}$`));
-  await page.locator(".sidebar").getByRole("button", { name: "笔记中心", exact: true }).click();
+  await page.locator(".sidebar").getByRole("button", { name: "资料库", exact: true }).click();
   await expect(list).toBeVisible();
   await expect(page.locator(".player-panel")).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("file-library.png"), fullPage: true });
@@ -72,7 +72,7 @@ test("键盘选择上传只保存文件，手动确认模型才创建任务", as
   expect(health.max_duration_seconds).toBe(5 * 60 * 60);
   await expect(page.getByRole("region", { name: "文件上传", exact: true })).toContainText("视频最大 5 GB · 最长 5 小时");
   const chooserPromise = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: /点击或拖拽文件到这里/ }).focus();
+  await page.getByRole("button", { name: /上传文件.*选择文件/ }).focus();
   await page.keyboard.press("Enter");
   await (await chooserPromise).setFiles(payload("手动处理.mp4"));
   await expect(page).toHaveURL(/#summary\/[^/]+$/);
@@ -202,7 +202,7 @@ test("上传失败留在入口，可重选同一文件重试", async ({ page }) 
   await input.setInputFiles(payload("重试文件.mp4"));
   await expect(page.getByRole("alert").filter({ hasText: "测试上传失败" })).toBeVisible();
   await expect(page).toHaveURL(/#summary$/);
-  await expect(page.getByRole("button", { name: /点击或拖拽文件到这里/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /上传文件.*选择文件/ })).toBeEnabled();
   await page.getByLabel("选择本地文件", { exact: true }).setInputFiles(payload("重试文件.mp4"));
   await expect(page).toHaveURL(/#summary\/[^/]+$/);
   await expect(page.getByRole("dialog")).toHaveCount(0);

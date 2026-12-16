@@ -58,6 +58,10 @@
   .desk-field kbd { display: none; }
   .expanded .search-dismiss { display: block; width: 46px; }
   .desk-field input { font-size: 16px; }
+  /* 在搜索结果页保留可见输入框，避免为调整关键词再点一次放大镜。 */
+  main:has(.search-results) .topbar :is(.brand, .search-open) { display: none; }
+  main:has(.search-results) .desk-search { flex: 1; }
+  main:has(.search-results) .desk-field { display: flex; width: auto; }
   .heading {
     margin-top: 20px;
   }
