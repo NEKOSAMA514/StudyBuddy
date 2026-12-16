@@ -1,4 +1,4 @@
-from ..error_codes import REQUEST_RETRY_ERRORS, VALIDATION_ACTIONS
+from ..error_codes import REQUEST_RETRY_ERRORS, VALIDATION_ACTIONS, model_response_failure
 import asyncio
 from .callbacks import ChapterCallbacks
 import json
@@ -11,7 +11,7 @@ from contextvars import ContextVar
 import httpx
 from pydantic import ValidationError
 from ..errors import AppError, model_error_message
-from ..diagnostics import Diagnostics
+from ..diagnostics import Diagnostics, certificate_failure, exception_chain
 from .budgets import message_characters
 from .markdown import parse_chapters
 from .activity import emit
@@ -19,6 +19,28 @@ from .activity import emit
 logger = logging.getLogger("studybuddy")
 request_context = ContextVar("model_request_context", default=("connection_test", []))
 activity_context = ContextVar("model_activity_context", default=None)
+
+
+class IncompleteStream(ValueError):
+    """传输结束但缺少完整最终答案。"""
+
+
+def transport_reason(exc):
+    if certificate_failure(exception_chain(exc)):
+        return "tls_certificate"
+    if isinstance(exc, httpx.ReadTimeout):
+        return "read_timeout"
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "connect_timeout"
+    if isinstance(exc, httpx.TimeoutException):
+        return "transport_timeout"
+    if isinstance(exc, httpx.ProxyError):
+        return "proxy_failed"
+    if isinstance(exc, httpx.ConnectError):
+        return "connection_failed"
+    if isinstance(exc, httpx.DecodingError):
+        return "decoding_failed"
+    return "transport_failed"
 
 
 # 所有并发请求、重试和修正共用一个发送间隔，限制实际发出请求的频率。
@@ -129,8 +151,9 @@ class ModelClient:
             self.notify("pacing")
             await self.pacer.wait()
             self.check_stop()
+            # 本地停止、任务计数或配置失败不属于上游响应，也不能触发重发。
+            self.before_request()
             try:
-                self.before_request()
                 self.calls += 1
                 logger.info("operation=%s chapters=%s request_sent=%s attempt=%s", *request_context.get(), self.calls, attempt + 1)
                 request_stats = {"status": "running", "usage": None}
@@ -143,10 +166,7 @@ class ModelClient:
                         try:
                             response.raise_for_status()
                         except httpx.HTTPStatusError as cause:
-                            code = ("model_access_denied" if response.status_code in {401, 402, 403} else
-                                    "model_request_rejected" if response.status_code in {400, 404, 405, 413, 415, 422} else
-                                    "model_unavailable")
-                            self.response_error(code, response.text, cause)
+                            self.response_error("model_unavailable", response.text, cause)
                     body = None
                     try:
                         if self.settings.llm_stream:
@@ -170,10 +190,12 @@ class ModelClient:
                         message = "模型接口没有返回完整的最终答案；不会将推理过程当成总结。"
                         if not self.settings.llm_stream and (not isinstance(body, dict) or not body.get("choices")):
                             message = self.redact_error(model_error_message(response.text))
-                        raise AppError("model_response_invalid", message) from exc
+                        reason = "stream_incomplete" if isinstance(exc, IncompleteStream) else "invalid_response"
+                        raise AppError("model_response_invalid", message, reason=reason) from exc
             except AppError as exc:
                 # 只重试请求边界上的上游错误；配置错误、长度拆分和正文校验另行处理。
-                if exc.code not in REQUEST_RETRY_ERRORS or attempt == 2:
+                unfinished = exc.code == "model_incomplete" and exc.details.get("reason") == "generation_incomplete"
+                if attempt == 2 or (exc.code not in REQUEST_RETRY_ERRORS and not unfinished):
                     raise
                 reference = None
                 message = (f"模型输出被平台拦截，{retry_delay}秒后重试。" if exc.code == "model_output_filtered"
@@ -187,11 +209,12 @@ class ModelClient:
             except (httpx.TransportError, httpx.DecodingError) as exc:
                 code = ("model_timeout" if isinstance(exc, httpx.TimeoutException) else
                         "model_response_invalid" if isinstance(exc, httpx.DecodingError) else "model_network_error")
-                if attempt == 2:
-                    raise AppError(code, "模型请求失败；识别结果已保存，请查看错误报告。") from exc
+                reason = transport_reason(exc)
+                if attempt == 2 or reason == "tls_certificate":
+                    raise AppError(code, "模型请求失败；识别结果已保存，请查看错误报告。", reason=reason) from exc
                 reference = None
                 if self.diagnostics:
-                    reference = self.diagnostics.record(code, f"模型请求失败，{retry_delay}秒后重试。", exc,
+                    reference = self.diagnostics.record(code, f"模型请求失败，{retry_delay}秒后重试。", exc, reason=reason,
                                             attempt=attempt + 1, retry_delay_seconds=retry_delay, model=self.settings.llm_model)
                 self.notify("retry_wait", message=f"模型请求失败，{retry_delay}秒后重试。", level="warning", error=reference)
                 request_stats["status"] = "retry_wait"
@@ -228,24 +251,11 @@ class ModelClient:
             body = json.loads(raw)
         except (ValueError, TypeError, RecursionError):
             body = None
-        if isinstance(body, dict):
-            error = body.get("error", body)
-            if isinstance(error, dict):
-                markers = {str(error.get(field, "")).lower() for field in ("code", "type")}
-                if markers & {"401", "402", "403", "invalid_api_key", "invalidapikey", "authentication_error",
-                              "permission_denied", "accessdenied", "quota_exceeded", "insufficient_quota"}:
-                    code = "model_access_denied"
-                elif markers & {"400", "404", "405", "413", "415", "422", "invalid_request_error",
-                                "invalid_parameter", "invalidparameter", "unsupported_parameter", "model_not_found"}:
-                    code = "model_request_rejected"
-                elif "data_inspection_failed" in markers:
-                    code = ("model_output_filtered" if "output data may contain inappropriate content" in
-                            str(error.get("message", "")).lower() else "model_request_rejected")
-                elif any(marker.startswith("throttling.") or marker in {"rate_limit_exceeded", "rate_limit_error"} or
-                         marker.isdigit() and (int(marker) == 429 or 500 <= int(marker) < 600) for marker in markers):
-                    code = "model_unavailable"
-        raise AppError(code, self.redact_error(model_error_message(raw))) from (cause or RuntimeError(
-            "模型接口原始报错：" + self.redact_error(raw)))
+        status = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
+        error = body.get("error", body) if isinstance(body, dict) else {}
+        code, reason = model_response_failure(code, error if isinstance(error, dict) else {}, status)
+        raise AppError(code, self.redact_error(model_error_message(raw)), reason=reason,
+                       upstream_status=status) from (cause or RuntimeError("模型接口原始报错：" + self.redact_error(raw)))
 
     @staticmethod
     def check_finish(reason):
@@ -254,7 +264,8 @@ class ModelClient:
         if reason == "content_filter":
             raise AppError("model_output_filtered", "模型输出被平台拦截，答案未完成。")
         if reason == "insufficient_system_resource":
-            raise AppError("model_incomplete", "模型没有完成答案生成，请检查平台状态后重试。")
+            raise AppError("model_incomplete", "模型没有完成答案生成，请检查平台状态后重试。",
+                           reason="generation_incomplete")
 
     # 逐行读取最终答案和用量，拒绝截断、过滤及超时响应，不保存推理内容。
     async def read_stream(self, response):
@@ -263,7 +274,7 @@ class ModelClient:
         deadline = time.monotonic() + 300
         async for line in response.aiter_lines():
             if time.monotonic() > deadline:
-                raise AppError("model_timeout", "模型流式响应超过五分钟，已停止等待。")
+                raise AppError("model_timeout", "模型流式响应超过五分钟，已停止等待。", reason="stream_timeout")
             if not line and error_data is not None:
                 self.response_error("model_stream_error", "\n".join(error_data))
             if line.startswith("event:"):
@@ -313,7 +324,7 @@ class ModelClient:
         if error_data is not None:
             self.response_error("model_stream_error", "\n".join(error_data))
         if not finished or not "".join(parts).strip():
-            raise ValueError("incomplete stream")
+            raise IncompleteStream("incomplete stream")
         return "".join(parts)
 
 

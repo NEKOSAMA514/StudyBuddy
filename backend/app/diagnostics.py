@@ -46,6 +46,11 @@ def exception_chain(exc):
 ASR_FALLBACK = "语音识别未完成，继续使用画面文字。"
 
 
+def certificate_failure(causes):
+    return any(isinstance(cause, ssl.SSLCertVerificationError) or
+               isinstance(cause, httpx.TransportError) and "CERTIFICATE_VERIFY_FAILED" in str(cause) for cause in causes)
+
+
 def error_summary(code, message, causes, *, reason=None):
     """优先采用已登记的业务原因；网络异常按类型判断，不匹配供应商文案。"""
     if code == "invalid_input":
@@ -65,8 +70,7 @@ def error_summary(code, message, causes, *, reason=None):
         return "文档无法解析，可能已损坏、加密或与扩展名不符。"
     if code == "model_output_validation":
         return VALIDATION_ACTIONS.get(reason, "模型输出的结构或引用校验未通过。")
-    if any(isinstance(cause, ssl.SSLCertVerificationError) or
-           isinstance(cause, httpx.TransportError) and "CERTIFICATE_VERIFY_FAILED" in str(cause) for cause in causes):
+    if certificate_failure(causes):
         return "SSL/TLS 证书校验失败，请查看错误报告。"
     if any(isinstance(cause, ssl.SSLError) or
            isinstance(cause, httpx.TransportError) and "[SSL:" in str(cause) for cause in causes):
