@@ -359,3 +359,25 @@ test("重点列表亮暗主题与375宽度，纯文本和键盘链接可用", as
     await page.screenshot({ animations: "disabled", path: test.info().outputPath(`center-marks-${width}-${theme}.png`) });
   }
 });
+
+test("重点列表按资料种类筛选并直接取消标记，失败保留内容", async ({ page }) => {
+  const { state } = await reader(page, "document", "concise");
+  state.marks.latest = [{ chapter_id: "C1", heading_index: 1 }];
+  state.marks.previous = [{ chapter_id: "C1", heading_index: 2 }];
+  await page.goto("/#notes?view=marks&page=1");
+  const group = page.getByRole("group", { name: "筛选本页重点" });
+  await group.getByRole("button", { name: "视频" }).click();
+  await expect(page.locator(".note-search-hit")).toHaveCount(0);
+  await group.getByRole("button", { name: "文档" }).click();
+  await expect(page.locator(".note-search-hit")).toHaveCount(2);
+  const old = page.locator(".note-search-hit").filter({ hasText: "上一份笔记" });
+  state.failSave = true;
+  await old.getByRole("button", { name: /取消重点/ }).click();
+  await expect(page.locator(".marks .notice")).toContainText("标记保存失败");
+  await expect(old).toBeVisible();
+  await old.getByRole("button", { name: /取消重点/ }).click();
+  await expect(page.locator(".note-center-status")).toContainText("已标记 1 处重点");
+  await expect(old).toHaveCount(0);
+  expect(state.writes).toEqual(Array(2).fill({ id: "previous", chapter_id: "C1", heading_index: 2, marked: false }));
+  expect(state.marks.latest).toHaveLength(1);
+});
