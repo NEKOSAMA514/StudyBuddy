@@ -72,5 +72,39 @@ KNOWN_ERRORS.update({"document_missing", "document_task_missing", "document_busy
                      "document_dependency", "encrypted_document", "invalid_document", "invalid_document_task_state",
                      "notes_unavailable", "mind_map_generation_failed"})
 
+def model_response_failure(default_code, error, status):
+    """HTTP 状态与供应商标识分开取证，不能从提示文案猜网络原因。"""
+    markers = {str(error.get(field, "")).lower() for field in ("code", "type")}
+    if markers & {"quota_exceeded", "insufficient_quota"}:
+        return "model_access_denied", "insufficient_quota"
+    if status == 401 or markers & {"401", "invalid_api_key", "invalidapikey", "authentication_error"}:
+        return "model_access_denied", "authentication_failed"
+    if status == 402 or "402" in markers:
+        return "model_access_denied", "payment_required"
+    if status == 403 or markers & {"403", "permission_denied", "accessdenied"}:
+        return "model_access_denied", "permission_denied"
+    if markers & {"400", "404", "405", "413", "415", "422", "invalid_request_error",
+                  "invalid_parameter", "invalidparameter", "unsupported_parameter", "model_not_found"}:
+        return "model_request_rejected", "request_rejected"
+    if "data_inspection_failed" in markers:
+        if "output data may contain inappropriate content" in str(error.get("message", "")).lower():
+            return "model_output_filtered", "output_filtered"
+        return "model_request_rejected", "request_rejected"
+    if status is not None and 400 <= status < 500 and status not in {408, 409, 429}:
+        return "model_request_rejected", "request_rejected"
+    if (status == 429 or markers & {"429", "rate_limit_exceeded", "rate_limit_error"}
+            or any(marker.startswith("throttling.") for marker in markers)):
+        return "model_unavailable", "rate_limited"
+    if status == 408:
+        return "model_unavailable", "upstream_timeout"
+    if status == 409:
+        return "model_unavailable", "upstream_conflict"
+    if status is not None and status >= 500:
+        return "model_unavailable", "upstream_5xx"
+    if any(len(m) == 3 and m.startswith("5") and m.isdecimal() for m in markers):
+        return "model_unavailable", "provider_unavailable"
+    return default_code, "provider_rejected"
+
+
 REQUEST_RETRY_ERRORS = frozenset({"model_unavailable", "model_output_filtered", "model_response_invalid",
-                                  "model_stream_error", "model_incomplete", "model_timeout"})
+                                  "model_stream_error", "model_timeout"})

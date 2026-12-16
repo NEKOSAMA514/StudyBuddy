@@ -439,3 +439,89 @@ def test_task_error_and_log_use_same_raw_message(client, app, video_file, monkey
     assert task["error"]["message"] == "SSL DNS timeout provider message"
     text = (settings.log_dir / task["error"]["log_file"].split("/")[-1]).read_text(encoding="utf-8")
     assert f"简要说明：{task['error']['message']}" in text
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_unfinished_generation_retries_only_cloud_reason(monkeypatch, tmp_path, streaming):
+    raw = '{"choices":[{"finish_reason":"insufficient_system_resource"}]}'
+    requests, waits = substitute(monkeypatch, "data: " + raw + "\n\n" if streaming else raw)
+    model = ModelClient(Settings(llm_key="fake-only", llm_stream=streaming))
+    model.diagnostics = Diagnostics(tmp_path)
+    activity = []
+    model.activity = lambda state, **details: activity.append((state, details))
+    with pytest.raises(AppError) as caught:
+        run_model(model, "request", [], max_tokens=1024)
+    assert len(requests) == model.calls == 3 and waits == [3, 3]
+    assert caught.value.code == "model_incomplete"
+    assert report(tmp_path, caught.value)[0]["reason"] == "generation_incomplete"
+    assert [entry["error"]["reason"] for state, entry in activity if state == "retry_wait"] == [
+        "generation_incomplete", "generation_incomplete"]
+
+
+def test_local_pre_send_failure_never_enters_request_retry(monkeypatch):
+    requests, waits = substitute(monkeypatch, "")
+    model = ModelClient(Settings(llm_key="fake-only"))
+    failure = AppError("model_incomplete", "本地文件不全", reason="model_files_incomplete")
+
+    def before_request():
+        raise failure
+
+    model.before_request = before_request
+    with pytest.raises(AppError) as caught:
+        run_model(model, "request", [], max_tokens=1024)
+    assert caught.value is failure and not requests and not waits and model.calls == 0
+
+
+@pytest.mark.parametrize("status,marker,code,reason,count", [
+    (401, "", "model_access_denied", "authentication_failed", 1),
+    (401, "rate_limit_error", "model_access_denied", "authentication_failed", 1),
+    (403, "", "model_access_denied", "permission_denied", 1),
+    (429, "insufficient_quota", "model_access_denied", "insufficient_quota", 1),
+    (429, "", "model_unavailable", "rate_limited", 3),
+    (503, "", "model_unavailable", "upstream_5xx", 3),
+    (408, "", "model_unavailable", "upstream_timeout", 3),
+    (409, "", "model_unavailable", "upstream_conflict", 3),
+    (418, "", "model_request_rejected", "request_rejected", 1),
+])
+def test_connection_api_separates_http_status_and_retry_cause(
+        client, app, monkeypatch, status, marker, code, reason, count):
+    raw = json.dumps({"error": {"code": marker, "message": "SSL DNS timeout provider detail"}})
+    requests, waits = substitute(monkeypatch, raw, status)
+    response = client.post("/api/v1/settings/model/test", json={"token": "fake-only",
+                           "free_tier_confirmed": True, "stream": False})
+    assert response.status_code == 400
+    error = response.json()["error"]
+    assert len(requests) == count and waits == [3] * (count - 1)
+    assert (error["code"], error["reason"], error["upstream_status"]) == (code, reason, status)
+    assert error["message"] == "SSL DNS timeout provider detail"
+    log = app.state.diagnostics.directory / error["log_file"].split("/")[-1]
+    assert reason in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("failure,reason,count", [
+    (httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED]"), "tls_certificate", 1),
+    (httpx.ProxyError("proxy unavailable"), "proxy_failed", 3),
+    (httpx.ReadTimeout("wait"), "read_timeout", 3),
+    (httpx.ConnectTimeout("wait"), "connect_timeout", 3),
+    (httpx.ConnectError("connection refused"), "connection_failed", 3),
+])
+def test_transport_reason_and_actual_attempts(monkeypatch, tmp_path, failure, reason, count):
+    requests, waits = substitute(monkeypatch, "", failure=failure)
+    model = ModelClient(Settings(llm_key="fake-only"))
+    model.diagnostics = Diagnostics(tmp_path)
+    with pytest.raises(AppError) as caught:
+        run_model(model, "request", [], max_tokens=1024)
+    assert model.calls == len(requests) == count and waits == [3] * (count - 1)
+    assert caught.value.__cause__ is failure and caught.value.details["reason"] == reason
+    report(tmp_path, caught.value)
+    assert all(reason in path.read_text(encoding="utf-8") for path in tmp_path.glob("*.log"))
+
+
+def test_partial_stream_has_its_own_reason(monkeypatch, tmp_path):
+    requests, waits = substitute(monkeypatch, 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n')
+    model = ModelClient(Settings(llm_key="fake-only", llm_stream=True))
+    with pytest.raises(AppError) as caught:
+        run_model(model, "request", [], max_tokens=1024)
+    assert model.calls == len(requests) == 3 and waits == [3, 3]
+    reference, _ = report(tmp_path, caught.value)
+    assert (reference["code"], reference["reason"]) == ("model_response_invalid", "stream_incomplete")
