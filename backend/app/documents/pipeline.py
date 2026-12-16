@@ -59,11 +59,14 @@ class DocumentPipeline:
             in_session(session, task, self.diagnostics)
 
     # 分段完成后发布可读草稿并递增正文修订号，停止中的已完成内容仍可保存。
-    def publish(self, identifier, value):
+    def publish(self, identifier, value, *, attempt):
         with self.sessions.begin() as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             task = session.get(DocumentTask, identifier)
-            if task and task.status in {"running", "stopping"}:
+            if task and task.attempts == attempt and task.status in {"running", "stopping"}:
+                # 同一任务的材料和分段配置已冻结，顺序回读检查点不能缩短已发布的草稿。
+                if (task.result or {}).get("completed_segments", 0) >= value["completed_segments"]:
+                    return
                 task.notes_revision += 1
                 task.result = {**value, "notes_revision": task.notes_revision}
                 task.updated_at = now()
@@ -105,7 +108,7 @@ class DocumentPipeline:
                 factory = ConciseDocumentGeneration if settings.note_style == "concise" else DetailedDocumentGeneration
                 generation = factory(task.id, folder, task.config, material, model, stop,
                     lambda: self.check(task.id), lambda *args: self.stage(task.id, *args),
-                    lambda value: self.publish(task.id, value))
+                    lambda value: self.publish(task.id, value, attempt=task.attempts))
                 generation.timings = timings
                 active, stopped = asyncio.create_task(generation.run()), asyncio.create_task(stop.wait())
                 try:

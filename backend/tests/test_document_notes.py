@@ -271,8 +271,8 @@ def test_multi_segment_drafts_resume_and_frozen_preferences(client, app, documen
     identifier = start(client, doc)
     pipeline = app.state.document_pipeline
     original = pipeline.publish
-    def pause(identifier, value):
-        original(identifier, value)
+    def pause(identifier, value, *, attempt):
+        original(identifier, value, attempt=attempt)
         client.post(f"/api/v1/document-tasks/{identifier}/stop")
     pipeline.publish = pause
     pipeline.run(identifier)
@@ -288,6 +288,53 @@ def test_multi_segment_drafts_resume_and_frozen_preferences(client, app, documen
     assert final["complete"] and final["chapters"][:len(partial["chapters"])] == partial["chapters"]
     assert all("解释逻辑关系" in r.content.decode() and "新偏好" not in r.content.decode() for r, _ in document_models[first_calls:])
     assert sum(1 for _, p in document_models if p.get("anchors", [None])[0] == "F1") == 1
+
+
+@pytest.mark.parametrize("style", ["detailed", "concise"])
+def test_replaying_first_checkpoint_does_not_shrink_published_draft(client, app, document_models, monkeypatch, style):
+    doc = upload(client, raw=("长文材料。\n" * 9000).encode())
+    client.put("/api/v1/settings/model", json={"token": "fake-document-secret", "stream": False})
+    response = client.post(f'/api/v1/documents/{doc["id"]}/analyses', json={"note_style": style})
+    assert response.status_code == 202
+    identifier = response.json()["task_id"]
+    control = f"/api/v1/document-tasks/{identifier}"
+    notes = f"/api/v1/document-analyses/{identifier}"
+    pipeline = app.state.document_pipeline
+    publish = pipeline.publish
+
+    def concise(_request, payload):
+        value = {"content_type": payload.get("content_type", "课程或教材"), "title": "笔记",
+                 "markdown": f"## 概念 [来源](#source-{payload['primary'][0]['id']})\n\n解释必要条件。"}
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(value)}}]})
+
+    if style == "concise":
+        document_models.hook = concise
+
+    def pause_after(task_id, value, *, attempt):
+        publish(task_id, value, attempt=attempt)
+        if value["completed_segments"] == stop_at:
+            assert client.post(control + "/stop").status_code == 202
+
+    monkeypatch.setattr(pipeline, "publish", pause_after)
+    stop_at = 2
+    pipeline.run(identifier)
+    draft = client.get(notes).json()
+    assert draft["completed_segments"] == 2 and not draft["complete"]
+    draft.pop("timings")  # 每次尝试都有自己的耗时，不属于正文。
+    calls = len(document_models)
+    for stop_at in (1, 2):
+        assert client.post(control + "/resume").status_code == 202
+        pipeline.run(identifier)
+        assert client.get(control).json()["status"] == "paused"
+        replayed = client.get(notes).json()
+        replayed.pop("timings")
+        assert replayed == draft
+        assert len(document_models) == calls
+    monkeypatch.setattr(pipeline, "publish", publish)
+    assert client.post(control + "/resume").status_code == 202
+    pipeline.run(identifier)
+    final = client.get(notes).json()
+    assert final["complete"] and final["chapters"][:len(draft["chapters"])] == draft["chapters"]
 
 
 def test_document_model_never_calls_video_input_processing():
