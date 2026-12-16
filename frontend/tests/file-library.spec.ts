@@ -279,6 +279,16 @@ test("文件列表展示超过 100 条及各种状态，行菜单不进入详情
     await expect(list.getByRole("row").filter({ hasText: filename }).locator(".status-pill")).toHaveText(status);
     await expect(page.locator(".sidebar .library-item").filter({ hasText: filename }).locator("small")).toHaveText(`PDF · ${status}`);
   }
+  const filters = list.getByRole("group", { name: "筛选资料" });
+  for (const [label, count] of [["文档", 2], ["视频", 105], ["待生成", 16], ["任务", 78], ["全部", 107]] as const) {
+    const filter = filters.getByRole("button", { name: label, exact: true });
+    await filter.click();
+    await expect(filter).toHaveAttribute("aria-pressed", "true");
+    await expect(list.locator("tbody tr")).toHaveCount(count);
+    await expect(list.getByRole("status")).toHaveText(`${count} 份`);
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(list.getByRole("button", { name: "资料-0.mp4", exact: true })).toBeVisible();
   await list.getByRole("button", { name: "管理文件：资料-0.mp4", exact: true }).click();
   await expect(page.getByRole("button", { name: "重命名", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#summary$/);

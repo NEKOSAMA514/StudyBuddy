@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
-import { FileMenu, type FileAction } from "./files/FileActions";
-import { fileStatusLabel } from "./files/fileStatus";
+import type { FileAction } from "./files/FileActions";
+import { FileShelf } from "./files/FileShelf";
 import { VideoDownload } from "./VideoDownload";
 
 import { Home } from "./Home";
@@ -78,28 +78,7 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
       </div>
       {home && intake}
       {home ? readError || <Home files={files} busy={busy} loading={loading} navigate={navigate} /> :
-      <section className="panel file-list" aria-label="文件列表">
-        <div className="panel-header"><h2>文件列表</h2><span>{files.length} 个文件</span></div>
-        {readError}
-        <div className="file-table-scroll">
-          <table>
-            <thead><tr><th scope="col">名称</th><th scope="col">类型</th><th scope="col">大小</th><th scope="col">上传时间</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
-            <tbody>{files.map(file => (
-              <tr key={file.id}>
-                <td><button className="file-name" disabled={busy} onClick={() => onOpen(file.id)}>
-                  {file.pinned && <span className="file-pin">置顶</span>}{file.filename}
-                </button></td>
-                <td>{file.kind === "document" ? `文档 · ${file.format.toUpperCase()}` : `视频 · ${file.media_info?.container?.toUpperCase() || "MP4"}`}</td>
-                <td>{file.size_bytes >= 1048576 ? `${(file.size_bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size_bytes / 1024))} KB`}</td>
-                <td>{new Date(file.created_at).toLocaleString("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })}</td>
-                <td><span className={`status-pill ${file.latest_task?.status || ""}`}>{fileStatusLabel(file)}</span></td>
-                <td><FileMenu file={file} disabled={busy} onAction={action => onAction(file.id, action)} /></td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-        {!files.length && !loadError && <p className="file-list-empty">{loading ? "正在读取文件…" : "还没有文件，上传第一份资料开始整理。"}</p>}
-      </section>}
+        <FileShelf files={files} busy={busy} loading={loading} error={readError} onOpen={onOpen} onAction={onAction} />}
       {!home && intake}
     </div>
   );
