@@ -76,10 +76,10 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
         <h1>{home ? "新建笔记" : "资料库"}</h1>
         {!home && <button type="button" className="primary" onClick={() => navigate("home")}><Icon name="add" />新建笔记</button>}
       </div>
-      {home && intake}
-      {home ? readError || <Home files={files} busy={busy} loading={loading} navigate={navigate} /> :
-        <FileShelf files={files} busy={busy} loading={loading} error={readError} onOpen={onOpen} onAction={onAction} />}
-      {!home && intake}
+      {!home && <FileShelf files={files} busy={busy} loading={loading} error={readError} onOpen={onOpen} onAction={onAction} />}
+      {/* 固定入口的挂载位置，切换工作台和资料库时不丢下载草稿或在途回执。 */}
+      {intake}
+      {home && (readError || <Home files={files} busy={busy} loading={loading} navigate={navigate} />)}
     </div>
   );
 }
