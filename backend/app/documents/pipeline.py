@@ -6,7 +6,8 @@ from sqlalchemy import update
 from ..db import DocumentTask, now
 from ..errors import AppError, TaskInterrupted, DocumentStopped
 from ..analysis.checkpoints import CheckpointCleanup
-from ..analysis.activity import TaskActivity, fail_preflight, in_session
+from ..analysis.activity import TaskActivity, in_session
+from ..analysis.worker import claim_task
 from .detailed import DetailedDocumentGeneration
 from .material import load_material, verify_snapshot
 from .model import DocumentModelClient
@@ -122,27 +123,16 @@ class DocumentPipeline:
                 self.model_control = None
 
     # 领取排队任务后核对材料和配置快照，统一处理成功、停止、中断与失败。
-    def run(self, identifier, *, shutdown=None):
-        if shutdown is not None and shutdown.is_set():
-            return
+    def run(self, identifier, *, shutdown=None, attempt=None):
         start = time.monotonic()
         timings = {}
-        with self.sessions.begin() as session:
-            task = session.get(DocumentTask, identifier)
-            if not task or task.status != "queued":
-                return
-            try:
-                check_generation(task.config)
-            except AppError as exc:
-                fail_preflight(session, task, self.diagnostics, exc)
-                return
-            if not session.execute(update(DocumentTask).where(DocumentTask.id == identifier, DocumentTask.status == "queued")
-                                   .values(status="running", stage="checking", updated_at=now())).rowcount:
-                return
+        task = claim_task(self.sessions, DocumentTask, identifier, attempt, shutdown,
+                          self.diagnostics, check_generation, stage="checking")
+        if task is None:
+            return
+        attempt = task.attempts
         try:
             self.shutdown = shutdown
-            with self.sessions() as session:
-                task = session.get(DocumentTask, identifier)
             activity = TaskActivity(self.sessions, DocumentTask, identifier, task.attempts, self.diagnostics)
             activity("preparing", message="检查文档材料" if task.attempts == 1 else "继续处理，检查可复用材料")
             self.check(identifier)
@@ -189,7 +179,7 @@ class DocumentPipeline:
             try:
                 with self.sessions.begin() as session:
                     task = session.get(DocumentTask, identifier)
-                    if task:
+                    if task and task.attempts == attempt:
                         task.timings = dict(timings)
             except Exception as exc:
                 self.diagnostics.record("task_timings_save_failed", "执行耗时保存失败，保留任务原有状态和退出原因。", exc, task_id=identifier)

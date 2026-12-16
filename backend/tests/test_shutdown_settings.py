@@ -71,7 +71,8 @@ def test_worker_stop_notifies_active_task_and_waits_outside_dispatch_lock(client
         recovery_message = "interrupted"
         def retry_checkpoint_cleanup(self):
             pass
-        def run(self, task_id, *, shutdown=None):
+        def run(self, task_id, *, shutdown=None, attempt=None):
+            assert attempt == 1
             started.set()
             assert release.wait(8)
         def cancel_model(self, task_id):

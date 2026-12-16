@@ -21,7 +21,7 @@ def test_active_task_reuse_model_conflict_delete_resume_and_retry_guards(client,
     created = client.post(f'/api/v1/videos/{video["id"]}/analyses', json=selection)
     assert created.status_code == 202, created.text
     active = created.json()["task_id"]
-    assert app.state.worker.pending.get_nowait() == ("video", active)
+    assert app.state.worker.pending.get_nowait() == ("video", active, 1)
     app.state.worker.pending.task_done()
     with app.state.sessions.begin() as session:
         session.get(Task, active).status = status

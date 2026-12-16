@@ -52,6 +52,10 @@ def error_summary(code, message, causes, *, reason=None):
         if reason in INPUT_PROBLEMS:
             return INPUT_PROBLEMS[reason][2]
         return "输入格式错误，请检查填写内容，详情见错误报告。"
+    if code == "worker_failed":
+        if reason == "claim_read_failed":
+            return "无法读取排队任务，未开始本次处理。请检查本地数据库后手动重试。"
+        return "后台任务异常中断，已保存的内容仍可使用。请核对进度后手动重试。"
     if code == "subtitle_fetch_failed":
         return subtitle_message(reason)
     if code == "document_import_failed" and reason in DOCUMENT_PROBLEMS:

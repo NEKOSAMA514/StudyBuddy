@@ -57,7 +57,7 @@ class AnalysisService:
                 session.flush()
                 in_session(session, task, getattr(self.worker, "diagnostics", None))
                 task_id = task.id
-            self.worker.submit("video", task_id)
+            self.worker.submit("video", task_id, task.attempts)
         return {"task_id": task_id, "status": "queued", "reused": False}
 
     def analysis_preview(self, video_id, value):
@@ -121,7 +121,7 @@ class AnalysisService:
                 task.attempts += 1
                 task.updated_at = now()
                 in_session(session, task, getattr(self.worker, "diagnostics", None), message="继续处理，排队中")
-            self.worker.submit("video", task_id)
+            self.worker.submit("video", task_id, task.attempts)
         return {"task_id": task_id, "status": "queued"}
 
     def retry(self, task_id: str):
@@ -140,7 +140,7 @@ class AnalysisService:
                 task.attempts += 1
                 task.updated_at = now()
                 in_session(session, task, getattr(self.worker, "diagnostics", None), message="重试任务，排队中")
-            self.worker.submit("video", task_id)
+            self.worker.submit("video", task_id, task.attempts)
         return {"task_id": task_id, "status": "queued"}
 
     def analysis(self, analysis_id: str):
