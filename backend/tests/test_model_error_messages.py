@@ -226,18 +226,20 @@ def test_local_errors_do_not_enter_model_retries(monkeypatch, failure):
     assert caught.value is failure and len(requests) == 1 and waits == []
 
 
-@pytest.mark.parametrize("kind", ["http", "normal", "stream-data", "stream-event", "finish-normal", "finish-stream"])
+@pytest.mark.parametrize("kind", ["http", "http-mixed", "normal", "stream-data", "stream-event", "finish-normal", "finish-stream"])
 def test_output_filter_has_three_attempts_with_fixed_wait_and_original_report(monkeypatch, tmp_path, kind):
     token = "candidate-private-credential"
     message = "<400> InternalError.Algo.DataInspectionFailed: Output data may contain inappropriate content. " + token
     raw = json.dumps({"error": {"code": "data_inspection_failed", "type": "data_inspection_failed", "message": message},
                       "request_id": "inspection-request"})
+    if kind == "http-mixed":
+        raw = json.dumps({"code": 400, **json.loads(raw)})
     if kind.startswith("finish-"):
         choice = {"finish_reason": "content_filter", "message": {"content": "partial"}, "delta": {"content": "partial"}}
         raw = json.dumps({"choices": [choice], "usage": {"prompt_tokens": 7, "completion_tokens": 2}})
     streaming = kind in {"stream-data", "stream-event", "finish-stream"}
     content = ("event: error\n" if kind == "stream-event" else "") + "data: " + raw + "\n\n" if streaming else raw
-    requests, waits = substitute(monkeypatch, content, 400 if kind == "http" else 200)
+    requests, waits = substitute(monkeypatch, content, 400 if kind.startswith("http") else 200)
     model = ModelClient(Settings(llm_key=token, free_tier_confirmed=True, llm_stream=streaming))
     model.diagnostics = Diagnostics(tmp_path)
     with pytest.raises(AppError) as caught:
