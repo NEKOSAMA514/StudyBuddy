@@ -229,7 +229,10 @@ for (const theme of ["light", "dark"]) test(`${theme}主题窄屏目录收起后
   await expect(page.locator("#note-block-C2")).toBeFocused();
   const body = (await page.locator("#note-block-C1 .note-markdown").boundingBox())!;
   expect(body.width).toBeGreaterThanOrEqual(330);
-  await expect(page.getByRole("button", { name: "回到顶端" })).toBeInViewport();
+  const top = page.getByRole("button", { name: "回到顶端" });
+  await expect(top).toBeInViewport();
+  const mark = (await page.locator("#note-block-C2 .note-mark-button").boundingBox())!;
+  expect(mark.x + mark.width, "章节重点按钮不应随滚动经过回顶按钮下面").toBeLessThanOrEqual((await top.boundingBox())!.x);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

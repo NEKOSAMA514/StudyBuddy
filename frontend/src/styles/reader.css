@@ -571,7 +571,9 @@
   .reader-paper { padding-top: 20px; }
   .reader-paper .overview h3, .reader-paper > .note-title { font-size: 1.67em; }
   .reader-paper .summary-section > .note-heading h3 { margin-block: 0 8px; }
-  .chapter-meta { gap: 2px 6px; }
+  .chapter-meta { gap: 2px 6px; padding-right: 44px; }
+  .reader-paper .chapter-meta :is(.note-time-ranges, .document-source-summary) { flex-grow: 0; }
+  .reader-paper .chapter-meta .note-mark-control { margin-left: 0; }
   .reader-paper .markdown-table :is(th, td) { padding: 8px; min-width: 90px; }
 }
 @media (max-width: 540px) {
