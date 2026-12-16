@@ -376,7 +376,8 @@ test("下载完成后选择设置，取消不导入，确认后进入对应笔�
   expect(state.selections).toEqual([{ asr_option: "paraformer", ocr_option: "rapidocr", llm_profile_id: "default", note_style: "detailed" }]);
   await page.reload();
   await expect(page.locator("video")).toHaveAttribute("src", "/api/v1/videos/imported-video/content");
-  await page.getByRole("button", { name: "← 返回", exact: true }).click();
+  await expect(page.locator("#video-notes.reader-paper .task-panel")).toBeVisible();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   await expect(page.getByRole("region", { name: "文件列表", exact: true }).getByRole("status")).toHaveText("1 份");
   await expect(page.getByRole("button", { name: "开始生成笔记", exact: true })).toBeVisible();
 });
@@ -993,6 +994,8 @@ test("下载任务回执交接详情，列表及首次任务读取失败不丢�
   await expect(page).toHaveURL(/#summary\/imported-video$/);
   await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "链接下载测试视频-360P.mp4", exact: true })).toBeVisible();
+  await expect(page.locator("#video-notes.reader-paper .task-panel")).toBeVisible();
+  await expect(page.locator(".reader-cover")).toBeVisible();
   failList = false;
   await page.clock.runFor(5100);
   await expect(page.getByRole("button", { name: "停止处理", exact: true })).toBeEnabled();

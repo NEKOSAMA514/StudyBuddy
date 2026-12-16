@@ -25,7 +25,7 @@ export function DocumentNotes({ reader, result, reading, versionReading, task, v
   const mindMap = useNoteMindMap("document", result?.complete && task?.status === "succeeded" ? task.id : undefined);
   const mindMapView = <NoteMindMap map={mindMap} title={result?.title || ""} />;
   return <NotesPanel reader={reader} id="document-notes" title="文档笔记" notesRef={root} style={result?.note_style}
-    navigation={chapters.length > 0 ? <ChapterNavigator
+    navigation={chapters.length > 0 || reader?.generation ? <ChapterNavigator
         noteTitle={task?.status === "succeeded" && result?.complete !== false ? result?.title : undefined}
         mapAction={mindMap.unavailable ? undefined : mindMap.actions[0]} chapters={chapters.map(c => ({ ...c, source_label: c.source_labels.join("；") }))}
       notesRef={root} anchorPrefix="document-note" /> : undefined}
@@ -41,7 +41,7 @@ export function DocumentNotes({ reader, result, reading, versionReading, task, v
         <ul className="summary-tags">{result.tags.map((tag, i) => <li key={i}>#{tag}</li>)}</ul></> : <p>{task?.config.outline_preview}</p>}
       {mindMapView}
     </div>}
-    {!result && !reading.loading && !reading.error && <EmptyNotes />}
+    {!result && !reader?.generation && !reading.loading && !reading.error && <EmptyNotes />}
     {concise && <h3 className="note-title">{result.title}</h3>}
     {!hasOverview && mindMapView}
     {marks.notice}

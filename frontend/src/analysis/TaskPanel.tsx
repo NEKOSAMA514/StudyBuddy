@@ -17,6 +17,7 @@ export function TaskPanel({
   syncing,
   missing,
   retryRead,
+  compact = false,
 }: {
   task: Task | null;
   health: Health | null;
@@ -29,6 +30,7 @@ export function TaskPanel({
   syncing: boolean;
   missing: boolean;
   retryRead: () => void;
+  compact?: boolean;
 }) {
   const processing = !!task && !terminal.has(task.status);
   const outdatedRecognition =
@@ -45,10 +47,10 @@ export function TaskPanel({
       </div>
       {syncing && !missing && <p role="status">操作已接受，正在同步状态</p>}
       {missing && <p className="notice" role="alert">任务不存在，无法更新状态。<button className="secondary" onClick={retryRead}>重新读取任务</button></p>}
-      <TaskProgress progress={task?.progress} status={task?.status} />
-      <TaskActivity key={task?.id || "empty"} activity={task?.activity} status={task?.status} reconnecting={reconnecting}
+      {!syncing && <TaskProgress compact={compact} progress={task?.progress} status={task?.status} />}
+      {!syncing && <TaskActivity key={task?.id || "empty"} activity={task?.activity} status={task?.status} reconnecting={reconnecting}
         stage={task ? stageLabel(task.stage, task.progress.stage_labels) : "视频已保存，等待开始处理"}
-        error={task?.error} warnings={task?.warnings || []} />
+        error={task?.error} warnings={task?.warnings || []} />}
       {task?.notes_state === "partial" && (
         <div className="notice" role="status">
           <p>{task.segment_progress
@@ -130,7 +132,7 @@ export function TaskPanel({
           </button>
         </div>
       )}
-      {(!task || task.status === "succeeded") && (
+      {!syncing && (!task || task.status === "succeeded") && (
         <button className="secondary" disabled={busy} onClick={() => onStart()}>
           {task
             ? outdatedRecognition

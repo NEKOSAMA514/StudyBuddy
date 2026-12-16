@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Task } from "./types";
 import { clock } from "./util/time";
 
@@ -10,12 +11,15 @@ export function TaskProgress({
   status = "queued",
   label = "视频分析",
   detail,
+  compact = false,
 }: {
   progress?: Progress;
   status?: string;
   label?: string;
   detail?: string;
+  compact?: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   if (!progress) return <p className="muted">等待开始处理</p>;
   const p = progress;
   const steps = p.steps;
@@ -23,9 +27,11 @@ export function TaskProgress({
     completed: "已保存", overview: "生成整体概览" };
   const failed = ["failed", "interrupted"].includes(status);
   return (
-    <div className={`workflow-progress ${failed ? "has-failed" : ""}`}>
+    <div className={`workflow-progress ${failed ? "has-failed" : ""}`} data-compact={(compact && !expanded) || undefined}>
       <div className="progress-caption">
-        <span>步骤完成度</span>
+        {compact ? <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "收起详情" : "展开详情"}
+        </button> : <span>步骤完成度</span>}
         <strong>{p.percent}%</strong>
       </div>
       <div
@@ -55,7 +61,7 @@ export function TaskProgress({
               <span className="step-number">{done ? "✓" : i + 1}</span>
               <div>
                 <strong>
-                  {i + 1}. {title}
+                  {(!compact || expanded) && `${i + 1}. `}{title}
                 </strong>
                 <small>{description}</small>
                 {current && detail && <small>{detail}</small>}
