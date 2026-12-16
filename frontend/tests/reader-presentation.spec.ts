@@ -127,10 +127,10 @@ test(`${kind}-${style}阅读断点与实际正文宽度、控件和代码对比�
   const { writes } = await reader(page, kind, undefined, style);
   await page.locator(".summary-panel").scrollIntoViewIfNeeded();
   await expect(page.locator(".chapter-navigator")).toHaveCount(1);
-  for (const width of [1280, 701, 700, 375]) {
+  for (const width of [1280, 841, 840, 701, 700, 375]) {
     await page.setViewportSize({ width, height: 871 });
     for (const collapsed of [false, true]) {
-      if (width > 700) {
+      if (width > 840) {
         const currentlyCollapsed = await page.locator(".shell").evaluate(el => el.classList.contains("sidebar-collapsed"));
         if (currentlyCollapsed !== collapsed) await page.locator("main .desktop-sidebar-toggle").click();
       } else {

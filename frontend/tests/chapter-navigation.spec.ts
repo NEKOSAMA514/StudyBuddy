@@ -405,3 +405,52 @@ test("折叠后用数字轨道定位、返回刚才并快捷切换版本", async
     await expect(page.getByRole("button", { name: "版本与导出" })).toBeVisible();
   }
 });
+
+test("目录拖到最宽并跳转后，阅读工具不会重叠或移出屏幕", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await workspace(page, 20);
+  const handle = page.getByRole("separator", { name: "调整侧栏宽度" });
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(530, box.y + box.height / 2);
+  await page.mouse.up();
+  await expect(handle).toHaveAttribute("aria-valuenow", "460");
+  await page.getByRole("button", { name: "跳转到第 6 章：章节6" }).click();
+  await expect(page.getByRole("button", { name: "回到刚才" })).toBeVisible();
+  for (const width of [1280, 1150, 1060, 1024, 981, 980, 887, 841, 840, 790, 701, 700, 390, 375, 366, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const issues = await page.locator(".topbar").evaluate(top => {
+      const failures: string[] = [];
+      const buttons = Array.from(top.querySelectorAll<HTMLElement>("button"))
+        .filter(b => b.offsetWidth && !b.closest(".compact-chapters"));
+      if (document.documentElement.scrollWidth > innerWidth) failures.push("页面横向滚动");
+      for (const button of buttons) {
+        const bounds = button.getBoundingClientRect();
+        const name = button.getAttribute("aria-label") || button.innerText;
+        if (bounds.left < 0 || bounds.right > innerWidth ||
+          !button.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))) {
+          failures.push(name + " 不可点击");
+        }
+        for (const other of buttons) {
+          if (other === button) continue;
+          const rect = other.getBoundingClientRect();
+          if (bounds.left < rect.right && bounds.right > rect.left && bounds.top < rect.bottom && bounds.bottom > rect.top) {
+            failures.push(name + " 与 " + (other.getAttribute("aria-label") || other.innerText) + " 重叠");
+          }
+        }
+      }
+      return failures;
+    });
+    expect(issues, String(width)).toEqual([]);
+    if (width === 701 || width === 700) {
+      await expect(page.locator(".sidebar")).toBeHidden();
+      const column = await page.locator("#note-block-C1 .note-markdown").boundingBox();
+      expect(column!.width).toBeGreaterThan(590);
+    }
+    for (const name of ["阅读设置", "版本与导出", "重新生成笔记", "返回", "上一版"]) {
+      await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    }
+  }
+});

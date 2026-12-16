@@ -60,7 +60,7 @@ export function NotesPanel({ id, title, notesRef, style, reader, navigation, dow
   const shortcuts = reader && versions.previousId && versions.latestId && (
     <div className="reader-versions" role="group" aria-label="切换笔记版本">
       {([[versions.previousId, "上一版"], [versions.latestId, "最新版"]] as const).map(([id, label]) =>
-        <button key={id} type="button" aria-pressed={id === versions.selectedId}
+        <button key={id} type="button" aria-label={label} title={"切换到" + label} aria-pressed={id === versions.selectedId}
           onClick={() => versions.select(id)}>{label}</button>)}
     </div>
   );

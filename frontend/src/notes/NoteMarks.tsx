@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "../Icon";
 import { api } from "../api";
 
 type Target = { chapter_id: string; heading_index: number };
@@ -78,9 +79,9 @@ export function NoteMarkButton({ state, chapter, heading = 0 }: {
   const operation = state.targets[target];
   return <span className="note-mark-control">
     <button type="button" className="note-mark-button" aria-pressed={marked}
-      aria-label={marked ? "取消重点" : "标为重点"} disabled={!state.ready} aria-disabled={!state.ready || !!operation?.pending}
+      title={marked ? "取消重点" : "标为重点"} aria-label={marked ? "取消重点" : "标为重点"} disabled={!state.ready} aria-disabled={!state.ready || !!operation?.pending}
       onClick={() => void state.toggle(chapter, heading)}>
-      <span aria-hidden="true">{marked ? "★" : "☆"}</span> {operation?.pending ? "保存中…" : marked ? "重点" : "标为重点"}
+      {operation?.pending ? "保存中…" : <Icon name="star" />}
     </button>
     {operation?.error && <span className="note-mark-error" role="status">{operation.error} 请再次点击重试。</span>}
   </span>;
