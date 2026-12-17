@@ -255,6 +255,27 @@ main {
   width: 100%;
   padding: 0 var(--main-gutter);
 }
+.completion-notice {
+  position: fixed;
+  z-index: 101;
+  top: 80px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 28px));
+  padding: 10px 14px;
+  color: var(--success);
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+  border-radius: 12px;
+  box-shadow: 0 4px 16px var(--shadow);
+  font-size: 14px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.completion-notice strong { overflow: hidden; text-overflow: ellipsis; }
+
 .topbar {
   position: sticky;
   top: 0;

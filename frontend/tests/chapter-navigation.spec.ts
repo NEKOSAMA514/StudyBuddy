@@ -174,6 +174,45 @@ test("大量章节只滚动导航内部，操作导航时不自动挪动目录",
   await expect.poll(() => rail.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
 });
 
+test("生成失败后从阅读工具栏定位到错误和重试操作", async ({ page }) => {
+  const state = await workspace(page, 5, true);
+  const failure = page.getByRole("button", { name: "生成失败", exact: true });
+  await expect(failure).toHaveCount(0);
+  Object.assign(state.current, { status: "failed", error: { message: "模型输出被截断" } });
+  await expect(failure).toBeVisible();
+  await scrollTo(page, "#note-block-C4");
+  await failure.click();
+  const panel = page.locator("#generation-progress");
+  await expect(panel).toBeFocused();
+  await expect(panel).toBeInViewport();
+  await expect(panel).toContainText("模型输出被截断");
+  await expect(panel.getByRole("button", { name: /重试任务/ })).toBeVisible();
+});
+
+for (const sidebar of ["收起", "展开", "移动端关闭"] as const) {
+  test(`侧栏${sidebar}时的笔记完成提示`, async ({ page }) => {
+    if (sidebar === "移动端关闭") await page.setViewportSize({ width: 375, height: 800 });
+    const state = await workspace(page, 3, true);
+    const notice = page.locator(".completion-notice");
+    if (sidebar === "收起") await page.getByRole("button", { name: "折叠侧边栏" }).click();
+    await expect(page.locator(".reader-generation")).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    Object.assign(state.current, { status: "succeeded", stage: "completed", notes_state: "ready" });
+    await expect(page.locator(".reader-generation")).toHaveCount(0);
+    if (sidebar !== "展开") {
+      await expect(notice).toContainText("笔记已生成");
+      await expect(notice).toContainText("first.mp4");
+      await expect(notice).toBeInViewport();
+      const rail = await page.locator(".compact-chapters").boundingBox();
+      if (rail) expect((await notice.boundingBox())!.x).toBeGreaterThanOrEqual(rail.x + rail.width);
+      await expect(notice).toHaveCount(0, { timeout: 6000 });
+      await page.reload();
+      await expect(page.locator(".reader-paper")).toBeVisible();
+    }
+    await expect(notice).toHaveCount(0);
+  });
+}
+
 test("分段追加和展开依据保留阅读位置与已有节点", async ({ page }) => {
   const state = await workspace(page, 3, true);
   await scrollTo(page, "#note-block-C2", 90);
