@@ -31,7 +31,7 @@ class PlannerModel(FakeModel):
         self.inputs.append((operation, deepcopy(payload)))
         if operation == "outline":
             self.calls += 1
-            return validate({"writing_strategy": WRITING_STRATEGY, "chapters": plan(payload["anchors"]), "video_summary": "介绍各主题的主要内容。"})
+            return validate({"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": plan(payload["anchors"]), "video_summary": "介绍各主题的主要内容。"})
         return await super().generate(operation, payload, validate)
 
 

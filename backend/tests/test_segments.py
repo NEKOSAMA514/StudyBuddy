@@ -263,7 +263,7 @@ def test_minute_context_and_previous_outline_cross_segments_without_owning_old_e
     outline = [p for op, p in model.inputs if op == "outline"][1]
     chapter = [p["chapters"][0] for op, p in model.inputs if op == "chapters"][1]
     assert [item["id"] for item in outline["evidence"]] == ["E5"]
-    assert outline["context"] == {"video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "writing_strategy": WRITING_STRATEGY, "chapters": [
+    assert outline["context"] == {"content_type": "课程或教材", "video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "writing_strategy": WRITING_STRATEGY, "chapters": [
         {"title": "慢启动", "core_question": "拥塞窗口如何增长？", "topics": ["拥塞窗口增长"]}]}
     assert [item["id"] for item in outline["anchors"]] == ["E5"]
     assert chapter["primary"] == outline["evidence"]
@@ -365,7 +365,7 @@ def test_segments_publish_sequentially_share_body_flow_and_finish_with_one_overv
             if payload["anchors"][0]["id"] == "E1":
                 assert payload["context"] == {}
                 continue
-            assert payload["context"] == {"video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "writing_strategy": WRITING_STRATEGY, "chapters": [
+            assert payload["context"] == {"content_type": "课程或教材", "video_summary": "视频介绍 TCP 慢启动与拥塞窗口增长。", "writing_strategy": WRITING_STRATEGY, "chapters": [
                 {"title": "慢启动", "core_question": "拥塞窗口如何增长？", "topics": ["拥塞窗口增长"]}]}
             assert set(i["id"] for i in payload["anchors"]) <= set(i["id"] for i in payload["evidence"])
             assert coordinator.model.input_characters(op, payload) <= 15000
@@ -375,7 +375,7 @@ def test_segments_publish_sequentially_share_body_flow_and_finish_with_one_overv
                 continue
             assert payload["chapters"][0]["previous_chapter_outline"] == {
                 "title": "慢启动", "core_question": "拥塞窗口如何增长？", "topics": ["拥塞窗口增长"]}
-    assert set(model.inputs[-1][1]) == {"video_summaries"}
+    assert set(model.inputs[-1][1]) == {"video_summaries", "content_type"}
     assert model.inputs[-1][1]["video_summaries"] == [guide["summary"] for guide in guides]
     assert result["complete"] and result["covered_until_seconds"] == 5400
     assert evidence == original and progress[-1]["completed"] == 3
@@ -397,7 +397,7 @@ def test_each_segment_passes_its_own_summary_to_writing_without_extra_calls(tmp_
             if operation == "outline":
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
-                return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["要点"],
+                return validate({"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["要点"],
                     "writing_mode": "知识讲解", "start_anchor_ids": [payload["anchors"][0]["id"]]}],
                     "video_summary": "片段主题" + payload["evidence"][0]["id"]})
             return await super().generate(operation, payload, validate)
@@ -523,7 +523,7 @@ def test_failed_segment_keeps_prefix_and_reuses_completed_chapter_checkpoints(tm
             if operation == "outline":
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
-                return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["新增内容"],
+                return validate({"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["新增内容"],
                     "writing_mode": "知识讲解", "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "片段概要"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] == "C3" and self.fail:
                 await asyncio.sleep(0)
@@ -556,7 +556,7 @@ def test_four_inflight_requests_cancel_within_two_seconds_and_resume_saved_prefi
             if operation == "outline":
                 self.inputs.append((operation, deepcopy(payload)))
                 self.calls += 1
-                return validate({"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["内容"],
+                return validate({"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": i["id"], "core_question": "问题", "topics": ["内容"],
                     "writing_mode": "知识讲解", "start_anchor_ids": [i["id"]]} for i in payload["anchors"]], "video_summary": "主题"})
             if operation == "chapters" and payload["chapters"][0]["chapter_id"] != "C1" and self.slow:
                 count += 1
@@ -721,11 +721,11 @@ def test_corrupt_completed_segment_is_rejected_before_new_model_calls(tmp_path):
 
 def test_overview_payload_preserves_all_segment_summaries_without_truncation(tmp_path):
     coordinator, model, _, _ = flow(tmp_path)
-    record = {"outline": {"video_summary": "片段主题。" * 1000,
+    record = {"outline": {"content_type": "课程或教材", "video_summary": "片段主题。" * 1000,
                          "chapters": [{"title": "重要主题" * 200, "core_question": "核心问题", "topics": ["重要概念" * 1000]}]},
               "chapters": [{"chapter_id": "C1", "title": "重要主题" * 200}],
               "drafts": [{"summary": "核心概念与条件。" * 1000}]}
     payload = coordinator.overview_payload([record] * 25)
     assert not coordinator.fits("overview", payload)
-    assert payload == {"video_summaries": [record["outline"]["video_summary"]] * 25}
+    assert payload == {"content_type": "课程或教材", "video_summaries": [record["outline"]["video_summary"]] * 25}
     assert model.calls == 0

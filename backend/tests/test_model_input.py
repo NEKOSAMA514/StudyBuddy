@@ -864,7 +864,7 @@ def test_outline_counts_every_record_and_ocr_line_separator_during_repair(monkey
                "context": {"video_summary": "前段概述", "writing_strategy": WRITING_STRATEGY, "chapters": [
                    {"title": "前段主题", "core_question": "前段问题", "topics": ["前段要点"]}]}}
     before = deepcopy(payload)
-    good = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
+    good = {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
                            "writing_mode": "知识讲解", "start_anchor_ids": ["S1"]}], "video_summary": "介绍滴定。"}
     outputs, requests = iter([{}, good]), []
     async def post(self, url, **kwargs):
@@ -907,7 +907,7 @@ def test_ocr_deduplication_preserves_citation_time_exports_and_successful_checkp
         requests.append(sent)
         if "evidence" in sent:
             assert sent["evidence"][-1] == {"id": "F4", "text": label}
-            value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
+            value = {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "滴定", "core_question": "如何操作", "topics": ["反应与条件"],
                                    "writing_mode": "知识讲解", "start_anchor_ids": ["E1"]}], "video_summary": "介绍滴定。"}
         elif "chapters" in sent:
             assert sent["chapters"][0]["primary"].endswith(f"\n> {label}")

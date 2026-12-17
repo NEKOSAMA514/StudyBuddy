@@ -160,7 +160,7 @@ def video_generation(tmp_path, limit=4500):
 
 
 def records(summaries):
-    return [{"outline": {"video_summary": summary, "writing_strategy": "EXCLUDE_STRATEGY", "chapters": [{"title": "EXCLUDE_TITLE",
+    return [{"outline": {"content_type": "课程或教材", "video_summary": summary, "writing_strategy": "EXCLUDE_STRATEGY", "chapters": [{"title": "EXCLUDE_TITLE",
         "core_question": "EXCLUDE_QUESTION", "topics": ["EXCLUDE_TOPICS"]}]},
         "chapters": [{"chapter_id": f"C{i + 1}", "markdown": "EXCLUDE_BODY"}],
         "drafts": [{"summary": "EXCLUDE_DRAFT_SUMMARY"}]} for i, summary in enumerate(summaries)]
@@ -171,7 +171,7 @@ def test_video_overview_uses_only_ordered_planning_summaries(tmp_path, summaries
     gen, model = video_generation(tmp_path)
     result = asyncio.run(gen.overview(records(summaries)))
     assert result["overview_paragraphs"] == ["reduced-1"] and model.calls == 1
-    assert model.inputs == [{"video_summaries": summaries, "video_title": "材料标题"}]
+    assert model.inputs == [{"content_type": "课程或教材", "video_summaries": summaries, "video_title": "材料标题"}]
 
 
 def test_video_overview_splits_without_losing_text_and_retries_only_missing_final(tmp_path):
