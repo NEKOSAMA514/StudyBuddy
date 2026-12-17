@@ -19,6 +19,7 @@
   .sidebar:has(.reader-tabs) .sidebar-header { display: none; }
 }
 @media (min-width: 971px) {
+  .shell:has(.compact-chapters) .completion-notice { left: 66px; }
   .shell.sidebar-collapsed:has(.compact-chapters):has(.reader-toolbar) {
     grid-template-columns: 52px minmax(0, 1fr);
   }
