@@ -174,6 +174,21 @@ test("大量章节只滚动导航内部，操作导航时不自动挪动目录",
   await expect.poll(() => rail.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
 });
 
+test("生成失败后从阅读工具栏定位到错误和重试操作", async ({ page }) => {
+  const state = await workspace(page, 5, true);
+  const failure = page.getByRole("button", { name: "生成失败", exact: true });
+  await expect(failure).toHaveCount(0);
+  Object.assign(state.current, { status: "failed", error: { message: "模型输出被截断" } });
+  await expect(failure).toBeVisible();
+  await scrollTo(page, "#note-block-C4");
+  await failure.click();
+  const panel = page.locator("#generation-progress");
+  await expect(panel).toBeFocused();
+  await expect(panel).toBeInViewport();
+  await expect(panel).toContainText("模型输出被截断");
+  await expect(panel.getByRole("button", { name: /重试任务/ })).toBeVisible();
+});
+
 test("分段追加和展开依据保留阅读位置与已有节点", async ({ page }) => {
   const state = await workspace(page, 3, true);
   await scrollTo(page, "#note-block-C2", 90);

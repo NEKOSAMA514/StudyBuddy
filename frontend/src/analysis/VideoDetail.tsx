@@ -235,7 +235,7 @@ export function VideoDetail({
           {!inReader && taskPanel}
         </div>
         <Notes
-          reader={inReader ? { onBack, generation: generating && taskPanel, tools: <>
+          reader={inReader ? { onBack, generation: generating && taskPanel, generationFailed: !syncing && task?.status === "failed", tools: <>
             <button type="button" className="reader-source" aria-label="播放器" title="原视频播放器" aria-pressed={mode !== "closed"}
               onClick={mode === "closed" ? openPlayer : closePlayer}><Icon name="film" /><span>原视频</span></button>
             {hasTranscript && <button type="button" aria-pressed={source === "transcript"}

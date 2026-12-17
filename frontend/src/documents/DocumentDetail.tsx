@@ -181,7 +181,7 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
     </section>
     {taskPanel}
     </>}
-    <DocumentNotes reader={inReader ? { onBack, generation: generating && taskPanel, tools: <>
+    <DocumentNotes reader={inReader ? { onBack, generation: generating && taskPanel, generationFailed: current?.status === "failed", tools: <>
       {!pending && <button type="button" className="reader-source" aria-pressed={expanded} aria-label="原文" title="查看原文"
         onClick={() => setExpanded(!expanded)}><Icon name="file-text" /><span>原文</span></button>}
       {!generating && (!current || terminal.has(current.status)) && <button type="button" className="reader-regenerate"
