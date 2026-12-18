@@ -12,13 +12,13 @@ from app.config import Settings
 from app.videos.detailed import DetailedVideoGeneration
 from app.errors import TaskPaused
 from app.videos.model import ModelClient
-from app.videos.prompts import CHAPTER_MODE_INSTRUCTIONS
+from app.videos.prompts import CHAPTER_MODE_INSTRUCTIONS, VIDEO_STYLES
 from app.videos.schemas import Outline, VideoChapterPlan
 from .fakes import model_content, outline_result
 
 
 STRATEGIES = ("先解释条件和推导，再用示例说明适用边界。", "按操作顺序整理步骤、结果和遇到的例外。")
-MODES = ("知识讲解", "操作过程")
+MODES = ("叙事与展示", "操作过程")
 SUMMARIES = ("第一段讨论条件与推导。", "第二段讨论操作与例外。")
 SOURCE_TEXT = "原文条件与过程。"
 SEGMENT_TEXT = SOURCE_TEXT * 900
@@ -42,7 +42,7 @@ async def video_flow(folder, texts=(SOURCE_TEXT,), strategies=STRATEGIES, repair
         if operation == "outline":
             segment = int(bool(payload.get("context")))
             value = {**outline_result(payload["evidence"][0]["id"]),
-                     "video_summary": SUMMARIES[segment],
+                     "content_type": "娱乐与趣闻", "video_summary": SUMMARIES[segment],
                      "writing_strategy": f"  {strategies[segment]}\n"}
             value["chapters"][0]["writing_mode"] = MODES[segment]
         elif operation == "extract":
@@ -93,12 +93,18 @@ def test_video_writing_strategy_follows_its_segment(tmp_path, segments):
             assert all(set(p) == {"repairs", "sources"} for op, p, _ in calls if op == "issue_quotes")
             overview = calls[-1][1]
             assert overview["video_summaries"] == list(SUMMARIES[:segments])
-            assert overview.keys() <= {"video_summaries", "video_title"}
-            assert all("content_type" not in payload for _, payload, _ in calls)
+            assert overview.keys() <= {"video_summaries", "video_title", "content_type"}
+            if segments == 2:
+                assert outlines[1]["context"]["content_type"] == "娱乐与趣闻"
+            for op, payload, messages in calls:
+                if op in {"chapters", "overview"}:
+                    assert payload["content_type"] == "娱乐与趣闻"
+                    assert VIDEO_STYLES["娱乐与趣闻"] in messages[0]["content"]
+                    assert VIDEO_STYLES["课程或教材"] not in messages[0]["content"]
             assert len(snapshots) == segments
             for index, value in enumerate([*snapshots, result], 1):
                 assert value["writing_strategy"] == STRATEGIES[0]
-                assert "content_type" not in value
+                assert value["content_type"] == "娱乐与趣闻"
                 saved = [guide["writing_strategy"] for guide in value["segment_guides"]]
                 assert saved == (list(STRATEGIES[:index]) if segments == 2 else [])
             assert all(value["complete"] is False for value in snapshots) and result["complete"]
@@ -132,6 +138,7 @@ def test_partial_video_resume_restores_strategies_without_replanning_finished_se
             assert [op for op, _, _ in calls] == expected
             if concurrency == 1:
                 assert calls[0][1]["context"]["writing_strategy"] == STRATEGIES[0]
+            assert calls[-3][1]["content_type"] == result["content_type"] == "娱乐与趣闻"
             assert calls[-3][1]["writing_strategy"] == STRATEGIES[1]
             assert calls[-3][1]["chapters"][0]["writing_mode"] == MODES[1]
             assert CHAPTER_MODE_INSTRUCTIONS[MODES[1]] in calls[-3][2][0]["content"]
@@ -182,6 +189,23 @@ def test_video_outline_requires_nonblank_writing_strategy(fields):
         Outline.model_validate({**outline, **fields})
 
 
+def test_video_type_is_required_and_cannot_change_between_segments(tmp_path):
+    plan = outline_result("S1")
+    del plan["content_type"]
+    with pytest.raises(ValueError, match="content_type"):
+        Outline.model_validate(plan)
+    with pytest.raises(ValueError, match="content_type"):
+        Outline.model_validate({**plan, "content_type": "未知类型"})
+
+    async def run():
+        async with video_flow(tmp_path) as (make, _, _, _):
+            flow = make()
+            flow.previous_segment_outline = {"content_type": "娱乐与趣闻"}
+            with pytest.raises(ValueError, match="content_type_must_match"):
+                flow.validate("outline", {}, {**plan, "content_type": "课程或教材"})
+    asyncio.run(run())
+
+
 def test_chapter_mode_is_required_and_matches_supported_instructions():
     schema = VideoChapterPlan.model_json_schema()
     assert "writing_mode" in schema["required"]
@@ -199,7 +223,7 @@ def test_chapter_mode_is_required_and_matches_supported_instructions():
 
 def test_mixed_modes_are_scoped_to_chapters_and_charged_once_per_batch():
     model = ModelClient(Settings())
-    modes = ["案例归纳", "多对象比较", "案例归纳", "综合复盘", "事件分析"]
+    modes = ["叙事与展示", "多对象比较", "叙事与展示", "综合复盘", "事件分析"]
     chapters = [{"chapter_id": f"C{i}", "writing_mode": mode, "facts": [{"text": "内容"}]}
                 for i, mode in enumerate(modes, 1)]
     payload = {"writing_strategy": STRATEGIES[0], "chapters": chapters}

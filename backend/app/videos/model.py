@@ -4,7 +4,7 @@ from ..analysis.llm import ModelClient as BaseModelClient
 from ..analysis.budgets import video_request_limit
 from ..analysis.concise_prompt import concise_messages
 from ..util.json_io import atomic_json
-from .prompts import (SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_RULES,
+from .prompts import (VIDEO_STYLES, SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_RULES,
                       CONCISE_VIDEO_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, CHAPTER_RANGE_INSTRUCTION)
 from .schemas import SCHEMAS
 from .model_input import (deduplicate_ocr, evidence_request_text, nearby_speech_ids, outline_source_aliases,
@@ -23,6 +23,8 @@ class ModelClient(BaseModelClient):
 
     def messages(self, operation, payload):
         instruction = VIDEO_INSTRUCTIONS[operation]
+        if operation in {"chapters", "overview"} and payload.get("content_type") in VIDEO_STYLES:
+            instruction += "\n【表达风格】" + VIDEO_STYLES[payload["content_type"]]
         if operation == "chapters" and "chapters" in payload:
             guidance = {key: value for key, value in payload.items() if key != "chapters"}
             payload = {**guidance, **pack_chapter_batch(payload["chapters"])}

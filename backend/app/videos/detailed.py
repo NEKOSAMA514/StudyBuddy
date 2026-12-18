@@ -187,6 +187,9 @@ class DetailedVideoGeneration:
     def validate(self, operation, payload, value):
         value = SCHEMAS[operation].model_validate(value).model_dump()
         if operation == "outline":
+            selected = self.previous_segment_outline.get("content_type")
+            if selected and value["content_type"] != selected:
+                raise ValueError("content_type_must_match_planned_video_type")
             chapters = value["chapters"]
             aliases = {alias: original for original, alias in outline_source_aliases(payload.get("evidence", [])).items()}
             for chapter in chapters:
@@ -507,10 +510,12 @@ class DetailedVideoGeneration:
         return clips
 
     # 按正文请求容量平衡整章，超预算章节先提取事实。
-    async def writing(self, chapters, video_summary, writing_strategy):
+    async def writing(self, chapters, video_summary, writing_strategy, content_type=None):
         drafts, batchable, jobs, rounds = {}, [], [], {}
         chapter_clips = {}
         guidance = {"video_summary": video_summary, "writing_strategy": writing_strategy}
+        if content_type:
+            guidance["content_type"] = content_type
         self.body_paths = {c["chapter_id"]: self.path("chapter", {**guidance, "chapter": c}) for c in chapters}
         for chapter in chapters:
             if self.clipped_lines:
@@ -851,7 +856,7 @@ class DetailedVideoGeneration:
                         # 让下一段先领取一个请求名额，避免被当前段的整批正文排在后面。
                         await asyncio.sleep(0)
                 else:
-                    drafts = await self.writing(chapters, outline["video_summary"], outline["writing_strategy"])
+                    drafts = await self.writing(chapters, outline["video_summary"], outline["writing_strategy"], outline["content_type"])
                     self.phase_update("issues")
                     issues = await self.source_issues(chapters, drafts)
                     body = self.assemble(chapters, drafts, issues)
@@ -862,16 +867,18 @@ class DetailedVideoGeneration:
         return {"outline": outline, "drafts": drafts, "chapters": body, "source_issues": issues}
 
     def overview_payload(self, records):
-        return {"video_summaries": [record["outline"]["video_summary"] for record in records]}
+        return {"content_type": records[0]["outline"]["content_type"],
+                "video_summaries": [record["outline"]["video_summary"] for record in records]}
 
     async def overview(self, records):
         payload = self.overview_payload(records)
-        make = lambda items: {"video_summaries": [item["text"] for item in items]}
+        content_type = payload["content_type"]
+        make = lambda items: {"content_type": content_type, "video_summaries": [item["text"] for item in items]}
         while not self.fits("overview", payload):
             previous = self.model.input_characters("overview", self.input_payload("overview", payload))
             groups = self.batches("overview", [{"text": summary} for summary in payload["video_summaries"]], make)
             values = await self.pool([("overview", make(group)) for group in groups])
-            payload = {"video_summaries": ["\n\n".join(value["overview_paragraphs"]) for value in values]}
+            payload = {"content_type": content_type, "video_summaries": ["\n\n".join(value["overview_paragraphs"]) for value in values]}
             if self.model.input_characters("overview", self.input_payload("overview", payload)) >= previous:
                 raise AppError("model_input_budget", "视频主题导览汇总未收敛，已保存全部正文和成功检查点。")
         return (await self.pool([("overview", payload)]))[0]
@@ -917,7 +924,7 @@ class DetailedVideoGeneration:
                     "end_seconds": segment["end_seconds"], "phase": phase})
 
         def outline_context(outline):
-            return {"writing_strategy": outline["writing_strategy"], "video_summary": outline["video_summary"],
+            return {"content_type": outline["content_type"], "writing_strategy": outline["writing_strategy"], "video_summary": outline["video_summary"],
                     "chapters": [{key: chapter[key] for key in ("title", "core_question", "topics")}
                                  for chapter in outline["chapters"]]}
 
@@ -1001,7 +1008,8 @@ class DetailedVideoGeneration:
             progress(segment, segment["index"], "completed")
             owned_ids = list(dict.fromkeys(i for chapter in body for i in chapter["evidence_ids"]))
             source_ids = list(dict.fromkeys([*owned_ids, *(i for issue in issues for i in issue["evidence_ids"])]))
-            self.publish({"format_version": FORMAT_VERSION, "note_style": "detailed", "writing_strategy": records[0]["outline"]["writing_strategy"], "title": "", "tags": [], "overview_paragraphs": [],
+            self.publish({"format_version": FORMAT_VERSION, "note_style": "detailed", "content_type": records[0]["outline"]["content_type"],
+                          "writing_strategy": records[0]["outline"]["writing_strategy"], "title": "", "tags": [], "overview_paragraphs": [],
                           "chapters": list(body), "segment_guides": list(guides), "source_issues": list(issues), "complete": False,
                           "covered_until_seconds": self.range_end, "completed_segments": segment["index"],
                           "total_segments": total, "generation_key": generation_key,
@@ -1020,7 +1028,8 @@ class DetailedVideoGeneration:
             metadata = await self.overview(records)
         finally:
             self.timings["finalizing"] = round(time.monotonic() - tick, 3)
-        return {"format_version": FORMAT_VERSION, "note_style": "detailed", "writing_strategy": records[0]["outline"]["writing_strategy"], **metadata, "chapters": body, "source_issues": issues,
+        return {"format_version": FORMAT_VERSION, "note_style": "detailed", "content_type": records[0]["outline"]["content_type"],
+                "writing_strategy": records[0]["outline"]["writing_strategy"], **metadata, "chapters": body, "source_issues": issues,
                 "segment_guides": guides,
                 "complete": True, "covered_until_seconds": self.duration, "completed_segments": len(records),
                 "total_segments": len(records), "generation_key": generation_key}

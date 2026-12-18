@@ -11,7 +11,7 @@ from .fakes import FakeModel, WRITING_STRATEGY
 
 
 def thematic_plan():
-    return {"writing_strategy": WRITING_STRATEGY, "video_summary": "两个主题的讲解与回顾。",
+    return {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "video_summary": "两个主题的讲解与回顾。",
             "chapters": [{"title": "甲", "core_question": "甲是什么？", "topics": ["构成", "案例"],
                           "writing_mode": "知识讲解", "start_anchor_ids": ["S5", "F1", "S3"]},
                          {"title": "乙", "core_question": "乙是什么？", "topics": ["含义", "补充"],

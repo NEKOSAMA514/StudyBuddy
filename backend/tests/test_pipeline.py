@@ -25,7 +25,7 @@ def test_pipeline_grounded_result_and_checkpoint(client, app, video_file):
     pipeline.run(task_id)
     result = client.get(f"/api/v1/analyses/{task_id}").json()
     assert result["title"] == "TCP 慢启动与拥塞窗口增长"
-    assert result["writing_strategy"] == WRITING_STRATEGY and "content_type" not in result
+    assert result["writing_strategy"] == WRITING_STRATEGY and result["content_type"] == "课程或教材"
     assert result["tags"] == ["TCP", "慢启动", "拥塞窗口"]
     assert result["basis"] == ["frame"]
     assert result["chapters"][0]["time_ranges"][0]["start_seconds"] == 0
@@ -292,7 +292,7 @@ def parallel_generation(client, app, video_file, monkeypatch):
             if operation == "outline":
                 self.calls += 1
                 starts = [item for item in payload["evidence"] if item["kind"] == "speech"]
-                value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(index), "core_question": "问题", "topics": ["主题"],
+                value = {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(index), "core_question": "问题", "topics": ["主题"],
                          "writing_mode": "知识讲解", "start_anchor_ids": [item["id"]]} for index, item in enumerate(starts)],
                          "video_summary": "视频有六个主题。"}
                 validate(value)
@@ -463,7 +463,7 @@ def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path):
             calls.append((operation, payload))
             if operation == "outline":
                 self.calls += 1
-                value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": f"主题{i}", "core_question": "问题", "topics": ["子话题"],
+                value = {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": f"主题{i}", "core_question": "问题", "topics": ["子话题"],
                          "writing_mode": "知识讲解", "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
                          "video_summary": "各主题导览初稿。"}
                 validate(value)
@@ -475,14 +475,14 @@ def test_small_adjacent_chapters_batch_without_merging_structure(tmp_path):
     result = asyncio.run(coordinator.run())
     batches = [payload["chapters"] for operation, payload in calls if operation == "chapters"]
     assert list(map(len, batches)) == [7]
-    assert all(set(payload) == {"video_summary", "chapters", "writing_strategy"} and payload["video_summary"] == "各主题导览初稿。"
+    assert all(set(payload) == {"content_type", "video_summary", "chapters", "writing_strategy"} and payload["video_summary"] == "各主题导览初稿。"
                for operation, payload in calls if operation == "chapters")
     assert [chapter["topics"] for batch in batches for chapter in batch] == [["子话题"]] * 7
     assert [block["title"] for block in result["chapters"]] == [f"主题{i}" for i in range(7)]
     assert result["format_version"] == 6 and not {"sections", "points", "overall_summary"} & result.keys()
     assert len(calls) == 3 and stages[-1] == "finalizing"
     overview = calls[-1][1]
-    assert set(overview) == {"video_summaries"}
+    assert set(overview) == {"video_summaries", "content_type"}
     assert overview["video_summaries"] == ["各主题导览初稿。"]
 
 
@@ -536,7 +536,7 @@ def test_large_single_evidence_is_split_without_truncation_and_has_local_context
         if operation == "outline":
             planned = True
         elif operation == "extract":
-            assert set(payload) == ({"video_summary", "chapter", "writing_strategy"} if planned else {"chapter"})
+            assert set(payload) == ({"content_type", "video_summary", "chapter", "writing_strategy"} if planned else {"chapter"})
             if planned:
                 assert payload["video_summary"] == "视频介绍 TCP 慢启动与拥塞窗口增长。"
                 assert payload["writing_strategy"] == WRITING_STRATEGY
@@ -562,7 +562,7 @@ def test_extracted_chapter_starts_before_unrelated_chapters_finish(tmp_path, con
         async def generate(self, operation, payload, validate):
             if operation == "outline":
                 self.calls += 1
-                value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
+                value = {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
                          "writing_mode": "知识讲解", "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])],
                          "video_summary": "所有章节的导览。"}
                 validate(value)
@@ -627,7 +627,7 @@ def test_followup_stop_or_failure_saves_successes_and_resumes_missing_work(tmp_p
         async def generate(self, operation, payload, validate):
             if operation == "outline":
                 self.calls += 1
-                value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
+                value = {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": str(i), "core_question": "问题", "topics": ["主题"],
                          "writing_mode": "知识讲解", "start_anchor_ids": [anchor["id"]]} for i, anchor in enumerate(payload["anchors"])], "video_summary": "导览"}
                 validate(value)
                 return value
@@ -747,7 +747,7 @@ def test_model_contract_rejects_invalid_boundaries_quotes_and_citations(tmp_path
         {"id": "b", "kind": "speech", "start_seconds": 2, "end_seconds": 3, "text": "第二主题"}])
     if invalid.endswith("anchor"):
         ids = {"unknown_anchor": ["E1", "unknown"], "duplicate_anchor": ["E1", "E1"], "missing_first_anchor": ["E2"]}[invalid]
-        value = {"writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "writing_mode": "知识讲解", "start_anchor_ids": [i]} for i in ids],
+        value = {"content_type": "课程或教材", "writing_strategy": WRITING_STRATEGY, "chapters": [{"title": "主题", "core_question": "问题", "topics": ["内容"], "writing_mode": "知识讲解", "start_anchor_ids": [i]} for i in ids],
                  "video_summary": "导览"}
         with pytest.raises(ValueError):
             coordinator.validate("outline", {"anchors": coordinator.anchor_payload()}, value)

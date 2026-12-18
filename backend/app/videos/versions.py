@@ -1,6 +1,6 @@
 import hashlib
 import json
-from .prompts import CHAPTER_MODE_INSTRUCTIONS, CHAPTER_RANGE_INSTRUCTION, SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS
+from .prompts import CHAPTER_MODE_INSTRUCTIONS, CHAPTER_RANGE_INSTRUCTION, SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, VIDEO_STYLES
 from .schemas import FORMAT_VERSION, LEGACY_FORMAT_VERSION, SCHEMAS
 from .segments import generation_flow
 from ..analysis.budgets import NOTE_OUTPUT_TOKENS
@@ -15,7 +15,7 @@ def digest(value):
 
 # 版本由实际提示词、预算和输出结构计算，纯说明注释不改变任务兼容身份。
 PROMPT_VERSION = "video-notes-v17-chapter-modes-" + digest([
-    SYSTEM_SUMMARY_PROMPT, CHAPTER_RANGE_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, NOTE_OUTPUT_TOKENS,
+    SYSTEM_SUMMARY_PROMPT, VIDEO_STYLES, CHAPTER_RANGE_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, NOTE_OUTPUT_TOKENS,
     {key: instruction for key, instruction in VIDEO_INSTRUCTIONS.items() if key != "concise"},
     {key: schema.model_json_schema() for key, schema in SCHEMAS.items() if key != "concise"}])
 

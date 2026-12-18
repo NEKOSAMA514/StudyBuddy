@@ -2,7 +2,8 @@
 import math
 from bisect import bisect_left, bisect_right
 from typing import Annotated, Literal
-from pydantic import Field
+from pydantic import Field, field_validator
+from .prompts import VIDEO_STYLES
 from ..errors import AppError
 from ..analysis.schemas import Record, Extracted, ChapterBatch, Overview, QuoteRepairs
 from ..analysis.schemas import ConciseNote
@@ -16,15 +17,24 @@ FORMAT_VERSION = 6
 class VideoChapterPlan(Record):
     title: str = Field(min_length=1)
     core_question: str = Field(min_length=1)
-    writing_mode: Literal["知识讲解", "案例归纳", "多对象比较", "事件分析", "操作过程", "综合复盘"]
+    writing_mode: Literal["知识讲解", "案例归纳", "多对象比较", "叙事与展示", "事件分析", "操作过程", "综合复盘"]
     topics: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
     start_anchor_ids: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
 
 
 class Outline(Record):
+    content_type: str = Field(json_schema_extra={"enum": list(VIDEO_STYLES)})
     chapters: list[VideoChapterPlan] = Field(min_length=1)
     video_summary: str = Field(min_length=1)
     writing_strategy: str = Field(min_length=1)
+
+    @field_validator("content_type")
+    @classmethod
+    def supported_type(cls, value):
+        if value not in VIDEO_STYLES:
+            raise ValueError("unsupported_video_content_type")
+        return value
+
 
 SCHEMAS = {"outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote}
 
