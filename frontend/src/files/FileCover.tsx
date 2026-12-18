@@ -14,7 +14,7 @@ const covers = [
 
 type CoverFile = Pick<LibraryFile, "id" | "filename" | "kind" | "note_title"> & Pick<Video, "media_info">;
 
-export function FileCover({ file, noteTitle = file.note_title, imageAlt }: { file: CoverFile; noteTitle?: string | null; imageAlt?: string }) {
+export function FileCover({ file, noteTitle = file.note_title, imageAlt, compactVideo = false }: { file: CoverFile; noteTitle?: string | null; imageAlt?: string; compactVideo?: boolean }) {
   const { id, filename: name } = file;
   const video = file.kind !== "document";
   const thumbnail = video ? file.media_info?.thumbnail : null;
@@ -27,6 +27,11 @@ export function FileCover({ file, noteTitle = file.note_title, imageAlt }: { fil
   const hash = Array.from(id).reduce((n, c) => Math.imul(n ^ c.codePointAt(0)!, 16777619) >>> 0, 2166136261);
   const [background, color, binding] = covers[hash % covers.length];
   const extension = name.match(/\.([a-z0-9]{1,8})$/i)?.[1];
+  if (compactVideo) {
+    return <span aria-hidden="true" className="file-cover compact-video-cover" style={{ background, color }}>
+      <Icon name="film" /><span>{(file.media_info?.container || extension)?.toUpperCase() || "视频"}</span>
+    </span>;
+  }
   const title = noteTitle?.trim() || (extension ? name.slice(0, -extension.length - 1) : name);
   return <span aria-hidden="true" className="file-cover" title={title}
     style={{ background, color, "--binding": binding } as CSSProperties}>

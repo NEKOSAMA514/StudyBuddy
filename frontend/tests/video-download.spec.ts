@@ -378,8 +378,50 @@ test("没有封面时默认封面保留空间且不卡住标题", async ({ page 
   await expect(cover).toBeVisible();
   const box = (await cover.boundingBox())!;
   expect(box.width / box.height).toBeCloseTo(16 / 9, 1);
+  expect(box.width).toBeGreaterThanOrEqual(160);
+  expect(box.width).toBeLessThanOrEqual(200);
+  await expect(cover).toHaveText("WEBM");
+  await expect(cover.locator("[data-icon=film]")).toBeVisible();
+  await page.getByLabel("下载画质").selectOption("720");
+  await expect(cover).toHaveText("MP4");
   await expect(page.getByRole("heading", { name: "链接下载测试视频" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("刷新恢复无元数据的失败下载，重新下载的迟到回执不接管新链接", async ({ page }) => {
+  await mockDownloads(page);
+  const old = { id: "metadata-failed", url: "https://example.org/old", quality: 360, metadata: null, status: "failed", stage: "failed", progress: null, error: null };
+  await page.route("**/api/v1/video-downloads/metadata-failed", route => route.fulfill({ json: old }));
+  await page.route("**/api/v1/video-downloads/stale-receipt", route => route.fulfill({ json: { ...old, id: "stale-receipt" } }));
+  await page.goto("/");
+  await page.evaluate(id => sessionStorage.setItem("studybuddy.videoDownloadTaskId", id), old.id);
+  await page.reload();
+  // Hold only the retry POST, independently of transport cancellation; release it after the new parse.
+  await page.evaluate(receipt => {
+    const fetchNormally = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (init?.method === "POST" && String(input).endsWith("/video-downloads")) {
+        return new Promise<Response>(resolve => {
+          (window as any).releaseOldReceipt = () => resolve(new Response(JSON.stringify(receipt)));
+        });
+      }
+      return fetchNormally(input, init);
+    };
+  }, { ...old, id: "stale-receipt" });
+  await page.getByRole("button", { name: "重新下载" }).click();
+  await page.waitForFunction(() => !!(window as any).releaseOldReceipt);
+  const input = page.getByLabel("视频链接", { exact: true });
+  const newer = "https://example.org/new";
+  await input.fill(newer);
+  await page.getByRole("button", { name: "解析链接" }).click();
+  await expect(page.getByRole("button", { name: "下载视频", exact: true })).toBeEnabled();
+  await page.evaluate(async () => {
+    (window as any).releaseOldReceipt();
+    await new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+  });
+  expect(await page.evaluate(() => sessionStorage.getItem("studybuddy.videoDownloadTaskId"))).toBeNull();
+  await expect(input).toHaveValue(newer);
+  await expect(page.getByRole("button", { name: "下载视频", exact: true })).toBeEnabled();
 });
 
 test("项目更名后恢复旧下载编号，清除后刷新不会重新接管", async ({ page }) => {

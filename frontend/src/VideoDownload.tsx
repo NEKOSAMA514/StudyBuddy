@@ -51,9 +51,11 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
   const duration = videoDuration(displayedDuration);
   const finalOption = task ? task.metadata?.quality_options?.find(option => option.height === task.quality) : undefined;
 
+  const coverFormat = (task ? finalOption : metadata?.quality_options?.find(option => option.height === quality))?.ext;
+
   return <><section className="panel video-download" aria-label="视频链接下载">
     <label htmlFor="video-link" className="intake-copy"><strong>下载视频</strong>
-      <span>粘贴视频网址、分享文案或 BV 号</span>
+      <span>粘贴视频网址、分享文案或 <span className="bv-label">BV 号</span></span>
       <img className="entry-art" alt="" src="/download.svg" />
     </label>
     <form className="video-link-form" onSubmit={event => { event.preventDefault(); void parse(); }}>
@@ -89,7 +91,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
     {metadata && <>
       <VideoTaskPreview title={title} hint={completed ? qualityLabel(task.quality, task.metadata?.quality_options) : undefined}
         meta={[platform, duration, task ? `${task.quality}P · ${fileSize(finalOption)}` : null].filter(Boolean).join(" · ")}
-        cover={<FileCover imageAlt="视频封面" file={{ id: metadata.url, filename: title || "视频", media_info: { thumbnail: metadata.thumbnail } }} />} />
+        cover={<FileCover compactVideo imageAlt="视频封面" file={{ id: metadata.url, filename: "视频", media_info: { thumbnail: metadata.thumbnail, container: coverFormat } }} />} />
       {!task && !pollingError && <div className="download-options">
         {metadata.parts && metadata.parts.length > 1 && <div className="video-quality-controls">
           <label htmlFor="video-part">视频分 P</label>
@@ -117,7 +119,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
       {!running && <button type="button" className="secondary" disabled={busy} onClick={() => void start()}>重新下载</button>}
       {task.error && <small>{errorText(task.error, "下载未完成，可重新下载。")}</small>}
     </div>}
-    {completed && <VideoTaskActions status="已下载" disabled={disabled || busy} generate={() => onGenerateNotes({ id: task.id, filename: task.path?.split(/[\\/]/).pop() || task.metadata?.title || "下载的视频",
+    {completed && <VideoTaskActions status="downloaded" disabled={disabled || busy} generate={() => onGenerateNotes({ id: task.id, filename: task.path?.split(/[\\/]/).pop() || task.metadata?.title || "下载的视频",
           note_title: task.metadata?.title, duration: task.metadata?.duration, media_info: { thumbnail: task.metadata?.thumbnail, source: task.metadata?.source } })}>
       {copied && copied.path === localPath && <span className="copy-feedback" role="status">已复制</span>}
       <button type="button" className="file-menu-trigger download-more" aria-label="更多下载操作" popoverTarget={menuId}>···</button>

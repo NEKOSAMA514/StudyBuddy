@@ -43,7 +43,6 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
   const latest = uploaded?.latest_task?.status;
   const active = !!uploaded && inProgress(uploaded);
   const completed = latest === "succeeded";
-  const uploadStatus = active ? "生成中" : completed ? "已有笔记" : latest === "failed" ? "生成失败" : latest === "interrupted" ? "已中断" : latest === "paused" ? "已停止" : "已上传";
   const intake = <div className="note-intake">
       <section className={`file-upload ${dragging ? "dragging" : ""}`} aria-label="文件上传"
         onDragEnter={event => {
@@ -82,9 +81,9 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
       </section>
       <VideoDownload onGenerateNotes={onGenerateNotes} disabled={busy} />
       {uploaded && <VideoTaskCard label="本地视频上传结果" onDismiss={onDismissUpload} locked={busy}>
-        <VideoTaskPreview title={uploaded.filename} cover={<FileCover file={uploaded} />}
+        <VideoTaskPreview title={uploaded.filename} cover={<FileCover compactVideo file={uploaded} />}
           meta={["本地视频", videoDuration(uploaded.duration), uploaded.media_info?.container?.toUpperCase(), formatSize(uploaded.size_bytes)].filter(Boolean).join(" · ")} />
-        <VideoTaskActions status={uploadStatus} disabled={busy} primaryLabel={active ? "查看进度" : completed ? "打开笔记" : latest ? "重新生成" : "生成笔记"}
+        <VideoTaskActions status={latest ?? "uploaded"} disabled={busy} primaryLabel={active ? "查看进度" : completed ? "打开笔记" : latest ? "重新生成" : "生成笔记"}
           generate={() => active ? onOpen(uploaded.id, "details") : completed ? onOpen(uploaded.id) : onGenerateUpload(uploaded)}>
           {completed && <button type="button" className="secondary" disabled={busy} onClick={() => onGenerateUpload(uploaded)}>重新生成</button>}
           {latest && !active && !completed && <>

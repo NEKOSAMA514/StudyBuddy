@@ -244,18 +244,23 @@ export function useVideoDownload() {
     const target = task ? { url: task.url, quality: task.quality, mode: task.bilibili_mode ?? bilibiliMode }
       : metadata && metadataReady && quality !== "" ? { url: metadata.url, quality, mode: bilibiliMode } : null;
     if (!target) return;
+    // Link edits invalidate a pending start receipt just like a pending metadata response.
+    parseController.current?.abort();
+    const controller = new AbortController();
+    parseController.current = controller;
     setBusy(true);
     try {
       const result = await requestJSON<DownloadTask>(apiUrl("/video-downloads"), {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: target.url, quality: target.quality, ...bilibiliRequest(target.url, target.mode) }),
+        signal: controller.signal, body: JSON.stringify({ url: target.url, quality: target.quality, ...bilibiliRequest(target.url, target.mode) }),
       });
+      if (controller.signal.aborted) return;
       freshTask.current = result.id;
       storedTask(result.id);
       setTask(result);
       setIdentifier(result.id);
     } catch { /* 请求失败只显示统一通知。 */ }
-    finally { setBusy(false); }
+    finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
   async function openFolder() {

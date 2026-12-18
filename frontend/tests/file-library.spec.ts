@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 
@@ -8,6 +8,26 @@ const terminal = new Set(["succeeded", "failed", "paused", "interrupted"]);
 function payload(name: string) {
   return { name, mimeType: "video/mp4", buffer: Buffer.concat([readFileSync(samplePath), Buffer.from(name)]) };
 }
+async function expectBadge(card: Locator, label: string, icon: "check" | "spinner" | "error" | "pause", tone: string) {
+  const badge = card.getByRole("status").filter({ hasText: label });
+  await expect(badge).toBeVisible();
+  if (icon === "check") await expect(badge.locator("[aria-hidden=true]")).toHaveText("✓");
+  else {
+    await expect(badge.locator("svg")).toHaveAttribute("data-icon", icon);
+    await expect(badge).not.toContainText("✓");
+    if (icon === "spinner") await expect(badge.locator("svg")).toHaveCSS("animation-name", "video-task-spin");
+  }
+  const expectedColor = await badge.evaluate((el, token) => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--" + token + ")";
+    el.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  }, tone);
+  await expect(badge).toHaveCSS("color", expectedColor);
+}
+
 async function save(request: APIRequestContext, name: string) {
   const file = payload(name);
   const response = await request.post("/api/v1/videos", { multipart: { file: { name, mimeType: file.mimeType, buffer: file.buffer } } });
@@ -80,7 +100,7 @@ test("工作台选择上传只生成卡片，取消不建任务，确认后才�
   await (await chooser).setFiles(payload("本地课程录屏.mp4"));
   const card = page.getByRole("region", { name: "本地视频上传结果" });
   await expect(card.getByRole("heading")).toHaveText("本地课程录屏.mp4");
-  await expect(card).toContainText("已上传");
+  await expectBadge(card, "已上传", "check", "success");
   await expect(card).toContainText("MP4");
   await expect(page).toHaveURL(url);
   await expect(page.locator(".player-panel")).toHaveCount(0);
@@ -226,7 +246,9 @@ test("重复上传打开已有笔记，不自动再分析", async ({ page, reque
   page.on("request", req => { if (req.method() === "POST" && /\/analyses$/.test(req.url())) analyses.push(req.url()); });
   await page.goto("/#summary");
   await page.getByLabel("选择本地文件", { exact: true }).setInputFiles(payload(video.filename));
-  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "打开笔记", exact: true }).click();
+  const card = page.getByRole("region", { name: "本地视频上传结果" });
+  await expectBadge(card, "已有笔记", "check", "success");
+  await card.getByRole("button", { name: "打开笔记", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#summary/${video.id}$`));
   await expect(page.getByText("这是自动化测试返回的总结：视频介绍 TCP 慢启动。", { exact: true })).toBeVisible();
   expect(analyses).toHaveLength(0);
@@ -335,7 +357,7 @@ test("失败重做保留旧笔记入口；进度与详情按任务状态区分",
   await page.evaluate(id => sessionStorage.setItem("studybuddy-upload-result", id), video.id);
   await page.reload();
   const card = page.getByRole("region", { name: "本地视频上传结果" });
-  await expect(card).toContainText("生成失败");
+  await expectBadge(card, "生成失败", "error", "danger");
   await card.getByRole("button", { name: "打开已有笔记" }).click();
   await expect(page.getByText("这是自动化测试返回的总结：视频介绍 TCP 慢启动。", { exact: true })).toBeVisible();
   await page.goBack();
@@ -347,11 +369,14 @@ test("失败重做保留旧笔记入口；进度与详情按任务状态区分",
   await page.getByRole("button", { name: "取消", exact: true }).click();
   status = "paused";
   await page.reload();
-  await expect(card).toContainText("已停止");
+  await expectBadge(card, "已停止", "pause", "warning");
   await expect(card.getByRole("button", { name: "重新生成" })).toBeEnabled();
+  status = "interrupted";
+  await page.reload();
+  await expectBadge(card, "已中断", "pause", "warning");
   status = "running";
   await page.reload();
-  await expect(card).toContainText("生成中");
+  await expectBadge(card, "生成中", "spinner", "info");
   await expect(card.getByRole("button", { name: "重新生成" })).toHaveCount(0);
   await card.getByRole("button", { name: "查看进度" }).click();
   await expect(page.locator(".video-column .task-panel")).toBeVisible();
@@ -395,10 +420,36 @@ test("工作台双卡明暗主题和四种宽度", async ({ page }) => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const lc = (await local.locator(".file-cover").boundingBox())!;
       const dc = (await online.locator(".file-cover").boundingBox())!;
-      expect(dc.width).toBeCloseTo(lc.width, 0);
-      expect(dc.height).toBeCloseTo(lc.height, 0);
+      expect(dc.width / dc.height).toBeCloseTo(16 / 9, 1);
+      expect(lc.width / lc.height).toBeCloseTo(16 / 9, 1);
+      expect(dc.width).toBeGreaterThanOrEqual(width < 700 ? 88 : 160);
+      expect(dc.width).toBeLessThanOrEqual(width < 700 ? 124 : 200);
+      await expect(online.locator(".file-cover")).toHaveText("MP4");
+      await expect(online.locator(".file-cover [data-icon=film]")).toBeVisible();
       await page.evaluate(() => window.scrollTo(0, 0));
       if (width < 700) {
+        const bar = online.getByRole("progressbar");
+        const top = page.getByRole("button", { name: "回到顶端" });
+        const bb = (await bar.boundingBox())!;
+        const tb = (await top.boundingBox())!;
+        expect(bb.x + bb.width).toBeLessThan(tb.x - 4);
+        expect(await page.locator(".bv-label").evaluate(el => el.getClientRects().length)).toBe(1);
+        // Align the floating button with the bar vertically rather than testing only a lucky scroll position.
+        await page.setViewportSize({ width, height: Math.min(844, Math.round(bb.y + bb.height / 2 + 41)) });
+        await bar.evaluate(el => {
+          const center = (node: Element) => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
+          window.scrollBy({ top: center(el) - center(document.querySelector(".back-to-top")!), behavior: "instant" });
+        });
+        const alignedBar = (await bar.boundingBox())!;
+        const alignedButton = (await top.boundingBox())!;
+        expect(Math.abs(alignedBar.y + alignedBar.height / 2 - alignedButton.y - alignedButton.height / 2)).toBeLessThan(2);
+        expect(await bar.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return document.elementFromPoint(r.right - 2, r.top + r.height / 2) === el;
+        })).toBe(true);
+        await page.screenshot({ path: test.info().outputPath(`progress-clear-${theme}-${width}.png`), animations: "disabled" });
+        await page.setViewportSize({ width, height: 844 });
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
         const percent = online.locator(".video-download-status small");
         expect(await percent.evaluate(el => {
           const box = el.getBoundingClientRect();

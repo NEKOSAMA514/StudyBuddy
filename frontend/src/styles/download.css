@@ -133,6 +133,17 @@
 }
 
 .video-link-preview > .file-cover { height: auto; }
+.video-link-preview > .compact-video-cover {
+  width: clamp(160px, 16vw, 200px);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  border: 0;
+}
+.compact-video-cover::after { content: none; }
+.compact-video-cover svg { width: 25px; height: 25px; }
+.bv-label { white-space: nowrap; }
 .video-link-preview .image-cover img { object-fit: contain; }
 .video-download-actions :is(.primary,.secondary) { min-height: 38px; }
 .copy-feedback { color: var(--success); font-size: 13px; }
@@ -176,7 +187,16 @@
 .video-download-status progress { flex: 1; min-width: 0; accent-color: var(--accent); }
 .video-download-retry, .video-parse-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
-.download-done { color: var(--success); font-size: 13px; font-weight: 600; }
+.video-task-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; }
+.video-task-badge[data-tone="success"] { color: var(--success); }
+.video-task-badge[data-tone="info"] { color: var(--info); }
+.video-task-badge[data-tone="danger"] { color: var(--danger); }
+.video-task-badge[data-tone="warning"] { color: var(--warning); }
+.video-task-badge svg { width: 15px; height: 15px; stroke-width: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  .video-task-badge [data-icon="spinner"] { animation: video-task-spin 1s linear infinite; }
+}
+@keyframes video-task-spin { to { transform: rotate(360deg); } }
 .download-result .download-dismiss, .download-result .download-more {
   display: inline-grid;
   place-items: center;
@@ -218,14 +238,16 @@
   }
   .video-link-preview { display: contents; }
   .video-link-preview > .file-cover { grid-column: 1 / -1; width: 100%; }
+  .video-link-preview > .compact-video-cover { width: clamp(88px, 26vw, 124px); grid-column: auto; }
+  .video-link-preview:has(.compact-video-cover) { display: flex; grid-column: 1; }
   .video-link-preview > div { grid-column: 1; }
   .download-result .download-dismiss { grid-column: 2; order: 0; }
   .download-options, .video-download-actions, .video-download-status, .video-download-retry {
     grid-column: 1 / -1;
     order: 1;
   }
-  /* 阶段和百分比靠左成组，给浮动的回顶按钮留出可读空间。 */
-  .video-download-status:has(progress) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; }
+  /* 进度条和数值都避开固定在右下角的回顶按钮，包括滚动途中。 */
+  .video-download-status:has(progress) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; padding-inline-end: 64px; }
   .video-download-status:has(progress) small { grid-column: 2; grid-row: 1; margin: 0; }
   .video-download-status progress { grid-column: 1 / -1; grid-row: 2; width: 100%; }
   .download-options select { max-width: 100%; }
