@@ -271,6 +271,7 @@ export function VideoDetail({
         <AnalysisSetupDialog
           videoId={video.id}
           filename={video.filename}
+          regenerating={!!task || inReader}
           busy={busy}
           onStart={start}
           onClose={() => setSetupOpen(false)}

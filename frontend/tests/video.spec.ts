@@ -617,9 +617,9 @@ test("上传、等待总结、核对截图、时间跳转与刷新持久化", as
     .setInputFiles(file);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
   await expect(
-    page.getByRole("dialog", { name: "选择处理模型" }),
+    page.getByRole("dialog", { name: "生成笔记" }),
   ).toBeVisible();
-  await page.getByRole("dialog", { name: "选择处理模型" }).getByRole("button", { name: "开始处理", exact: true }).click();
+  await page.getByRole("dialog", { name: "生成笔记" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   const response = await created;
   const videoId = new URL(response.url()).pathname.split("/").at(-2)!;
   const { task_id } = await response.json();
@@ -935,15 +935,15 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(writes).toHaveLength(1);
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).or(page.getByRole("button", { name: "开始处理", exact: true })).click();
-  const dialog = page.getByRole("dialog", { name: "选择处理模型" });
-  await expect(dialog.getByRole("button", { name: "开始处理", exact: true })).toBeEnabled();
+  const dialog = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
+  await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeEnabled();
   expect(writes).toHaveLength(1);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect(writes).toHaveLength(1);
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).or(page.getByRole("button", { name: "开始处理", exact: true })).click();
   await dialog.getByLabel("语音识别模型", { exact: true }).selectOption("whisper-base");
-  await expect(dialog.getByRole("button", { name: "开始处理", exact: true })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeDisabled();
   await dialog.getByLabel("语音识别模型", { exact: true }).selectOption("paraformer");
   await dialog.getByLabel("OCR 模型", { exact: true }).selectOption("rapidocr");
   const savedProfiles = await page.request.post("/api/v1/settings/model/profiles", { data: {
@@ -964,7 +964,7 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
   await dialog.screenshot({ path: test.info().outputPath("analysis-setup-598.png") });
   expect(writes).toHaveLength(1);
   const submitted = page.waitForResponse((response) => response.url().endsWith("/analyses") && response.request().method() === "POST");
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   const response = await submitted;
   expect(response.status()).toBe(202);
   expect(response.request().postDataJSON()).toEqual({ asr_option: "paraformer", ocr_option: "rapidocr", llm_profile_id: profileId, note_style: "detailed" });

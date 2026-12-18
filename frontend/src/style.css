@@ -12,6 +12,7 @@
 @import "./styles/note-search.css";
 @import "./styles/transcript.css";
 @import "./styles/settings.css";
+@import "./styles/generation-setup.css";
 @import "./styles/download.css";
 @import "./styles/responsive.css";
 @import "./styles/reader.css";

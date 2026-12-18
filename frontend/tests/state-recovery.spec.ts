@@ -134,8 +134,8 @@ for (const kind of ["video", "document"] as const) for (const action of ["start"
       state.failures = scenario === "continuous" ? 2 : scenario === "rejected" ? 0 : 1;
       if (action === "start") {
         await page.getByRole("button", { name: kind === "video" ? "开始处理" : "生成笔记", exact: true }).click();
-        const dialog = page.getByRole("dialog", { name: kind === "video" ? "选择处理模型" : "生成文档笔记", exact: true });
-        await dialog.getByRole("button", { name: kind === "video" ? "开始处理" : "开始生成", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: kind === "video" ? "生成笔记" : "生成文档笔记", exact: true });
+        await dialog.getByRole("button", { name: kind === "video" ? "生成笔记" : "开始生成", exact: true }).click();
         if (scenario === "rejected") {
           await expect(dialog).toBeVisible();
           await expect(page.getByRole("alert").filter({ hasText: "提交失败，状态未变" })).toBeVisible();

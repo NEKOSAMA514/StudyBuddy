@@ -1,0 +1,64 @@
+/* 仅生成确认页使用，不改变全局设置、文档弹窗或思维导图。 */
+.settings-dialog.generation-setup {
+  --setup-gutter: clamp(16px, 4vw, 28px);
+  width: min(626px, calc(100% - 20px));
+  max-width: none;
+  max-height: min(90dvh, calc(100dvh - 20px));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 20px;
+}
+.generation-setup[open], .generation-form {
+  display: flex;
+  flex-direction: column;
+}
+.generation-head, .generation-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: var(--setup-gutter);
+}
+.generation-head {
+  justify-content: space-between;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(105deg, var(--surface), var(--primary-soft) 160%);
+}
+.generation-head h1 { margin: 0; font-size: clamp(22px, 3vw, 28px); line-height: 1.3; }
+.generation-head .dialog-close { position: static; flex: none; }
+.generation-form, .generation-body { min-height: 0; min-width: 0; }
+.generation-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px var(--setup-gutter);
+  scrollbar-width: thin;
+}
+.generation-source { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.generation-section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.generation-section h2, .generation-section.settings-card > label.note-style-selection {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.generation-section .api-profile-selection { margin: 0; }
+.generation-section select { max-width: 100%; min-width: 0; }
+.generation-section.settings-card select { margin-top: 4px; padding: 8px 10px; }
+.generation-section.settings-card > label:not(.note-style-selection) { margin: 9px 0 0; }
+.generation-section small { display: block; font-weight: 400; line-height: 1.5; }
+.generation-section .setting-check { margin: 10px 0; }
+.generation-section .video-analysis-preview p { margin: 6px 0 0; }
+.generation-actions {
+  padding-block: 12px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  justify-content: flex-end;
+}
+.generation-actions .text-button { margin-right: auto; color: var(--primary); font-size: 13px; }
+.generation-actions button { min-height: 38px; }
+@media (max-width: 600px) {
+  .settings-dialog.generation-setup { max-height: calc(100dvh - 20px); border-radius: 16px; }
+  .generation-head { padding-block: 12px; }
+  .generation-actions { gap: 6px; }
+}

@@ -19,7 +19,7 @@ async function upload(page: Page, suffix: string) {
 async function open(page: Page, id: string) {
   await page.goto(`/#summary/${id}`);
   await page.getByRole("button", { name: /^(开始处理|重新生成笔记)$/ }).click();
-  return page.getByRole("dialog", { name: "选择处理模型" });
+  return page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
 }
 
 test("视频默认识别画面文字，关闭后预估和提交都使用本次选择", async ({ page }) => {
@@ -35,8 +35,25 @@ test("视频默认识别画面文字，关闭后预估和提交都使用本次�
   expect((await preview).ok()).toBe(true);
   await expect(model).toHaveCount(0);
   const submitted = page.waitForResponse(r => r.url().endsWith("/analyses") && r.request().method() === "POST");
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  let posts = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`**/videos/${video.id}/analyses`, async route => {
+    if (route.request().method() === "POST") { posts++; await held; }
+    await route.continue();
+  });
+  const generate = dialog.getByRole("button", { name: "生成笔记", exact: true });
+  await generate.focus();
+  await page.keyboard.press("Enter");
+  try {
+    await expect(dialog.getByRole("button", { name: "正在提交…" })).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeDisabled();
+  } finally { release(); }
   const response = await submitted;
+  expect(posts).toBe(1);
   expect(response.status()).toBe(202);
   expect(response.request().postDataJSON().ocr_enabled).toBe(false);
 });
@@ -49,20 +66,48 @@ test("未识别提示、已有材料字符与段数，打开预估不创建任�
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   const created = await (await page.request.post(`/api/v1/videos/${video.id}/analyses`)).json();
   await expect.poll(async () => (await (await page.request.get(`/api/v1/tasks/${created.task_id}`)).json()).status).toBe("succeeded");
-  dialog = await open(page, video.id);
+  // 任务由测试 API 在页外创建；刷新资料后从已生成笔记的真实入口打开。
+  await page.reload();
+  await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
+  dialog = page.getByRole("dialog", { name: "重新生成笔记", exact: true });
   const preview = await (await page.request.get(`/api/v1/videos/${video.id}/analysis-preview`)).json();
   await expect(dialog.locator(".video-analysis-preview")).toContainText(`${preview.character_count.toLocaleString()} 字符 · 预计 ${preview.estimated_segments} 段`);
   const versions = await (await page.request.get(`/api/v1/videos/${video.id}/analyses`)).json();
   expect(versions).toHaveLength(1);
-  for (const width of [1280, 375]) {
-    await page.setViewportSize({ width, height: 871 });
+});
+
+test("确认页在五种宽度下仅正文滚动，固定操作可见，Escape 返回原入口", async ({ page }) => {
+  const video = await upload(page, "setup-layout");
+  const dialog = await open(page, video.id);
+  await expect(dialog).toHaveAccessibleName("生成笔记");
+  await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeEnabled();
+  const body = dialog.locator(".generation-body");
+  for (const width of [320, 375, 598, 887, 1280]) {
+    await page.setViewportSize({ width, height: width < 600 ? 568 : 871 });
     for (const theme of ["light", "dark"]) {
-      await page.locator("html").evaluate((element, value) => element.setAttribute("data-theme", value), theme);
-      await dialog.evaluate(element => { element.scrollTop = 0; });
-      await page.screenshot({ path: test.info().outputPath(`video-preview-${width}-${theme}.png`), animations: "disabled" });
-      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.locator("html").evaluate((el, value) => el.setAttribute("data-theme", value), theme);
+      await body.evaluate(el => { el.scrollTop = 0; });
+      await expect(dialog.getByRole("heading", { name: "生成笔记" })).toBeInViewport({ ratio: 1 });
+      for (const name of ["模型设置", "取消", "生成笔记"]) {
+        await expect(dialog.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+      }
+      await page.screenshot({ path: test.info().outputPath(`setup-${width}-${theme}.png`), animations: "disabled" });
+      const actions = dialog.locator(".generation-actions");
+      const before = await actions.boundingBox();
+      const scrolled = await body.evaluate(el => {
+        el.scrollTop = el.scrollHeight;
+        return { top: el.scrollTop, overflowX: el.scrollWidth - el.clientWidth };
+      });
+      if (width < 600) expect(scrolled.top).toBeGreaterThan(0);
+      expect(scrolled.overflowX).toBeLessThanOrEqual(1);
+      expect(await actions.boundingBox()).toEqual(before);
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollTop === 0)).toBe(true);
     }
   }
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "开始处理", exact: true })).toBeFocused();
+  expect(await (await page.request.get(`/api/v1/videos/${video.id}/analyses`)).json()).toEqual([]);
 });
 
 test("切换风格和API重新估算，迟到响应不覆盖新选择，失败不阻止提交", async ({ page }) => {
@@ -98,7 +143,7 @@ test("切换风格和API重新估算，迟到响应不覆盖新选择，失败�
   await page.route(`**/videos/${video.id}/analysis-preview?*`, route => route.fulfill({ status: 503, json: { message: "预估读取失败" } }));
   await dialog.getByLabel("笔记风格").selectOption("detailed");
   await expect(dialog.locator(".video-analysis-preview")).toContainText("暂无法读取材料规模");
-  await expect(dialog.getByRole("button", { name: "开始处理", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeEnabled();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await page.request.delete(`/api/v1/settings/model/profiles/${profile.id}`);
 });

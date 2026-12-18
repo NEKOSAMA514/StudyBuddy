@@ -246,11 +246,11 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   const video = await uploaded.json();
   await page.goto(`/#summary/${video.id}`);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "选择处理模型" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog.getByLabel("笔记风格")).toHaveValue("detailed");
   await dialog.getByLabel("笔记风格").selectOption("concise");
   const created = page.waitForResponse(r => r.url().endsWith(`/videos/${video.id}/analyses`) && r.request().method() === "POST");
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   const { task_id } = await (await created).json();
   await expect(page.locator("#video-notes .note-markdown")).toContainText("核心结论", { timeout: 45000 });
   await expect(page.locator("#video-notes").getByRole("heading", { name: "简洁笔记重点", exact: true })).toHaveCount(1);

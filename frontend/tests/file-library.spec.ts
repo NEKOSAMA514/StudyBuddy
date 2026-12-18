@@ -86,7 +86,7 @@ test("键盘选择上传只保存文件，手动确认模型才创建任务", as
   const video = (await (await request.get("/api/v1/videos")).json())[0];
   expect(video.latest_task).toBeNull();
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "选择处理模型" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await page.reload();
@@ -96,7 +96,7 @@ test("键盘选择上传只保存文件，手动确认模型才创建任务", as
   await expect(page.getByRole("region", { name: "文件列表", exact: true }).getByText("未生成笔记", { exact: true })).toBeVisible();
   await page.getByRole("region", { name: "文件列表", exact: true }).getByRole("button", { name: video.filename, exact: true }).click();
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.getByText("这是自动化测试返回的总结：视频介绍 TCP 慢启动。", { exact: true })).toBeVisible({ timeout: 45000 });
   expect(analyses).toHaveLength(1);
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -235,7 +235,7 @@ test("关闭设置回到原详情或列表，删除当前文件不跳到另一�
   await expect(page).toHaveURL(new RegExp(`#summary/${second.id}$`));
   await expect(page.locator(".player-panel h2")).toHaveText(second.filename);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  await page.getByRole("dialog", { name: "选择处理模型" }).getByRole("button", { name: "模型设置", exact: true }).click();
+  await page.getByRole("dialog", { name: "生成笔记" }).getByRole("button", { name: "模型设置", exact: true }).click();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#summary/${second.id}$`));
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -257,7 +257,7 @@ test("返回列表保持后台处理，并自动刷新完成状态", async ({ pa
   page.on("request", req => { if (req.method() === "POST" && /\/stop$/.test(req.url())) stops.push(req.url()); });
   await page.goto(`/#summary/${video.id}`);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  await page.getByRole("dialog", { name: "选择处理模型" }).getByRole("button", { name: "开始处理", exact: true }).click();
+  await page.getByRole("dialog", { name: "生成笔记" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.locator(".detail-back").click();
   const row = page.getByRole("region", { name: "文件列表", exact: true }).getByRole("row").filter({ hasText: video.filename });
