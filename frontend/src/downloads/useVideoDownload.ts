@@ -21,7 +21,7 @@ function bilibiliRequest(url: string, mode: BilibiliMode) {
 
 export type QualityOption = { height: number; ext: string | null; filesize: number | null; approximate: boolean };
 type VideoPart = { page: number; cid: number; title: string; duration: number; url: string };
-type Metadata = { url: string; title: string; thumbnail: string | null; duration: number | null; qualities: number[]; default_quality: number | null; quality_options?: QualityOption[]; parts?: VideoPart[]; selected_part?: number };
+type Metadata = { source?: { platform?: string } | null; url: string; title: string; thumbnail: string | null; duration: number | null; qualities: number[]; default_quality: number | null; quality_options?: QualityOption[]; parts?: VideoPart[]; selected_part?: number };
 type DownloadTask = {
   id: string; url: string; quality: number; metadata: Metadata | null; path: string | null;
   status: "running" | "succeeded" | "failed" | "interrupted"; stage: string; progress: number | null;

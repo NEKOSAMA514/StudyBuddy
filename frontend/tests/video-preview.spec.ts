@@ -29,6 +29,10 @@ test("视频默认识别画面文字，关闭后预估和提交都使用本次�
   await expect(toggle).toBeChecked();
   const model = dialog.getByRole("combobox", { name: "OCR 模型" });
   await expect(model).toBeVisible();
+  const info = dialog.getByRole("button", { name: "语音识别模型说明" });
+  await info.click();
+  await expect(info).toHaveAttribute("aria-expanded", "true");
+  await expect(dialog.getByText("优先使用平台字幕")).toHaveCount(0);
   const preview = page.waitForResponse(r => r.url().includes("/analysis-preview?") &&
     new URL(r.url()).searchParams.get("ocr_enabled") === "false");
   await toggle.uncheck();

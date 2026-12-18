@@ -126,7 +126,7 @@ export type Video = {
   created_at: string;
   pinned?: boolean;
   note_title?: string | null;
-  media_info?: { container?: string | null; thumbnail?: string | null } | null;
+  media_info?: { source?: { platform?: string } | null; container?: string | null; thumbnail?: string | null } | null;
   latest_task?: Task | null;
 };
 export type Evidence = {

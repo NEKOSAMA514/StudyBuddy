@@ -1,3 +1,4 @@
+import { RecognitionField } from "./RecognitionField";
 import { GenerationSource, type SetupSource } from "./GenerationSource";
 import { notifyError } from "../notifications";
 import { APIProfileSelect } from "./APIProfileSelect";
@@ -92,44 +93,6 @@ export function AnalysisSetupDialog({
     selection.asr_option === "paraformer" && catalog?.settings.language === "en";
   const selectedProfile = profiles.find(profile => profile.id === selection?.llm_profile_id);
 
-  function modelSelect(kind: "asr" | "ocr") {
-    if (!selection || !catalog) return null;
-    const field = kind === "asr" ? "asr_option" : "ocr_option";
-    const model = catalog.models.find(
-      (item) => item.id === selection[field],
-    );
-    return (
-      <label>
-        {kind === "asr" ? "语音识别模型" : "OCR 模型"}
-        <select
-          aria-label={kind === "asr" ? "语音识别模型" : "OCR 模型"}
-          value={selection[field]}
-          disabled={busy}
-          onChange={(event) =>
-            setSelection({
-              ...selection,
-              [field]: event.target.value,
-            })
-          }
-        >
-          {catalog.models
-            .filter((item) => item.kind === kind)
-            .map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-                {!item.ready
-                  ? " · 未下载"
-                  : !item.runtime_ready
-                    ? " · 引擎未安装"
-                    : ""}
-              </option>
-            ))}
-        </select>
-        <small>{model?.description}</small>
-      </label>
-    );
-  }
-
   return (
     <GenerationSetupDialog title={regenerating ? "重新生成笔记" : "生成笔记"}
       busy={busy} canSubmit={!!ready && !unsupportedLanguage && !!selectedProfile?.has_token}
@@ -142,8 +105,11 @@ export function AnalysisSetupDialog({
         </section>
         <section className="generation-section settings-card" aria-label="内容识别">
           <h2>内容识别</h2>
-          {modelSelect("asr")}
-          <label className="setting-check">
+          <RecognitionField kind="asr" catalog={catalog} value={selection.asr_option} disabled={busy}
+            onChange={asr_option => setSelection({ ...selection, asr_option })} languageMismatch={!!unsupportedLanguage} />
+          {["youtube", "bilibili"].includes(source.media_info?.source?.platform || "") &&
+            <small className="subtitle-hint">优先使用平台字幕</small>}
+          <label className="setting-check generation-toggle">
             <input type="checkbox" checked={ocrEnabled} disabled={busy}
               aria-label="识别画面文字（OCR）"
               onChange={event => setSelection({ ...selection, ocr_enabled: event.target.checked ? undefined : false })} />
@@ -151,11 +117,8 @@ export function AnalysisSetupDialog({
               <small>提取视频中的课件、板书及屏幕文字，辅助生成笔记。</small>
             </span>
           </label>
-          {ocrEnabled && modelSelect("ocr")}
-          {(!ready || unsupportedLanguage) && <p className="notice">
-            {!ready ? "所选识别模型尚未就绪，请先在模型设置中下载或准备文件。"
-              : "所选语音模型不支持此语言，请更换模型或语言。"}
-          </p>}
+          {ocrEnabled && <RecognitionField kind="ocr" catalog={catalog} value={selection.ocr_option} disabled={busy}
+            onChange={ocr_option => setSelection({ ...selection, ocr_option })} />}
         </section>
         <section className="generation-section settings-card" aria-label="生成模型">
           <h2>生成模型</h2>

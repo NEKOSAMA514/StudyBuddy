@@ -84,7 +84,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
       </>}
       {task.status === "succeeded" && <div className="video-download-actions">
         <button type="button" className="primary" disabled={disabled} onClick={() => onGenerateNotes({ id: task.id, filename: task.path?.split(/[\\/]/).pop() || task.metadata?.title || "下载的视频",
-          note_title: task.metadata?.title, duration: task.metadata?.duration, media_info: { thumbnail: task.metadata?.thumbnail } })}>开始生成笔记</button>
+          note_title: task.metadata?.title, duration: task.metadata?.duration, media_info: { thumbnail: task.metadata?.thumbnail, source: task.metadata?.source } })}>开始生成笔记</button>
         <button type="button" className="secondary" disabled={!localPath} onClick={() => void navigator.clipboard.writeText(localPath!).catch(error => void reportClientError(error, "下载路径复制失败，请重试。").then(notifyError))}>复制下载路径</button>
         <button type="button" className="secondary" disabled={openingFolder} onClick={() => void openFolder()}>{openingFolder ? "正在打开…" : "打开文件所在位置"}</button>
       </div>}
