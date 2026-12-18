@@ -49,6 +49,8 @@ export function useVideoDownload() {
   const [metadata, setMetadata] = useState<Metadata | null>(null);
   const [quality, setQuality] = useState<number | "">("");
   const [selectedPart, setSelectedPart] = useState(1);
+  const [parseError, setParseError] = useState("");
+  const previousPart = useRef<{ metadata: Metadata; quality: number | "" } | null>(null);
   const [metadataReady, setMetadataReady] = useState(false);
   const [bilibiliMode, setBilibiliMode] = useState<BilibiliMode>("auto");
   const [bilibiliSession, setBilibiliSession] = useState<BilibiliSession | null>(null);
@@ -123,6 +125,7 @@ export function useVideoDownload() {
   // 更换链接或分 P 时取消旧解析，重新确认画质后才允许下载。
   async function loadMetadata(nextUrl: string, mode: BilibiliMode) {
     setBilibiliMode(mode);
+    setParseError("");
     parseController.current?.abort();
     const controller = new AbortController();
     parseController.current = controller;
@@ -135,17 +138,22 @@ export function useVideoDownload() {
         body: JSON.stringify({ url: nextUrl, ...bilibiliRequest(nextUrl, mode) }), signal: controller.signal,
       });
       if (controller.signal.aborted) return;
+      previousPart.current = null;
       setMetadata(result);
       setMetadataReady(true);
       setUrl(result.url);
       setSelectedPart(result.selected_part ?? 1);
       setQuality(result.default_quality ?? "");
-    } catch { /* requestJSON 已通过统一通知展示错误，取消请求不提示。 */ }
+    } catch (error) {
+      if (!controller.signal.aborted) setParseError(error instanceof ReportedError ? error.reference?.message || "解析失败，请重试。" : "解析失败，请重试。");
+    }
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
 
   // 普通解析沿用本轮选择；只在自动模式且未确认登录时询问用户。
   async function parse(mode: BilibiliMode = bilibiliMode) {
+    setParseError("");
+    previousPart.current = null;
     setIdentifier(null);
     storedTask(null);
     setTask(null);
@@ -184,6 +192,10 @@ export function useVideoDownload() {
   }
 
   function clearResult() {
+    parseController.current?.abort();
+    setBusy(false);
+    setParseError("");
+    previousPart.current = null;
     setMetadata(null);
     setMetadataReady(false);
     setQuality("");
@@ -203,12 +215,24 @@ export function useVideoDownload() {
   function selectPart(page: number) {
     const part = metadata?.parts?.find(item => item.page === page);
     if (!part) return;
+    if (metadata && metadataReady) previousPart.current = { metadata, quality };
     setSelectedPart(page);
     setUrl(part.url);
     setTask(null);
     setIdentifier(null);
     storedTask(null);
     void loadMetadata(part.url, bilibiliMode);
+  }
+
+  function restorePart() {
+    const saved = previousPart.current;
+    if (!saved) return;
+    clearResult();
+    setMetadata(saved.metadata);
+    setQuality(saved.quality);
+    setUrl(saved.metadata.url);
+    setSelectedPart(saved.metadata.selected_part ?? 1);
+    setMetadataReady(true);
   }
 
   // 只按已确认的链接与画质创建下载，并保存任务编号供刷新后读取。
@@ -242,6 +266,7 @@ export function useVideoDownload() {
 
   return {
     input: { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
+      parseError, retryParse: () => loadMetadata(url, bilibiliMode), canRestore: !!previousPart.current, restorePart,
       parse, selectPart, selectQuality: setQuality, changeUrl, bilibiliMode },
     download: { task, running, localPath, openingFolder, pollingError, start, openFolder, clearResult,
       retry: () => setPollVersion(value => value + 1) },

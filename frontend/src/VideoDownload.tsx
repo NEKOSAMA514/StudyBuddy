@@ -29,7 +29,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
   const menuId = useId();
   const { input, download, login } = useVideoDownload();
   const { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
-    parse, selectPart, selectQuality, changeUrl, bilibiliMode } = input;
+    parseError, retryParse, canRestore, restorePart, parse, selectPart, selectQuality, changeUrl, bilibiliMode } = input;
   const { task, running, localPath, openingFolder, pollingError, start, openFolder, clearResult, retry: retryDownload } = download;
   const { session: bilibiliSession, intent: loginIntent, continueAnonymously, open: openLogin, close: closeLogin, complete: completeLogin } = login;
 
@@ -51,7 +51,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
     <form className="video-link-form" onSubmit={event => { event.preventDefault(); void parse(); }}>
       <div className="video-link-controls">
         <div className="video-link-field"><Icon name="link" />
-        <input id="video-link" aria-label="视频链接" type="text" required autoComplete="off" placeholder="视频链接或 BV 号" value={url} disabled={busy || running}
+        <input id="video-link" aria-label="视频链接" type="text" required autoComplete="off" placeholder="视频链接或 BV 号" value={url} disabled={(busy && metadataReady) || running}
           onChange={event => changeUrl(event.target.value)} /></div>
         <button type="submit" className="primary" disabled={busy || running || !url.trim()}>{busy && !task ? "正在解析…" : "解析链接"}</button>
       </div>
@@ -73,7 +73,11 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
       session={bilibiliSession} onClose={closeLogin} onContinue={continueAnonymously}
       onSuccess={completeLogin} />}
   </section>
-  {(metadata || task || pollingError) && <VideoTaskCard label="视频下载结果" locked={busy || (running && !pollingError)} onDismiss={clearResult}>
+  {(parseError || metadata || task || pollingError) && <VideoTaskCard label="视频下载结果" locked={busy || (running && !pollingError)} onDismiss={clearResult}>
+    {parseError && <div className="video-parse-error"><span role="status">{parseError}</span>
+      <button type="button" className="secondary" onClick={() => void retryParse()}>重新解析</button>
+      {canRestore && <button type="button" className="secondary" onClick={restorePart}>返回上一个分 P</button>}
+    </div>}
     {metadata && <>
       <VideoTaskPreview title={title} hint={completed ? qualityLabel(task.quality, task.metadata?.quality_options) : undefined}
         meta={[platform, duration, completed ? `${task.quality}P · ${fileSize(finalOption)}` : null].filter(Boolean).join(" · ")}
@@ -85,7 +89,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
             {metadata.parts.map(part => <option key={part.page} value={part.page}>P{part.page} · {part.title} · {Math.floor(part.duration / 60)}:{String(Math.floor(part.duration % 60)).padStart(2, "0")}</option>)}
           </select>
         </div>}
-        {busy && !metadataReady && <p role="status">正在读取视频信息…</p>}
+        {busy && !metadataReady && <p role="status">{pendingPart ? `正在读取 P${pendingPart.page}…` : "正在读取视频信息…"}</p>}
         <div className="video-quality-controls">
           <select id="video-quality" aria-label="下载画质" value={quality} disabled={busy || running || !metadataReady} onChange={event => selectQuality(Number(event.target.value))}>
             {quality === "" && <option value="" disabled>请选择画质</option>}
