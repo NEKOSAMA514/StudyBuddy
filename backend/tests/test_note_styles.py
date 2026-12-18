@@ -33,7 +33,10 @@ def concise_calls(monkeypatch):
         payload = next(json.loads(m["content"]) for m in body["messages"] if m["role"] == "user" and m["content"].startswith("{"))
         calls.append((body, payload))
         value = {"content_type": payload.get("content_type", "课程或教材"), "title": "主要概念与条件", "markdown": "**核心结论**：保留原文条件。"}
-        if "video_title" in payload:
+        if "sections" in payload:
+            value = {"title": "全片精读", "groups": [{"title": "归并主题",
+                     "sections": [s["id"] for s in reversed(payload["sections"])]}]}
+        elif "video_title" in payload:
             value["markdown"] = f"## 核心概念 [回看](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
         else:
             value["markdown"] = f"## 核心概念 [来源](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
@@ -319,14 +322,14 @@ def test_split_same_speech_pause_resume_preserves_manifest_and_cursor(tmp_path, 
             monkeypatch.setattr("app.videos.concise.plan_segments", lambda *a: pytest.fail("must read fixed manifest"))
             result = await make(asyncio.Event(), drafts.append).run()
             assert result["complete"] and result["covered_until_seconds"] == 600
-            assert result["chapters"][0] == first["chapters"][0]
+            assert result["source_chapters"][0] == first["chapters"][0]
             assert next(tmp_path.glob("*concise-manifest*.json")).read_bytes() == before
-            assert len(concise_calls) == result["total_segments"]
+            assert len(concise_calls) == result["total_segments"] + 1
             assert all(p["content_type"] == CONTENT_TYPES["课程或教材"] for _, p in concise_calls[1:])
             assert all(message_characters(body["messages"]) <= 5500 for body, _ in concise_calls)
             validate_result(result, {e["id"]: e for e in evidence}, 600)
             damaged = deepcopy(result)
-            damaged["chapters"][1]["evidence_spans"][0]["start_offset"] -= 1
+            damaged["source_chapters"][1]["evidence_spans"][0]["start_offset"] -= 1
             with pytest.raises(AppError):
                 validate_result(damaged, {e["id"]: e for e in evidence}, 600)
             assert evidence == original
@@ -478,10 +481,10 @@ def test_concise_continuation_type_change_repairs_only_current_segment(tmp_path,
                 lambda: None, lambda _: None, lambda _: None, "材料")
             result = await gen.run()
             assert changed and result["total_segments"] == 2 and result["content_type"] == CONTENT_TYPES["课程或教材"]
-            assert len(concise_calls) == result["total_segments"] + 1
+            assert len(concise_calls) == result["total_segments"] + 2
             assert concise_calls[1][1] == concise_calls[2][1]
             assert "content_type_must_match_planned_video_type" in concise_calls[2][0]["messages"][-1]["content"]
-            assert all(body["max_tokens"] == model.settings.llm_output_tokens["chapters"] for body, _ in concise_calls)
+            assert all(body["max_tokens"] == model.settings.llm_output_tokens["chapters"] for body, _ in concise_calls[:-1])
     asyncio.run(run())
 
 

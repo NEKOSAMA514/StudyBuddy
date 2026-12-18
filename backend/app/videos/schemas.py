@@ -36,7 +36,17 @@ class Outline(Record):
         return value
 
 
-SCHEMAS = {"outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote}
+class ConciseGroup(Record):
+    title: str = Field(min_length=1)
+    sections: list[str] = Field(min_length=1)
+
+
+class ConciseArrangement(Record):
+    title: str = Field(min_length=1)
+    groups: list[ConciseGroup] = Field(min_length=1)
+
+
+SCHEMAS = {"concise_arrange": ConciseArrangement, "outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote}
 
 
 def validate_evidence_timestamps(ids, evidence, duration):

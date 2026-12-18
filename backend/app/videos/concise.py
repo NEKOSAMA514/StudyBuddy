@@ -10,6 +10,8 @@ from ..analysis.schemas import ConciseNote
 from ..errors import AppError, TaskPaused
 from .schemas import LEGACY_FORMAT_VERSION
 from .versions import CONCISE_PROMPT_VERSION, digest
+from .concise_arrangement import section_catalog, assemble
+from .schemas import validate_evidence_timestamps
 from .timestamps import render_timestamps
 
 
@@ -39,8 +41,14 @@ def validate_result(result, evidence, duration):
     sources = sorted(evidence.values(), key=lambda s: (s["start_seconds"], s["end_seconds"], s["id"]))
     if source_signature(sources) != result["source_digest"]:
         raise AppError("invalid_evidence", "简洁笔记的原始材料已改变，请重新生成。")
+    originals = result.get("source_chapters", result["chapters"])
+    if not originals or len(originals) != result["completed_segments"] or (
+            result["complete"] and len(originals) != result["total_segments"]):
+        raise AppError("invalid_checkpoint", "简洁笔记分段正文不完整。")
     groups = []
-    for number, chapter in enumerate(result["chapters"], 1):
+    for number, chapter in enumerate(originals, 1):
+        validate_evidence_timestamps(chapter["evidence_ids"], evidence, duration)
+        validate_markdown(chapter["markdown"])
         if chapter["chapter_id"] != f"S{number}":
             raise AppError("invalid_checkpoint", "简洁笔记片段编号不连续。")
         items = []
@@ -62,6 +70,13 @@ def validate_result(result, evidence, duration):
     if (result["covered_until_seconds"] != expected or result["source_cursor"] != {
             "evidence_id": last["id"], "offset": last["end_offset"]}):
         raise AppError("invalid_checkpoint", "简洁笔记覆盖进度与字符范围不一致。")
+    if "source_chapters" in result:
+        try:
+            plan, expected_chapters = assemble(result["arrangement"], section_catalog(originals))
+            if result["title"] != plan["title"] or result["chapters"] != expected_chapters:
+                raise ValueError("display_differs_from_source")
+        except (ValueError, KeyError) as exc:
+            raise AppError("invalid_checkpoint", "简洁笔记的展示编排与原稿不一致。") from exc
     return result["chapters"]
 
 
@@ -153,4 +168,33 @@ class ConciseVideoGeneration:
             validate_result(result, {s["id"]: s for s in self.sources}, self.duration)
             self.publish({**result, "complete": False})
             self.check()
+        if len(segments) > 1:
+            result = await self.organize(result)
         return result
+
+    async def organize(self, result):
+        self.check()
+        emit(self.model, "preparing", operation="concise_arrange", message="分段正文已保存，正在全局整理")
+        try:
+            catalog = section_catalog(result["chapters"])
+            payload = {"video_title": self.title, "content_type": result["content_type"],
+                       "sections": [entry for entry, _, _ in catalog.values()]}
+            path = self.path("concise-arrange", payload)
+            def validate(raw):
+                return assemble(raw, catalog)[0]
+            if path.exists():
+                raw = json.loads(path.read_text("utf-8"))
+            else:
+                raw = await self.model.generate("concise_arrange", payload, validate)
+            plan, chapters = assemble(raw, catalog)
+        except (ValueError, TimeoutError, AppError) as exc:
+            if isinstance(exc, AppError) and not (exc.code.startswith("model_") or exc.code == "invalid_model_output"):
+                raise
+            self.check()
+            emit(self.model, "saved", level="warning",
+                 message="笔记已生成，全局整理未完成，已按视频顺序保留各段内容。")
+            return result
+        self.check()
+        atomic_json(path, plan)
+        return {**result, "title": plan["title"], "source_chapters": result["chapters"],
+                "arrangement": plan, "chapters": chapters}
