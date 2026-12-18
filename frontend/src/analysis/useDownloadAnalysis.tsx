@@ -1,3 +1,4 @@
+import { forgetDownloadedTask } from "../downloads/useVideoDownload";
 import type { SetupSource } from "../settings/GenerationSource";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
@@ -21,7 +22,7 @@ export function useDownloadAnalysis({
 }: {
   blocked: boolean;
   refresh: () => Promise<unknown>;
-  onOpen: (video: Video, receipt: TaskReceipt) => void;
+  onOpen: (video: Video, receipt: TaskReceipt, source: IntakeSource["kind"]) => void;
   onError: (error: unknown) => void;
   onBusyChange: (busy: boolean) => void;
   navigationKey: string;
@@ -54,7 +55,8 @@ export function useDownloadAnalysis({
       const receipt = await createAnalysis(video.id, selection, signal);
       if (signal.aborted) return;
       setSource(null);
-      onOpen(video, receipt);
+      if (source.kind === "download") forgetDownloadedTask(source.file.id);
+      onOpen(video, receipt, source.kind);
       void refresh().catch(onError);
     } catch (error) {
       if (!signal.aborted) onError(error);

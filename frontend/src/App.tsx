@@ -129,8 +129,8 @@ export function App() {
     blocked: files.busy || detailBusy,
     refresh: files.refresh,
     onError,
-    onOpen: (video, receipt) => {
-      if (uploadId === video.id) showUpload(null);
+    onOpen: (video, receipt, source) => {
+      if (source === "upload" && uploadId === video.id) showUpload(null);
       files.remember(video);
       setHandoff({ id: video.id, receipt });
       navigate("summary", video.id);

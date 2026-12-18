@@ -39,6 +39,10 @@ function storedTask(value?: string | null): string | null {
   return null;
 }
 
+export function forgetDownloadedTask(id: string) {
+  if (storedTask() === id) storedTask(null);
+}
+
 // 管理链接解析、分 P、登录衔接和下载恢复，展示组件只转交操作。
 export function useVideoDownload() {
   const [url, setUrl] = useState("");
