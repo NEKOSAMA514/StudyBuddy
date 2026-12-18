@@ -4,9 +4,9 @@ import { useScopedRead } from "../shared/useScopedRead";
 type VersionTask = { id: string; status: string; notes_state: string; updated_at: string };
 
 // 管理两份成功笔记与当前草稿的选择，刷新失败时保留已读版本。
-export function useNoteVersions<T extends VersionTask>({ scope, path, current, timestamp, onError, requestedId, navigationKey, preparing = false }: {
+export function useNoteVersions<T extends VersionTask>({ scope, path, current, timestamp, onError, requestedId, navigationKey, initiallyDetails = false, preparing = false }: {
   scope: string; path: string; current: T | null; timestamp: (task: T) => string;
-  onError: (error: unknown) => void; requestedId?: string; navigationKey?: string; preparing?: boolean;
+  onError: (error: unknown) => void; requestedId?: string; navigationKey?: string; initiallyDetails?: boolean; preparing?: boolean;
 }) {
   type Selection = { scope: string; generation: "details" | "follow" } | { scope: string; generation?: never; task: T };
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -41,7 +41,7 @@ export function useNoteVersions<T extends VersionTask>({ scope, path, current, t
   const generating = preparing || (!!current && current.status !== "succeeded");
   return {
     generating,
-    inReader: choice?.generation !== "details" && (generating || (task?.status === "succeeded" && task.notes_state === "ready")),
+    inReader: (choice ? choice.generation !== "details" : !initiallyDetails || current?.status === "succeeded") && (generating || (task?.status === "succeeded" && task.notes_state === "ready")),
     showGeneration: () => setSelected({ scope: selectionScope, generation: "details" }),
     followGeneration: () => setSelected({ scope: selectionScope, generation: "follow" }),
     task, versions, hasVersions: !!choices.length || !!selection,

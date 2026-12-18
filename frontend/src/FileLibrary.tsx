@@ -6,7 +6,7 @@ import { VideoDownload } from "./VideoDownload";
 
 import { Home } from "./Home";
 import { Icon } from "./Icon";
-import type { Navigate } from "./navigation";
+import type { Navigate, VideoView } from "./navigation";
 import { formatSize } from "./util/formatSize";
 import { FileCover } from "./files/FileCover";
 import { inProgress } from "./files/fileStatus";
@@ -33,13 +33,17 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
   onDismissUpload: () => void;
   onGenerateUpload: (video: Video) => void;
   onUpload: (files: FileList | null) => void;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, view?: VideoView) => void;
   onAction: (id: string, action: FileAction) => void;
   onGenerateNotes: (source: SetupSource) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const latest = uploaded?.latest_task?.status;
+  const active = !!uploaded && inProgress(uploaded);
+  const completed = latest === "succeeded";
+  const uploadStatus = active ? "生成中" : completed ? "已有笔记" : latest === "failed" ? "生成失败" : latest === "interrupted" ? "已中断" : latest === "paused" ? "已停止" : "已上传";
   const intake = <div className="note-intake">
       <section className={`file-upload ${dragging ? "dragging" : ""}`} aria-label="文件上传"
         onDragEnter={event => {
@@ -80,10 +84,13 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
       {uploaded && <VideoTaskCard label="本地视频上传结果" onDismiss={onDismissUpload} locked={busy}>
         <VideoTaskPreview title={uploaded.filename} cover={<FileCover file={uploaded} />}
           meta={["本地视频", clock(uploaded.duration), uploaded.media_info?.container?.toUpperCase(), formatSize(uploaded.size_bytes)].filter(Boolean).join(" · ")} />
-        <VideoTaskActions status="已上传" disabled={busy} generate={inProgress(uploaded) ? undefined : () => onGenerateUpload(uploaded)}>
-          {uploaded.latest_task && <button type="button" className="secondary" disabled={busy} onClick={() => onOpen(uploaded.id)}>
-            {uploaded.latest_task.status === "succeeded" ? "查看已有笔记" : "查看任务"}
-          </button>}
+        <VideoTaskActions status={uploadStatus} disabled={busy} primaryLabel={active ? "查看进度" : completed ? "打开笔记" : latest ? "重新生成" : "生成笔记"}
+          generate={() => active ? onOpen(uploaded.id, "details") : completed ? onOpen(uploaded.id) : onGenerateUpload(uploaded)}>
+          {completed && <button type="button" className="secondary" disabled={busy} onClick={() => onGenerateUpload(uploaded)}>重新生成</button>}
+          {latest && !active && !completed && <>
+            <button type="button" className="secondary" disabled={busy} onClick={() => onOpen(uploaded.id, "details")}>查看详情</button>
+            {uploaded.saved_note_id && <button type="button" className="secondary" disabled={busy} onClick={() => onOpen(uploaded.id, "saved")}>打开已有笔记</button>}
+          </>}
         </VideoTaskActions>
       </VideoTaskCard>}
     </div>;

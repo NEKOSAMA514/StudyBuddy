@@ -24,6 +24,7 @@ const versionTime = (task: Task) => task.updated_at;
 // 组合任务、笔记版本和播放器，当前执行任务与正在阅读的版本分别维护。
 export function VideoDetail({
   video,
+  videoView,
   health,
   blocked,
   uploadPercent,
@@ -39,6 +40,7 @@ export function VideoDetail({
   onTaken,
 }: {
   video: Video;
+  videoView?: import("../navigation").VideoView;
   health: Health | null;
   blocked: boolean;
   uploadPercent: number | null;
@@ -66,7 +68,7 @@ export function VideoDetail({
   const { task } = analysis;
   const syncing = !!(receipt || analysis.receipt);
   const notes = useNoteVersions({ scope: `video/${video.id}`, path: `/videos/${video.id}/analyses`, current: task, preparing: syncing, timestamp: versionTime, onError,
-    requestedId: target?.taskId, navigationKey: JSON.stringify(target) });
+    requestedId: target?.taskId || (videoView === "saved" ? video.saved_note_id : undefined), initiallyDetails: videoView === "details", navigationKey: JSON.stringify([videoView, target]) });
   const readingTask = notes.task;
   const { result, reading, evidence, availableEvidence, evidenceReading } = useAnalysisContent(
     video.id,

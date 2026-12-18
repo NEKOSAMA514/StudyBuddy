@@ -72,6 +72,7 @@ export function useDownloadAnalysis({
     dialog: source && (
       <AnalysisSetupDialog
         source={source.file}
+        regenerating={source.kind === "upload" && !!source.file.latest_task}
         videoId={source.kind === "upload" ? source.file.id : undefined}
         busy={busy || blocked}
         onStart={start}

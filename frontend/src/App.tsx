@@ -95,10 +95,11 @@ export function App() {
   function navigate(
     mode: Parameters<typeof navigation.navigate>[0],
     fileId?: string,
+    videoView?: import("./navigation").VideoView,
   ) {
     setSidebarOpen(false);
     setDeskFile(route.mode === "home" && mode === "summary" ? fileId : undefined);
-    navigation.navigate(mode, fileId);
+    navigation.navigate(mode, fileId, videoView);
     window.scrollTo(0, 0);
   }
   const fromDesk = !!activeFileId && deskFile === activeFileId;
@@ -247,7 +248,7 @@ export function App() {
             onDismissUpload={() => showUpload(null)}
             onGenerateUpload={download.openUpload}
             onGenerateNotes={download.openDownload}
-            onOpen={(id) => navigate("summary", id)}
+            onOpen={(id, view) => navigate("summary", id, view)}
             onAction={(id, action) => {
               const item = files.library.find((file) => file.id === id);
               if (item) void files.act(item, action);
@@ -273,6 +274,7 @@ export function App() {
         ) : (
           <VideoDetail
             key={selectedFile.id}
+            videoView={route.videoView}
             video={selectedFile}
             receipt={handoff?.id === selectedFile.id ? handoff.receipt : undefined}
             onTaken={taken}

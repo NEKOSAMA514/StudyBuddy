@@ -17,12 +17,12 @@ export function VideoTaskPreview({ cover, title, meta, hint }: { cover?: ReactNo
   </div>;
 }
 
-export function VideoTaskActions({ status, disabled, generate, children }: {
-  status: string; disabled: boolean; generate?: () => void; children?: ReactNode;
+export function VideoTaskActions({ status, disabled, generate, primaryLabel = "生成笔记", children }: {
+  status: string; disabled: boolean; generate?: () => void; primaryLabel?: string; children?: ReactNode;
 }) {
   return <div className="video-download-actions">
     <span className="download-done" role="status"><span aria-hidden="true">✓ </span>{status}</span>
-    {generate && <button type="button" className="primary" disabled={disabled} onClick={generate}>生成笔记</button>}
+    {generate && <button type="button" className="primary" disabled={disabled} onClick={generate}>{primaryLabel}</button>}
     {children}
   </div>;
 }
