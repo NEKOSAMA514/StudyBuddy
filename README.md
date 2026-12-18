@@ -1,10 +1,10 @@
 <h1 align="center">StudyBuddy</h1>
 
-<p align="center"><strong>将课程视频、课件和文档整理成能回看来源的学习笔记。</strong></p>
+<p align="center"><strong>把视频、课件和文档整理成笔记，点一下时间就能回看原片。</strong></p>
 
 <p align="center">
   <a href="https://github.com/NEKOSAMA514/StudyBuddy/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/NEKOSAMA514/StudyBuddy/ci.yml?branch=main&amp;style=flat-square&amp;label=CI" alt="CI 状态"></a>
-  <a href="https://github.com/NEKOSAMA514/StudyBuddy/releases/latest"><img src="https://img.shields.io/github/v/release/NEKOSAMA514/StudyBuddy?style=flat-square&amp;label=release" alt="最新版本"></a>
+  <a href="https://github.com/NEKOSAMA514/StudyBuddy/releases/latest"><img src="https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square" alt="Windows x64 便携版"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-22c55e?style=flat-square" alt="GPLv3"></a>
   <img src="https://img.shields.io/badge/frontend-React%20%2B%20TypeScript-61DAFB?style=flat-square&amp;logo=react" alt="前端 React 与 TypeScript">
   <img src="https://img.shields.io/badge/backend-FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white" alt="后端 FastAPI">
@@ -19,13 +19,33 @@
   <a href="#使用方式">使用方式</a> · <a href="#最近更新">最近更新</a> · <a href="#功能特性">功能特性</a> · <a href="#开发与构建">开发与构建</a> · <a href="#使用文档">使用文档</a>
 </p>
 
-StudyBuddy 是一个在本机运行的学习资料笔记工具。它从视频、PDF 和课件等资料中提取内容，通过你配置的模型 API 生成笔记。
+一节两小时的网课，复习时只想再看老师推导公式的那几分钟？在 StudyBuddy 里搜到这条笔记，点一下章节旁的时间，就能从对应片段开始看。
 
-阅读时，可以跳回视频中的对应时间点，查看文档的提取内容与来源位置；复习时，可以搜索笔记、标记重点，或导出 Markdown 和纯文本。
+你可以粘贴视频链接，也可以拖入本地视频、PDF 或课件。想先看看讲了什么，选**简洁**；想保留推导、例题和操作步骤，选**详尽**。读到值得再看的地方，点亮星标，以后在「我的重点」里就能找到。
 
-**Windows x64 · 本地运行 · 视频与文档 · GPLv3**
+StudyBuddy 在 Windows 本机运行。**生成笔记和思维导图需要自行配置模型 API**，使用云端模型时，相关内容会发送给你选择的服务商。[了解数据如何处理](#本地处理与数据说明)
+
+## 使用方式
+
+1. **解压启动。** 在 [最新发布页](https://github.com/NEKOSAMA514/StudyBuddy/releases/latest) 下载文件名以 `windows-x64.zip` 结尾的便携包，完整解压到固定、可写的目录，双击 `启动.cmd`。
+2. **配置模型。** 打开「设置 → API设置」，填入服务地址、模型名称和密钥。只想先查看提取出的资料，可以跳过这一步。
+3. **添加资料。** 在工作台选择「上传文件」，或在「下载视频」里粘贴链接，点击「解析链接」后选择分集和画质。
+4. **生成笔记。** 选择笔记风格并开始生成。已完成的章节可以先读，之后从工作台的最近笔记或资料库继续阅读。
+
+**从旧版升级**时，先退出程序并备份 `data` 和 `log`。将新版解压到新目录，再复制旧版的数据和日志，保留新版自带的运行环境。[升级与恢复说明](docs/storage.md)
 
 ## 最近更新
+
+### v1.3.0
+
+- **重新设计了工作台和资料库。** 可以按视频、文档或任务状态筛选资料。生成后优先显示笔记标题，悬停可查看原文件名。
+- **详尽视频笔记会根据内容调整写法。** 课程保留关键推导，教程写清操作步骤，趣味演示保留原来的铺垫和笑点。分散在视频不同位置的同一话题可以合并到一章，保留多个回看片段。
+- **边看边读。** 通过章节和小节目录跳转，按习惯调整字号、行距和行宽。支持画中画的浏览器还可以把原视频浮在笔记旁。
+- **思维导图可以交互了。** 拖动、缩放，逐层展开感兴趣的分支。导出 PNG 时可以选择完整导图，或只保存当前展开的内容。
+- **重新生成更方便。** 在阅读器里就能重新生成、查看进度和切换版本。侧栏收起时，笔记完成后会弹出简短提示。
+
+<details>
+<summary>历史更新</summary>
 
 ### v1.2.1
 
@@ -33,9 +53,6 @@ StudyBuddy 是一个在本机运行的学习资料笔记工具。它从视频、
 - **详尽视频笔记的分段目标从 20 分钟延长至 30 分钟**，同时受模型输入预算约束。存疑部分现在显示对应的视频时间范围。
 - **视频任务失败后可重新生成笔记**，也可按页面提示重试。
 - 修复 **Windows 便携包构建**的 Conda 依赖版本冲突。手动 CD 支持在功能分支仅打包和验收。[手动构建说明](docs/cd.md)
-
-<details>
-<summary>历史更新</summary>
 
 ### v1.2.0
 
@@ -49,11 +66,6 @@ StudyBuddy 是一个在本机运行的学习资料笔记工具。它从视频、
 
 </details>
 
-## 使用方式
-
-- **下载便携版。** 从 [Releases](https://github.com/NEKOSAMA514/StudyBuddy/releases) 下载 Windows x64 ZIP，完整解压到固定、可写的目录，再双击 `启动.cmd`。
-- **从源码运行。** 创建 Conda 环境，安装 Python 3.12、Node.js/npm 和包含 FFmpeg 9.0.2 的 pip 依赖。[安装说明](docs/usage.md#安装并启动) · [环境清单](environment.yml) · [Python 依赖](backend/requirements.txt)
-
 ## 功能特性
 
 | 功能 | 说明 |
@@ -63,7 +75,8 @@ StudyBuddy 是一个在本机运行的学习资料笔记工具。它从视频、
 | 🔎 来源核对 | 视频笔记可跳转到对应时间；文档内容保留页码、幻灯片、正文块或行范围等来源信息 |
 | 📝 两种风格 | 选择简洁或详尽笔记，补充要求可在设置中保存 |
 | ⏯️ 停止与继续 | 支持停止、继续和重试；生成中可以先阅读已保存的章节 |
-| 📚 阅读与复习 | 支持章节导航、笔记搜索和重点标记 |
+| 📚 阅读与复习 | 搜索文件名、笔记和章节，在「我的重点」集中回看标记过的章节和段落 |
+| 🌿 思维导图 | 从已完成的视频或文档笔记生成多层导图，支持缩放、折叠和 PNG 导出 |
 | 🕘 版本与导出 | 可切换最近两份完整成功笔记，导出 Markdown 或 TXT |
 | ⚙️ 自选模型 | 支持多组兼容 Chat Completions 的 API 配置，分别保存模型与生成参数 |
 
@@ -71,6 +84,7 @@ StudyBuddy 是一个在本机运行的学习资料笔记工具。它从视频、
 
 - 支持本地视频，以及下载器能够解析的视频链接。
 - B 站支持 BV 号、普通链接、短链接和分享文案；多 P 视频每次选择一 P。
+- 已在设置中扫码登录 B 站时，默认使用登录会话解析。也可以选择「匿名解析」。
 - B 站字幕可用时优先采用，否则按任务配置进行本地语音识别。
 - 按时间跟踪并识别画面文字，补充讲解之外的信息。
 - 阅读笔记时，可通过时间入口回看视频，通过依据入口核对识别材料。
@@ -98,9 +112,9 @@ StudyBuddy 是一个在本机运行的学习资料笔记工具。它从视频、
 原文件、提取材料、笔记和设置保存在本机：
 
 - 视频语音转写和画面 OCR 使用本地识别组件。
-- 生成笔记时，会把材料文字和标题等信息发送给你配置的模型 API。
+- 生成笔记时，会把材料文字和标题等信息发送给你配置的模型 API。生成思维导图时，会发送对应的笔记内容。
 - 选用 MinerU 解析时，应用会把 PDF 分批上传到该服务，PPT 和 PPTX 则按原格式整份上传。
-- 笔记中心搜索不调用模型 API。
+- 搜索笔记、查看重点和阅读已保存的笔记不会调用模型 API。
 - API 密钥、MinerU Token 和 B 站凭据使用 Windows 当前账户 DPAPI 加密保存；更换电脑或 Windows 账户后通常需要重新填写。
 
 备份、升级和凭据恢复见 [存储与恢复](docs/storage.md)。
@@ -124,6 +138,8 @@ StudyBuddy 是一个在本机运行的学习资料笔记工具。它从视频、
 当前完整使用流程主要面向 Windows 单用户本机使用，尚未提供 macOS、Linux 发行包，也没有多用户权限系统。仓库保留容器配置作为开发材料，当前使用和验证主路径为 Windows。
 
 ## 开发与构建
+
+**从源码运行。** 创建 Conda 环境，安装 Python 3.12、Node.js/npm 和包含 FFmpeg 9.0.2 的 pip 依赖。[安装说明](docs/usage.md#安装并启动) · [环境清单](environment.yml) · [Python 依赖](backend/requirements.txt)
 
 主要技术栈：
 
