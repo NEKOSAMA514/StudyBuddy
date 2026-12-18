@@ -1,5 +1,109 @@
+/* Warm graphite is a reader surface, not an application theme.
+   Keep shared settings/generation dialogs on the original paper palette. */
+:root[data-theme="light"] .shell:has(.reader-paper) {
+  --reader-canvas: #F6F6F3;
+  & :where(.topbar, .sidebar, .sidebar-backdrop, .back-to-top, .is-reading, .reader-paper, .reader-aside) {
+    accent-color: var(--primary);
+    --page: var(--reader-canvas);
+    --surface: #FCFCF9;
+    --surface-muted: #EDEEEA;
+    --surface-hover: #E3E6E1;
+    --text: #2C302F;
+    --text-secondary: #525C58;
+    --border: #D8DCD6;
+    --control-border: #69776F;
+    --primary: #365F50;
+    --primary-hover: #284E41;
+    --primary-text: #F8FBF8;
+    --primary-soft: #E2EBE5;
+    --rail: #F0F1ED;
+    --rail-selected: #DCE8E0;
+    --accent: #895742;
+    --highlight: #F0E0BB;
+    --border-strong: #525C58;
+    --primary-action: #365F50;
+    --primary-active-text: #365F50;
+    --focus: #365F50;
+    --danger: #913F47;
+    --danger-bg: #F6EAEB;
+    --danger-border: #7F5859;
+    --danger-hover: #913F4718;
+    --success: #376448;
+    --success-bg: #E9F0E9;
+    --success-border: #4E6D5A;
+    --success-hover: #37644818;
+    --warning: #765629;
+    --warning-bg: #F5EDDF;
+    --info: #3A6178;
+    --info-bg: #E7EFF4;
+    --danger-solid: #963E49;
+    --overlay: #25292D53;
+    --shadow: #20252B22;
+  }
+}
+:root[data-theme="dark"] .shell:has(.reader-paper) {
+  --reader-canvas: #222222;
+  & :where(.topbar, .sidebar, .sidebar-backdrop, .back-to-top, .is-reading, .reader-paper, .reader-aside) {
+    accent-color: var(--primary);
+    --page: var(--reader-canvas);
+    --surface: #2B2C2B;
+    --surface-muted: #333533;
+    --surface-hover: #3B3E3B;
+    --text: #EAEAE4;
+    --text-secondary: #BDC4BF;
+    --border: #464946;
+    --control-border: #89958E;
+    --primary: #A8CDBD;
+    --primary-hover: #BCDBCC;
+    --primary-text: #1F322A;
+    --primary-soft: #34443C;
+    --rail: #1F201F;
+    --rail-selected: #35483F;
+    --accent: #DEB29A;
+    --highlight: #555042;
+    --border-strong: #BDC4BF;
+    --primary-action: #A8CDBD;
+    --primary-active-text: #A8CDBD;
+    --focus: #A8CDBD;
+    --danger: #E5A9B0;
+    --danger-bg: #392C30;
+    --danger-border: #BCA0A1;
+    --danger-hover: #E5A9B018;
+    --success: #ADCEB6;
+    --success-bg: #2C3931;
+    --success-border: #9DB4A4;
+    --success-hover: #ADCEB618;
+    --warning: #DCC397;
+    --warning-bg: #38332B;
+    --info: #AFCBDA;
+    --info-bg: #2C363F;
+    --danger-solid: #963E49;
+    --overlay: #11151991;
+    --shadow: #090B0D65;
+  }
+}
+:root:is([data-theme="light"], [data-theme="dark"]) .reader-paper .note-code-block {
+  --code-bg: #222222;
+  --code-toolbar-bg: #2B2C2B;
+  --code-border: #89958E;
+  --code-text: #EAEAE4;
+  --code-muted: #BDC4BF;
+  --code-hover: #3B3E3B;
+  --code-focus: #A8CDBD;
+  --code-keyword: #E3B3A6;
+  --code-title: #D1C2D6;
+  --code-number: #ADC6DA;
+  --code-string: #A8CDBD;
+}
+.shell:has(.reader-paper) { background-color: var(--reader-canvas, transparent); }
+.shell:has(.reader-paper) :is(.sidebar, .topbar, .is-reading, .reader-aside) { color: var(--text); }
+:root:is([data-theme="light"], [data-theme="dark"]) .reader-aside .document-pagination button:not(:disabled) {
+  border-color: var(--control-border);
+}
+
 /* 阅读视图沿用全局纸色。目录展开、窄屏抽屉和折叠数字轨道共用定位状态。 */
-.shell:has(.reader-tabs), .reader-paper {
+.shell:has(.reader-tabs),
+.shell:has(.reader-paper) :is(.sidebar, .topbar, .is-reading, .reader-aside), .reader-paper {
   --reading-link: var(--primary-active-text);
   --reading-accent: var(--accent);
   --reading-wash: var(--primary-soft);
