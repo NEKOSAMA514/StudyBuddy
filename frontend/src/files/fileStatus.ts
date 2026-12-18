@@ -1,6 +1,10 @@
 import { taskStatusLabels } from "../shared/taskStatus";
 import type { LibraryFile } from "../types";
 
+export function displayTitle(file: Pick<LibraryFile, "filename" | "note_title">) {
+  return file.note_title?.trim() || file.filename;
+}
+
 export function inProgress(file: LibraryFile) {
   const status = file.latest_task?.status || (file.kind === "document" ? file.extraction?.status : "");
   return !!status && ["queued", "running", "stopping"].includes(status);

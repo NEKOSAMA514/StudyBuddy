@@ -23,10 +23,11 @@ export function DocumentNotes({ reader, result, reading, versionReading, task, v
   const marks = useNoteMarks("document", task?.id, !!result?.complete && task?.status === "succeeded");
   const hasOverview = !concise && !!(result?.overview_paragraphs.length || task?.config.outline_preview);
   const mindMap = useNoteMindMap("document", result?.complete && task?.status === "succeeded" ? task.id : undefined);
+  const noteTitle = task?.status === "succeeded" && result?.complete !== false ? result?.title.trim() : undefined;
   const mindMapView = <NoteMindMap map={mindMap} title={result?.title || ""} />;
-  return <NotesPanel reader={reader} id="document-notes" title="文档笔记" notesRef={root} style={result?.note_style}
+  return <NotesPanel reader={reader} noteTitle={noteTitle} id="document-notes" title="文档笔记" notesRef={root} style={result?.note_style}
     navigation={chapters.length > 0 || reader?.generation ? <ChapterNavigator
-        noteTitle={task?.status === "succeeded" && result?.complete !== false ? result?.title : undefined}
+        noteTitle={noteTitle}
         mapAction={mindMap.unavailable ? undefined : mindMap.actions[0]} chapters={chapters.map(c => ({ ...c, source_label: c.source_labels.join("；") }))}
       notesRef={root} anchorPrefix="document-note" /> : undefined}
     downloads={result && task ? { txt: apiUrl(`/document-analyses/${task.id}/notes?format=txt`),

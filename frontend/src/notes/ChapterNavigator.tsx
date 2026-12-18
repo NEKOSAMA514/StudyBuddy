@@ -163,7 +163,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
       <PanelResize side="left" />
       <div className="reader-cover">
         <FileCover file={file} noteTitle={noteTitle} />
-        <div><strong title={filename}>{filename}</strong><small>{video ? "视频" : "文档"}{hasChapters && ` · ${chapters.length} 章`}</small></div>
+        <div><strong title={filename}>{noteTitle || filename}</strong><small>{video ? "视频" : "文档"}{hasChapters && ` · ${chapters.length} 章`}</small></div>
       </div>
       <div className="reader-tabs" role="group" aria-label="侧栏内容">
         {tabs.map(label => <button key={label} type="button" aria-label={label} title={label}

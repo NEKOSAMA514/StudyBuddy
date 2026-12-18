@@ -48,8 +48,8 @@ function NoteActions({ actions }: { actions: NoteAction[] }) {
 export type ReadingTools = { tools: ReactNode; onBack: () => void; generation?: ReactNode; generationFailed?: boolean };
 
 // 共用笔记标题、下载和版本控件，正文内容仍由视频与文档各自组织。
-export function NotesPanel({ id, title, notesRef, style, reader, navigation, downloads, actions, versions, reading, children }: {
-  id: string; title: string; notesRef: RefObject<HTMLElement | null>; style?: NoteStyle;
+export function NotesPanel({ id, title, noteTitle, notesRef, style, reader, navigation, downloads, actions, versions, reading, children }: {
+  id: string; title: string; noteTitle?: string; notesRef: RefObject<HTMLElement | null>; style?: NoteStyle;
   reader?: ReadingTools; navigation?: ReactNode; downloads?: { txt: string; md: string };
   actions?: NoteAction[];
   versions: ReadState & { visible: boolean; selectedId?: string; latestId?: string; previousId?: string;
@@ -87,7 +87,7 @@ export function NotesPanel({ id, title, notesRef, style, reader, navigation, dow
   return <section ref={notesRef} style={reader ? preferences.style : undefined} id={id} tabIndex={-1} data-note-style={style}
     className={reader ? "panel summary-panel reader-paper" : "panel summary-panel"}>
     {navigation}
-    {reader ? <ReaderToolbar {...reader} shortcuts={shortcuts} settings={preferences.settings} menu={controls} tools={<>
+    {reader ? <ReaderToolbar {...reader} noteTitle={noteTitle} shortcuts={shortcuts} settings={preferences.settings} menu={controls} tools={<>
       {reader.tools}
       {reader.generationFailed && <button type="button" className="generation-failed" aria-label="生成失败" title="查看失败原因和重试操作"
         onClick={() => {

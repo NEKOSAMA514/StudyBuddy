@@ -91,6 +91,6 @@
   .file-list tr td:nth-child(2) { padding-left: calc(var(--shelf-cover) + var(--shelf-gap)); }
   .file-list td:nth-child(3) { display: none; }
   .file-list td:last-child { grid-area: 1 / 2 / 3; }
-  .file-name { font-size: 15px; }
+  .file-name { width: 100%; font-size: 15px; }
   .file-info { font-size: 12px; }
 }

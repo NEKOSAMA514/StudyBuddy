@@ -66,6 +66,7 @@ export function Notes({
   const preview = task?.config?.outline_preview;
   const overview = concise ? [] : finalOverview?.overview_paragraphs || (preview ? [preview] : []);
   const mindMap = useNoteMindMap("video", result && task?.status === "succeeded" && result.complete !== false ? task.id : undefined);
+  const noteTitle = task?.status === "succeeded" && result?.complete !== false ? result?.title.trim() : undefined;
   const mindMapView = <NoteMindMap map={mindMap} title={result?.title || ""} inlineRegenerate />;
   function citation(block: NoteChapter) {
     const evidenceIds = new Set(block.evidence_ids);
@@ -103,9 +104,9 @@ export function Notes({
     );
   }
   return (
-    <NotesPanel reader={reader} id="video-notes" title="视频笔记" notesRef={notesRef} style={result?.note_style}
+    <NotesPanel reader={reader} noteTitle={noteTitle} id="video-notes" title="视频笔记" notesRef={notesRef} style={result?.note_style}
       navigation={headings.length > 0 || reader?.generation ? <ChapterNavigator
-        noteTitle={task?.status === "succeeded" && result?.complete !== false ? result?.title : undefined}
+        noteTitle={noteTitle}
         mapAction={mindMap.unavailable ? undefined : mindMap.actions[0]} chapters={headings} notesRef={notesRef} /> : undefined}
       downloads={result && task ? { txt: notesUrl(task.id), md: notesUrl(task.id, "md") } : undefined}
       versions={{ ...versionReading, visible: hasVersions, selectedId: task?.id, latestId: latestVersionId,

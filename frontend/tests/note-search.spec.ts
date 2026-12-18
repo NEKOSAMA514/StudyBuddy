@@ -129,7 +129,9 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
     const versions = gate(); state.holdVersions = versions;
     const body = gate(); state.holdBody = body;
     await page.goto("/#notes?q=酶&page=1");
-    await page.locator(".note-search-group").filter({ hasText: `${kind}.txt` }).getByRole("link").click();
+    const group = page.locator(".note-search-group").filter({ has: page.locator(`h2[title="${kind}.txt"]`) });
+    await expect(group.locator("h2")).toHaveText("生物化学笔记");
+    await group.getByRole("link").click();
     await expect(page.getByText("正在读取版本列表…")).toBeVisible();
     expect(state.resultReads).toEqual([]);
     versions.release();
@@ -330,7 +332,7 @@ test("隔离笔记真实搜索接口与来源定位闭环", async ({ page, reque
     await filenameGroup.getByRole("link").click();
     await expect(page.locator("#document-notes")).toBeFocused();
     await page.goto("/#notes?q=解释+概念&page=1");
-    const group = page.locator(".note-search-group").filter({ hasText: name });
+    const group = page.locator(".note-search-group").filter({ has: page.locator(`h2[title="${name}"]`) });
     await expect(group).toBeVisible();
     await group.getByRole("link").first().click();
     await expect(page.locator("#document-note-C1")).toBeFocused();

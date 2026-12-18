@@ -162,7 +162,7 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 
-  test(`长文件名在${theme}主题下可用鼠标和键盘展开`, async ({ page }) => {
+  test(`长文件名在${theme}主题下悬停和键盘聚焦时保持列表位置`, async ({ page }) => {
     test.skip(test.info().project.name !== "desktop-1280", "用例内部已遍历完整尺寸矩阵，只执行一次。");
     await page.addInitScript(value => localStorage.setItem("studybuddy-theme", value), theme);
     const prefix = "机器学习课程｜梯度下降、损失函数与学习率调度练习";
@@ -190,18 +190,25 @@ for (const theme of ["light", "dark"] as const) {
       const singleLineHeight = await firstTitle.evaluate(element => element.clientHeight);
       expect(await firstTitle.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
 
+      await sidebar.locator(".brand").hover();
+      const next = (await second.boundingBox())!;
       await first.hover();
-      await expect(firstTitle).toHaveCSS("white-space", "normal");
-      expect(await firstTitle.evaluate(element => element.clientHeight)).toBeGreaterThan(singleLineHeight);
+      await expect(first).toHaveAttribute("title", names[0]);
+      expect(await firstTitle.evaluate(element => element.clientHeight)).toBe(singleLineHeight);
+      expect(await second.boundingBox()).toEqual(next);
+      await page.mouse.move(next.x + next.width / 2, next.y + next.height / 2);
+      await expect(second).toHaveJSProperty("title", names[1]);
+      expect(await second.evaluate(element => element.matches(":hover"))).toBe(true);
+      expect(await second.boundingBox()).toEqual(next);
       await sidebar.locator(".brand").hover();
       await expect(firstTitle).toHaveCSS("white-space", "nowrap");
 
       await sidebar.getByRole("button", { name: `管理文件：${names[0]}`, exact: true }).focus();
       await page.keyboard.press("Tab");
       await expect(second).toBeFocused();
-      await expect(secondTitle).toHaveCSS("white-space", "normal");
-      expect(await secondTitle.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      expect(await secondTitle.evaluate(element => element.clientHeight)).toBeGreaterThan(singleLineHeight);
+      await expect(secondTitle).toHaveCSS("white-space", "nowrap");
+      expect(await secondTitle.evaluate(element => element.clientHeight)).toBe(singleLineHeight);
+      expect(await second.boundingBox()).toEqual(next);
       expect(await sidebar.evaluate(element => element.clientWidth)).toBe(sidebarWidth);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: test.info().outputPath(`sidebar-filename-${theme}-${width}.png`), animations: "disabled" });
