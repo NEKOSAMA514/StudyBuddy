@@ -8,7 +8,7 @@ test.beforeAll(async ({ request, baseURL }) => {
   else expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
 });
 
-async function mockDownloads(page: Page) {
+async function mockDownloads(page: Page, beforeStartReceipt?: (id: string) => Promise<void>) {
   const login = { state: "logged_in", persistent: true, poll: "waiting", statusReads: 0, polls: 0, ids: [] as string[], cancelled: [] as string[] };
   const state = { posts: [] as string[], selections: [] as unknown[], starts: 0, done: false, fail: false, failPoll: false, failImport: false, failAnalysis: false, ext: "webm", finalExt: null as string | null, stage: "downloading", progress: 50 as number | null, heights: [144, 240, 360, 480, 720, 1080], defaultQuality: 360 as number | null, thumbnail: "https://test.invalid/cover.svg" as string | null };
   const parses: { url: string; bilibili_mode?: string }[] = [];
@@ -61,6 +61,7 @@ async function mockDownloads(page: Page) {
       downloads.push(input);
       task = { id: String(++state.starts).padStart(32, "0"), url: input.url, quality: input.quality, bilibili_mode: input.bilibili_mode,
         metadata: metadata(), status: "running", stage: state.stage, progress: state.progress, format_id: "video-test", path: null, relative_path: null, error: null };
+      if (beforeStartReceipt) await beforeStartReceipt(task.id);
       body = task;
     } else if (path.endsWith("/import")) {
       if (state.failImport) { await route.fulfill({ status: 400, json: { error: { message: "下载文件无法读取", error_id: "import-test" } } }); return; }
@@ -240,6 +241,30 @@ test("确认后下载，刷新恢复进度，完成隐藏路径但可复制下�
   await expect(page.getByRole("region", { name: "文件列表", exact: true }).getByRole("status")).toHaveText("0 份");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath("video-download.png"), fullPage: true });
+});
+
+test("下载已受理但回执未到时打开我的重点，返回工作台仍能恢复同一任务", async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let acceptedId: string | null = null;
+  const state = await mockDownloads(page, id => { acceptedId = id; return gate; });
+  await page.route("**/api/v1/note-marks?*", route => route.fulfill({ json: { items: [], total: 0, page: 1, page_size: 20 } }));
+  await preview(page);
+  const sidebar = page.locator("#main-sidebar");
+  try {
+    await page.getByRole("button", { name: "下载视频", exact: true }).click();
+    await expect.poll(() => acceptedId).not.toBeNull();
+    await sidebar.getByRole("link", { name: "我的重点", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "我的重点", exact: true })).toBeVisible();
+    await expect(page.getByLabel("视频链接", { exact: true })).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await sidebar.getByRole("button", { name: "工作台", exact: true }).click();
+  await expect.soft.poll(() => page.evaluate(() => sessionStorage.getItem("studybuddy.videoDownloadTaskId"))).toBe(acceptedId);
+  state.progress = 67; // 只有轮询才能拿到这个进度，创建回执中仍是 50。
+  await expect(page.getByRole("progressbar", { name: "下载进度", exact: true })).toHaveAttribute("value", "67");
+  expect(state.starts).toBe(1);
 });
 
 test("用户所选清晰度保持不变，刷新恢复同一下载", async ({ page }) => {

@@ -39,6 +39,16 @@ function storedTask(value?: string | null): string | null {
   return null;
 }
 
+// Download creation belongs to the tab. Leaving the view stops its polls, not its receipt.
+let pendingStart: AbortController | null = null;
+const startListeners = new Set<(task?: DownloadTask) => void>();
+
+function resetTrackedTask() {
+  pendingStart?.abort();
+  pendingStart = null;
+  storedTask(null);
+}
+
 export function forgetDownloadedTask(id: string) {
   if (storedTask() === id) storedTask(null);
 }
@@ -72,7 +82,23 @@ export function useVideoDownload() {
   const pendingPart = !metadataReady ? metadata?.parts?.find(part => part.page === selectedPart) : undefined;
   const displayedDuration = pendingPart?.duration ?? metadata?.duration;
 
-  useEffect(() => () => { parseController.current?.abort(); }, []);
+  useEffect(() => {
+    function onStartSettled(result?: DownloadTask) {
+      setBusy(false);
+      if (!result) return;
+      freshTask.current = result.id;
+      setTask(result);
+      setIdentifier(result.id);
+    }
+    startListeners.add(onStartSettled);
+    // The receipt may have arrived between this view's first render and subscription.
+    setIdentifier(storedTask());
+    setBusy(pendingStart !== null);
+    return () => {
+      startListeners.delete(onStartSettled);
+      parseController.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     // 已确认的会话变更先取消旧查询，避免迟到结果恢复已退出的状态。
@@ -157,7 +183,7 @@ export function useVideoDownload() {
     setParseError("");
     previousPart.current = null;
     setIdentifier(null);
-    storedTask(null);
+    resetTrackedTask();
     setTask(null);
     setPollingError(false);
     setMetadata(null);
@@ -204,7 +230,7 @@ export function useVideoDownload() {
     setQuality("");
     setTask(null);
     setIdentifier(null);
-    storedTask(null);
+    resetTrackedTask();
     setPollingError(false);
   }
 
@@ -223,7 +249,7 @@ export function useVideoDownload() {
     setUrl(part.url);
     setTask(null);
     setIdentifier(null);
-    storedTask(null);
+    resetTrackedTask();
     void loadMetadata(part.url, bilibiliMode);
   }
 
@@ -240,27 +266,28 @@ export function useVideoDownload() {
 
   // 只按已确认的链接与画质创建下载，并保存任务编号供刷新后读取。
   async function start() {
-    if (busy || running || pollingError) return;
+    if (busy || pendingStart || running || pollingError) return;
     const target = task ? { url: task.url, quality: task.quality, mode: task.bilibili_mode ?? bilibiliMode }
       : metadata && metadataReady && quality !== "" ? { url: metadata.url, quality, mode: bilibiliMode } : null;
     if (!target) return;
-    // Link edits invalidate a pending start receipt just like a pending metadata response.
-    parseController.current?.abort();
     const controller = new AbortController();
-    parseController.current = controller;
+    pendingStart = controller;
     setBusy(true);
+    let result: DownloadTask | undefined;
     try {
-      const result = await requestJSON<DownloadTask>(apiUrl("/video-downloads"), {
+      result = await requestJSON<DownloadTask>(apiUrl("/video-downloads"), {
         method: "POST", headers: { "Content-Type": "application/json" },
         signal: controller.signal, body: JSON.stringify({ url: target.url, quality: target.quality, ...bilibiliRequest(target.url, target.mode) }),
       });
       if (controller.signal.aborted) return;
-      freshTask.current = result.id;
       storedTask(result.id);
-      setTask(result);
-      setIdentifier(result.id);
     } catch { /* 请求失败只显示统一通知。 */ }
-    finally { if (!controller.signal.aborted) setBusy(false); }
+    finally {
+      if (pendingStart === controller) {
+        pendingStart = null;
+        for (const listener of startListeners) listener(result);
+      }
+    }
   }
 
   async function openFolder() {
