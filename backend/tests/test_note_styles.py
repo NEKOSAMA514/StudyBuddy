@@ -101,6 +101,7 @@ def test_concise_prompt_handles_short_tail_as_part_of_notes(model_type, continua
         assert "精读摘要" in prompt and "结论和理由" in prompt
         assert "一至两句话" not in prompt and "不展开公式" not in prompt
         assert "课件列出的全章目录不代表本段都已讲解" in prompt
+        assert all(term in prompt for term in ("表格", "编号步骤", "可加粗", "公式", "自然段"))
         assert "重复预告、过场" in prompt and "关键数字、单位、观点归属和操作顺序" in prompt
     else:
         assert "每节是一个具体标题和一段一至两句话的内容介绍" in prompt
