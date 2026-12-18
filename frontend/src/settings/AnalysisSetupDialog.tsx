@@ -31,7 +31,8 @@ export function AnalysisSetupDialog({
   const [failed, setFailed] = useState(false);
   const [preview, setPreview] = useState<{ key: string; value: VideoAnalysisPreview | null } | null>(null);
   const previewKey = JSON.stringify([videoId, selection]);
-  const ready = selection && catalog && [selection.asr_option, selection.ocr_option].every(id => {
+  const ocrEnabled = selection?.ocr_enabled !== false;
+  const ready = selection && catalog && [selection.asr_option, ...(ocrEnabled ? [selection.ocr_option] : [])].every(id => {
     const model = catalog.models.find(item => item.id === id);
     return model?.ready && model.runtime_ready && catalog.active_download !== id;
   });
@@ -39,7 +40,9 @@ export function AnalysisSetupDialog({
   useEffect(() => {
     if (!videoId || !selection || !ready) return;
     const controller = new AbortController();
-    const params = new URLSearchParams(selection);
+    const { ocr_enabled, ...fields } = selection;
+    const params = new URLSearchParams(fields);
+    if (ocr_enabled === false) params.set("ocr_enabled", "false");
     requestJSON<VideoAnalysisPreview>(apiUrl(`/videos/${videoId}/analysis-preview?${params}`), { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setPreview({ key: previewKey, value }); })
       .catch(error => {
@@ -141,7 +144,16 @@ export function AnalysisSetupDialog({
               void start();
             }}
           >
+            <label className="setting-check">
+              <input type="checkbox" checked={ocrEnabled} disabled={busy}
+                aria-label="识别画面文字（OCR）"
+                onChange={event => setSelection({ ...selection, ocr_enabled: event.target.checked ? undefined : false })} />
+              <span><strong>识别画面文字（OCR）</strong>
+                <small>提取视频中的课件、板书及屏幕文字，辅助生成笔记。</small>
+              </span>
+            </label>
             {(["asr", "ocr"] as const).map((kind) => {
+              if (kind === "ocr" && !ocrEnabled) return null;
               const field = kind === "asr" ? "asr_option" : "ocr_option";
               const model = catalog.models.find(
                 (item) => item.id === selection[field],

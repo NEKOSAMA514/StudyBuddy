@@ -42,6 +42,8 @@ class AnalysisService:
                 settings = for_profile(current, find(current, active_id(current)))
                 settings = analysis_candidate(settings, value) if value else settings
                 config = self.task_config(settings)
+                if value and not value.ocr_enabled:
+                    config["ocr_enabled"] = False
                 config["video_title"] = Path(video.filename).stem
                 if (video.media_info or {}).get("source", {}).get("platform") in {"youtube", "bilibili"}:
                     config["video_source"] = video.media_info["source"]
@@ -72,10 +74,12 @@ class AnalysisService:
             for previous in session.scalars(select(Task.config).where(Task.video_id == video_id,
                     Task.config["execution_started"].as_boolean().is_(True)).order_by(Task.created_at.desc())):
                 if extraction_signature({key: item for key, item in previous.items()
-                                         if key not in {"transcript_source", "ocr_speech_digest"}}) == signature:
+                                         if key not in {"transcript_source", "ocr_speech_digest", "ocr_enabled"}}) == signature:
                     if previous.get("transcript_source"):
                         config["transcript_source"] = previous["transcript_source"]
                     break
+            if not value.ocr_enabled:
+                config["ocr_enabled"] = False
             return analysis_preview(video, settings.data_dir / "videos" / video_id, config, settings)
 
     def task_status(self, task_id: str):

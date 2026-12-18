@@ -22,6 +22,25 @@ async function open(page: Page, id: string) {
   return page.getByRole("dialog", { name: "选择处理模型" });
 }
 
+test("视频默认识别画面文字，关闭后预估和提交都使用本次选择", async ({ page }) => {
+  const video = await upload(page, "no-ocr");
+  const dialog = await open(page, video.id);
+  const toggle = dialog.getByRole("checkbox", { name: "识别画面文字（OCR）" });
+  await expect(toggle).toBeChecked();
+  const model = dialog.getByRole("combobox", { name: "OCR 模型" });
+  await expect(model).toBeVisible();
+  const preview = page.waitForResponse(r => r.url().includes("/analysis-preview?") &&
+    new URL(r.url()).searchParams.get("ocr_enabled") === "false");
+  await toggle.uncheck();
+  expect((await preview).ok()).toBe(true);
+  await expect(model).toHaveCount(0);
+  const submitted = page.waitForResponse(r => r.url().endsWith("/analyses") && r.request().method() === "POST");
+  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  const response = await submitted;
+  expect(response.status()).toBe(202);
+  expect(response.request().postDataJSON().ocr_enabled).toBe(false);
+});
+
 test("未识别提示、已有材料字符与段数，打开预估不创建任务", async ({ page }) => {
   const video = await upload(page, "ready");
   let dialog = await open(page, video.id);
