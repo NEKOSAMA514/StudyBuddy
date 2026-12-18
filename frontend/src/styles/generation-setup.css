@@ -99,3 +99,11 @@
 .generation-toggle input:checked { background: var(--primary); }
 .generation-toggle input:checked::before { left: 19px; }
 .generation-toggle small { color: var(--text-secondary); }
+
+.generation-model select { width: 100%; font-weight: 600; }
+.model-id, .video-analysis-preview > small { color: var(--text-secondary); overflow-wrap: anywhere; }
+.model-id { margin: 3px 0; font-family: ui-monospace, monospace; }
+.generation-model .notice .text-button { margin-left: 5px; color: var(--primary); text-decoration: underline; }
+.setup-estimate { position: relative; font-size: 13px; line-height: 32px; color: var(--text-secondary); }
+.setup-estimate > .setup-info { display: inline; }
+.setup-estimate .setup-info-panel { line-height: 1.5; }

@@ -1,7 +1,7 @@
 import { RecognitionField } from "./RecognitionField";
 import { GenerationSource, type SetupSource } from "./GenerationSource";
 import { notifyError } from "../notifications";
-import { APIProfileSelect } from "./APIProfileSelect";
+import { GenerationModel, SetupEstimate } from "./GenerationModel";
 import { loadGenerationSettings, type APIProfileSummary } from "./generationSettings";
 import { GenerationSetupDialog } from "./GenerationSetupDialog";
 import { useEffect, useState } from "react";
@@ -120,24 +120,18 @@ export function AnalysisSetupDialog({
           {ocrEnabled && <RecognitionField kind="ocr" catalog={catalog} value={selection.ocr_option} disabled={busy}
             onChange={ocr_option => setSelection({ ...selection, ocr_option })} />}
         </section>
-        <section className="generation-section settings-card" aria-label="生成模型">
-          <h2>生成模型</h2>
-          <APIProfileSelect profiles={profiles} value={selection.llm_profile_id} disabled={busy}
-            onChange={llm_profile_id => setSelection({ ...selection, llm_profile_id })} />
+        <GenerationModel profiles={profiles} selected={selection.llm_profile_id} disabled={busy} onSettings={onSettings}
+          onChange={llm_profile_id => setSelection({ ...selection, llm_profile_id })}>
           <div className="video-analysis-preview" role="status">
             {!videoId || !ready ? null
-              : preview?.key !== previewKey ? <p>正在检查已有识别材料…</p>
-              : !preview.value ? <p>暂无法读取材料规模，仍可生成笔记。</p>
-              : preview.value.character_count === null ? <p>{preview.value.reason}</p>
-              : <><p>{preview.value.character_count.toLocaleString()} 字符 · {preview.value.estimated_segments === null
-                ? "暂无法估算片段" : `预计 ${preview.value.estimated_segments} 段`}</p>
-                {preview.value.reason && <p className="muted">{preview.value.reason}</p>}
-                <p className="muted">按已有识别文字估算，实际以本次识别结果为准；片段数不是费用或耗时估价。</p></>}
+              : preview?.key !== previewKey ? <small>正在检查已有识别材料…</small>
+              : !preview.value ? <small>暂无法读取材料规模，仍可生成笔记。</small>
+              : preview.value.character_count !== null && <SetupEstimate characters={preview.value.character_count} segments={preview.value.estimated_segments}>
+                {preview.value.reason && <>{preview.value.reason} </>}
+                按已有识别文字估算，实际以本次识别结果为准；片段数不是费用或耗时估价。
+              </SetupEstimate>}
           </div>
-          {!selectedProfile?.has_token && <p className="notice">
-            所选 API 配置不可用或尚未保存密钥，请先到模型设置填写。
-          </p>}
-        </section>
+        </GenerationModel>
       </> : !failed && <p role="status">正在读取模型…</p>}
     </GenerationSetupDialog>
   );

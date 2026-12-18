@@ -10,7 +10,7 @@ test.beforeEach(async ({ request }) => {
 async function upload(page: Page, suffix: string) {
   const response = await page.request.post("/api/v1/videos", { multipart: { file: {
     name: "预估课程.mp4", mimeType: "video/mp4",
-    buffer: Buffer.concat([readFileSync(process.env.E2E_VIDEO_PATH!), Buffer.from(`${suffix}-${test.info().project.name}`)]),
+    buffer: Buffer.concat([readFileSync(suffix === "ready" ? `${process.env.E2E_MEDIA_DIR}/sample-vp9.mp4` : process.env.E2E_VIDEO_PATH!), Buffer.from(`${suffix}-${test.info().project.name}`)]),
   } } });
   expect(response.ok()).toBe(true);
   return response.json();
@@ -65,7 +65,7 @@ test("视频默认识别画面文字，关闭后预估和提交都使用本次�
 test("未识别提示、已有材料字符与段数，打开预估不创建任务", async ({ page }) => {
   const video = await upload(page, "ready");
   let dialog = await open(page, video.id);
-  await expect(dialog.locator(".video-analysis-preview")).toContainText("识别完成后可查看字符数与预计段数");
+  await expect(dialog.locator(".video-analysis-preview")).toBeEmpty();
   expect(await (await page.request.get(`/api/v1/videos/${video.id}/analyses`)).json()).toEqual([]);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   const created = await (await page.request.post(`/api/v1/videos/${video.id}/analyses`)).json();
@@ -76,6 +76,9 @@ test("未识别提示、已有材料字符与段数，打开预估不创建任�
   dialog = page.getByRole("dialog", { name: "重新生成笔记", exact: true });
   const preview = await (await page.request.get(`/api/v1/videos/${video.id}/analysis-preview`)).json();
   await expect(dialog.locator(".video-analysis-preview")).toContainText(`${preview.character_count.toLocaleString()} 字符 · 预计 ${preview.estimated_segments} 段`);
+  await expect(dialog.getByText(/片段数不是费用/)).toBeHidden();
+  await dialog.getByRole("button", { name: "材料预估说明" }).click();
+  await expect(dialog.getByText(/片段数不是费用/)).toBeVisible();
   const versions = await (await page.request.get(`/api/v1/videos/${video.id}/analyses`)).json();
   expect(versions).toHaveLength(1);
 });
