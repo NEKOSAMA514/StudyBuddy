@@ -56,6 +56,7 @@ export function useVideoDownload() {
   const [bilibiliSession, setBilibiliSession] = useState<BilibiliSession | null>(null);
   const [loginIntent, setLoginIntent] = useState<{ url?: string; immediate: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [parsing, setParsing] = useState(false);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [task, setTask] = useState<DownloadTask | null>(null);
   const [pollingError, setPollingError] = useState(false);
@@ -130,6 +131,7 @@ export function useVideoDownload() {
     const controller = new AbortController();
     parseController.current = controller;
     setBusy(true);
+    setParsing(true);
     setMetadataReady(false);
     setQuality("");
     try {
@@ -147,7 +149,7 @@ export function useVideoDownload() {
     } catch (error) {
       if (!controller.signal.aborted) setParseError(error instanceof ReportedError ? error.reference?.message || "解析失败，请重试。" : "解析失败，请重试。");
     }
-    finally { if (!controller.signal.aborted) setBusy(false); }
+    finally { if (!controller.signal.aborted) { setBusy(false); setParsing(false); } }
   }
 
   // 普通解析沿用本轮选择；只在自动模式且未确认登录时询问用户。
@@ -194,6 +196,7 @@ export function useVideoDownload() {
   function clearResult() {
     parseController.current?.abort();
     setBusy(false);
+    setParsing(false);
     setParseError("");
     previousPart.current = null;
     setMetadata(null);
@@ -268,7 +271,7 @@ export function useVideoDownload() {
   }
 
   return {
-    input: { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
+    input: { parsing, url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
       parseError, retryParse: () => loadMetadata(url, bilibiliMode), canRestore: !!previousPart.current, restorePart,
       parse, selectPart, selectQuality: setQuality, changeUrl, bilibiliMode },
     download: { task, running, localPath, openingFolder, pollingError, start, openFolder, clearResult,

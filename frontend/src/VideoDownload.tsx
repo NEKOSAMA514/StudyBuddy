@@ -28,7 +28,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
 }) {
   const menuId = useId();
   const { input, download, login } = useVideoDownload();
-  const { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
+  const { parsing, url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
     parseError, retryParse, canRestore, restorePart, parse, selectPart, selectQuality, changeUrl, bilibiliMode } = input;
   const { task, running, localPath, openingFolder, pollingError, start, openFolder, clearResult, retry: retryDownload } = download;
   const { session: bilibiliSession, intent: loginIntent, continueAnonymously, open: openLogin, close: closeLogin, complete: completeLogin } = login;
@@ -53,21 +53,21 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
         <div className="video-link-field"><Icon name="link" />
         <input id="video-link" aria-label="视频链接" type="text" required autoComplete="off" placeholder="视频链接或 BV 号" value={url} disabled={(busy && metadataReady) || running}
           onChange={event => changeUrl(event.target.value)} /></div>
-        <button type="submit" className="primary" disabled={busy || running || !url.trim()}>{busy && !task ? "正在解析…" : "解析链接"}</button>
+        <button type="submit" className="primary" disabled={busy || running || !url.trim()}>{parsing ? "正在解析…" : "解析链接"}</button>
       </div>
     </form>
     {!showMode && !showLogin && <small>B 站、YouTube 等</small>}
     {showMode && <div className="bilibili-parse-mode">
-      {bilibiliMode === "anonymous" ? <span role="status">匿名解析中</span>
+      {bilibiliMode === "anonymous" ? <span role="status">匿名模式</span>
         : <span className="bilibili-online">B 站已登录</span>}
-      {bilibiliSession?.state === "logged_in" && <><span aria-hidden="true">·</span><button type="button" className="secondary" disabled={busy || running}
+      <span aria-hidden="true">·</span><button type="button" className="secondary" disabled={busy || running}
         onClick={() => void parse(bilibiliMode === "anonymous" ? "auto" : "anonymous")}>
-        {bilibiliMode === "anonymous" ? "使用登录凭证解析" : "使用匿名解析"}
-      </button></>}
+        {bilibiliMode === "anonymous" ? "使用登录账号解析" : "使用匿名解析"}
+      </button>
     </div>}
-    {showLogin && <div className="bilibili-session" role="status">
-      <span>扫码登录 B 站，可使用登录凭证解析视频和获取平台字幕。</span>
-      <button type="button" disabled={busy || running} onClick={openLogin}>扫码登录</button>
+    {showLogin && !showMode && <div className="bilibili-session" role="status">
+      <span>{bilibiliSession?.state === "expired" ? "登录已过期" : "B 站未登录"}</span>
+      <button type="button" disabled={busy || running} onClick={openLogin}>{bilibiliSession?.state === "expired" ? "重新登录" : "扫码登录"}</button>
     </div>}
     {loginIntent && <BilibiliLogin immediate={loginIntent.immediate} canContinue={!!loginIntent.url}
       session={bilibiliSession} onClose={closeLogin} onContinue={continueAnonymously}
