@@ -1,3 +1,4 @@
+import type { SetupSource } from "./settings/GenerationSource";
 import { useRef, useState } from "react";
 import type { FileAction } from "./files/FileActions";
 import { FileShelf } from "./files/FileShelf";
@@ -26,7 +27,7 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
   onUpload: (files: FileList | null) => void;
   onOpen: (id: string) => void;
   onAction: (id: string, action: FileAction) => void;
-  onGenerateNotes: (id: string, filename: string) => void;
+  onGenerateNotes: (source: SetupSource) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);

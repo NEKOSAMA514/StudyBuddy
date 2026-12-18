@@ -81,6 +81,10 @@ test("确认页在五种宽度下仅正文滚动，固定操作可见，Escape �
   const dialog = await open(page, video.id);
   await expect(dialog).toHaveAccessibleName("生成笔记");
   await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeEnabled();
+  const source = dialog.getByRole("region", { name: "资料信息" });
+  await expect(source.locator(".file-cover")).toBeVisible();
+  await expect(source.getByTitle("预估课程.mp4", { exact: true })).toBeVisible();
+  await expect(source).toContainText("视频 · ");
   const body = dialog.locator(".generation-body");
   for (const width of [320, 375, 598, 887, 1280]) {
     await page.setViewportSize({ width, height: width < 600 ? 568 : 871 });

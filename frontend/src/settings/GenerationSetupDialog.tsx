@@ -25,6 +25,7 @@ export function GenerationSetupDialog({ title, children, busy, canSubmit, onSubm
   return <dialog ref={ref} className="settings-dialog generation-setup" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
     <header className="generation-head">
+      <img src="/generation-notebook.svg" alt="" className="generation-art" />
       <h1 id={titleId}>{title}</h1>
       <button className="dialog-close" type="button" aria-label="关闭确认页" disabled={busy} onClick={onClose}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" /></svg>

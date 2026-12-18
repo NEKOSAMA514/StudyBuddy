@@ -62,3 +62,11 @@
   .generation-head { padding-block: 12px; }
   .generation-actions { gap: 6px; }
 }
+
+.generation-art { width: clamp(58px, 11vw, 84px); height: 58px; flex: none; }
+.generation-head { justify-content: flex-start; }
+.generation-head .dialog-close { margin-left: auto; }
+.generation-source { display: flex; gap: 13px; align-items: center; }
+.generation-source .file-cover { width: 60px; height: 54px; border-radius: 4px 7px 7px 4px; }
+.generation-source .file-cover strong { font-size: 10px; }
+.generation-source small { display: block; margin-top: 4px; font-size: 12px; font-weight: 400; color: var(--muted); }

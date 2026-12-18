@@ -1,3 +1,4 @@
+import { GenerationSource, type SetupSource } from "./GenerationSource";
 import { notifyError } from "../notifications";
 import { APIProfileSelect } from "./APIProfileSelect";
 import { loadGenerationSettings, type APIProfileSummary } from "./generationSettings";
@@ -12,7 +13,7 @@ import { apiUrl, ReportedError, isAbortError, reportClientError, requestJSON } f
 // 创建视频任务前确认本次识别与 API 配置，预检结果绑定当前选择。
 export function AnalysisSetupDialog({
   videoId,
-  filename,
+  source,
   regenerating = false,
   busy,
   onStart,
@@ -20,7 +21,7 @@ export function AnalysisSetupDialog({
   onSettings,
 }: {
   videoId?: string;
-  filename: string;
+  source: SetupSource;
   regenerating?: boolean;
   busy: boolean;
   onStart: (selection: AnalysisSelection) => Promise<void>;
@@ -133,7 +134,7 @@ export function AnalysisSetupDialog({
     <GenerationSetupDialog title={regenerating ? "重新生成笔记" : "生成笔记"}
       busy={busy} canSubmit={!!ready && !unsupportedLanguage && !!selectedProfile?.has_token}
       onSubmit={() => void start()} onClose={onClose} onSettings={onSettings}>
-      <section aria-label="资料信息"><p className="generation-source">{filename}</p></section>
+      <GenerationSource file={source} characters={ready && preview?.key === previewKey ? preview.value?.character_count : null} />
       {selection && catalog ? <>
         <section className="generation-section settings-card">
           <NoteStyleSelect value={selection.note_style} disabled={busy}
