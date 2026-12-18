@@ -237,12 +237,15 @@ export function useVideoDownload() {
 
   // 只按已确认的链接与画质创建下载，并保存任务编号供刷新后读取。
   async function start() {
-    if (!metadata || !metadataReady || quality === "" || busy) return;
+    if (busy || running || pollingError) return;
+    const target = task ? { url: task.url, quality: task.quality, mode: task.bilibili_mode ?? bilibiliMode }
+      : metadata && metadataReady && quality !== "" ? { url: metadata.url, quality, mode: bilibiliMode } : null;
+    if (!target) return;
     setBusy(true);
     try {
       const result = await requestJSON<DownloadTask>(apiUrl("/video-downloads"), {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: metadata.url, quality, ...bilibiliRequest(metadata.url, bilibiliMode) }),
+        body: JSON.stringify({ url: target.url, quality: target.quality, ...bilibiliRequest(target.url, target.mode) }),
       });
       freshTask.current = result.id;
       storedTask(result.id);

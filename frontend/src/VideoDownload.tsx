@@ -8,7 +8,7 @@ import { errorText, reportClientError } from "./api";
 import { BilibiliLogin } from "./BilibiliLogin";
 import { useVideoDownload, type QualityOption } from "./downloads/useVideoDownload";
 
-const stages: Record<string, string> = { failed: "下载失败", interrupted: "下载已中断" };
+const stages: Record<string, string> = { parsing: "正在解析", downloading: "正在下载", merging: "正在合并", checking: "正在校验", failed: "下载失败", interrupted: "下载已中断" };
 
 function fileSize(option?: QualityOption) {
   const bytes = option?.filesize;
@@ -41,7 +41,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
   const source = metadata?.source?.platform;
   const platform = source?.toLowerCase() === "bilibili" || bilibiliLink ? "B 站" : source?.toLowerCase() === "youtube" ? "YouTube" : source;
   const duration = displayedDuration == null ? "时长未知" : `${Math.floor(displayedDuration / 60)}:${String(Math.floor(displayedDuration % 60)).padStart(2, "0")}`;
-  const finalOption = completed ? task.metadata?.quality_options?.find(option => option.height === task.quality) : undefined;
+  const finalOption = task ? task.metadata?.quality_options?.find(option => option.height === task.quality) : undefined;
 
   return <><section className="panel video-download" aria-label="视频链接下载">
     <label htmlFor="video-link" className="intake-copy"><strong>下载视频</strong>
@@ -80,9 +80,9 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
     </div>}
     {metadata && <>
       <VideoTaskPreview title={title} hint={completed ? qualityLabel(task.quality, task.metadata?.quality_options) : undefined}
-        meta={[platform, duration, completed ? `${task.quality}P · ${fileSize(finalOption)}` : null].filter(Boolean).join(" · ")}
+        meta={[platform, duration, task ? `${task.quality}P · ${fileSize(finalOption)}` : null].filter(Boolean).join(" · ")}
         cover={metadata.thumbnail && <img key={metadata.thumbnail} src={metadata.thumbnail} alt="视频封面" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />} />
-      {!completed && <div className="download-options">
+      {!task && !pollingError && <div className="download-options">
         {metadata.parts && metadata.parts.length > 1 && <div className="video-quality-controls">
           <label htmlFor="video-part">视频分 P</label>
           <select id="video-part" value={selectedPart} disabled={running || (busy && metadataReady)} onChange={event => selectPart(Number(event.target.value))}>
@@ -95,17 +95,18 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
             {quality === "" && <option value="" disabled>请选择画质</option>}
             {metadata.qualities.map(height => <option key={height} value={height}>{qualityLabel(height, metadata.quality_options)}</option>)}
           </select>
-          <button type="button" className="primary" disabled={busy || running || !metadataReady || quality === ""} onClick={() => void start()}>{running ? "下载中…" : "下载视频"}</button>
+          <button type="button" className="primary" disabled={busy || running || !metadataReady || quality === ""} onClick={() => void start()}>下载视频</button>
         </div>
         {metadata.default_quality === null && <p>请选择画质。</p>}
       </div>}
     </>}
-    {task && !completed && <div className="video-download-status" role="status">
-      {!running && <strong>{stages[task.stage] || task.stage}</strong>}
+    {task && !completed && !pollingError && <div className="video-download-status" role="status">
+      <strong>{stages[task.stage] || "下载处理中"}</strong>
       {running && <>
         <progress aria-label="下载进度" max={100} value={task.progress ?? undefined} />
         {task.progress !== null && <small>{task.progress.toFixed(1)}%</small>}
       </>}
+      {!running && <button type="button" className="secondary" disabled={busy} onClick={() => void start()}>重新下载</button>}
       {task.error && <small>{errorText(task.error, "下载未完成，可重新下载。")}</small>}
     </div>}
     {completed && <VideoTaskActions status="已下载" disabled={disabled || busy} generate={() => onGenerateNotes({ id: task.id, filename: task.path?.split(/[\\/]/).pop() || task.metadata?.title || "下载的视频",
@@ -119,13 +120,13 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
       </div>
     </VideoTaskActions>}
     {pollingError && (
-      <div className="video-download-retry">
+      <div className="video-download-retry"><span role="status">下载状态读取失败。</span>
         <button
           type="button"
           className="secondary"
           onClick={retryDownload}
         >
-          重新读取下载状态
+          重新读取状态
         </button>
       </div>
     )}

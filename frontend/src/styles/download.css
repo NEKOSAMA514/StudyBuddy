@@ -170,7 +170,8 @@
 }
 
 .video-download-status strong { font-size: 14px; }
-.video-download-status progress { flex: 1; min-width: 0; }
+.video-download-status progress { flex: 1; min-width: 0; accent-color: var(--accent); }
+.video-download-retry, .video-parse-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
 .download-done { color: var(--success); font-size: 13px; font-weight: 600; }
 .download-result .download-dismiss, .download-result .download-more {
