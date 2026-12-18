@@ -1,3 +1,5 @@
+import { VideoTaskActions, VideoTaskCard, VideoTaskPreview } from "./files/VideoTaskCard";
+import { formatSize } from "./util/formatSize";
 import { useId } from "react";
 import type { SetupSource } from "./settings/GenerationSource";
 import { Icon } from "./Icon";
@@ -11,8 +13,7 @@ const stages: Record<string, string> = { failed: "下载失败", interrupted: "�
 function fileSize(option?: QualityOption) {
   const bytes = option?.filesize;
   if (bytes == null) return "大小未知";
-  const size = bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(2) + " GB" : bytes >= 1024 ** 2 ? (bytes / 1024 ** 2).toFixed(1) + " MB" : Math.ceil(bytes / 1024) + " KB";
-  return (option?.approximate ? "约 " : "") + size;
+  return (option?.approximate ? "约 " : "") + formatSize(bytes);
 }
 
 function qualityLabel(height: number, options?: QualityOption[]) {
@@ -72,12 +73,11 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
       session={bilibiliSession} onClose={closeLogin} onContinue={continueAnonymously}
       onSuccess={completeLogin} />}
   </section>
-  {(metadata || task || pollingError) && <section className="download-result" aria-label="视频下载结果">
+  {(metadata || task || pollingError) && <VideoTaskCard label="视频下载结果" locked={busy || (running && !pollingError)} onDismiss={clearResult}>
     {metadata && <>
-      <div className="video-link-preview">
-        {metadata.thumbnail && <img key={metadata.thumbnail} src={metadata.thumbnail} alt="视频封面" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />}
-        <div><h3 title={title}>{title}</h3><p title={completed ? qualityLabel(task.quality, task.metadata?.quality_options) : undefined}>{[platform, duration, completed ? `${task.quality}P · ${fileSize(finalOption)}` : null].filter(Boolean).join(" · ")}</p></div>
-      </div>
+      <VideoTaskPreview title={title} hint={completed ? qualityLabel(task.quality, task.metadata?.quality_options) : undefined}
+        meta={[platform, duration, completed ? `${task.quality}P · ${fileSize(finalOption)}` : null].filter(Boolean).join(" · ")}
+        cover={metadata.thumbnail && <img key={metadata.thumbnail} src={metadata.thumbnail} alt="视频封面" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />} />
       {!completed && <div className="download-options">
         {metadata.parts && metadata.parts.length > 1 && <div className="video-quality-controls">
           <label htmlFor="video-part">视频分 P</label>
@@ -104,10 +104,8 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
       </>}
       {task.error && <small>{errorText(task.error, "下载未完成，可重新下载。")}</small>}
     </div>}
-    {completed && <div className="video-download-actions">
-      <span className="download-done" role="status"><span aria-hidden="true">✓ </span>已下载</span>
-        <button type="button" className="primary" disabled={disabled || busy} onClick={() => onGenerateNotes({ id: task.id, filename: task.path?.split(/[\\/]/).pop() || task.metadata?.title || "下载的视频",
-          note_title: task.metadata?.title, duration: task.metadata?.duration, media_info: { thumbnail: task.metadata?.thumbnail, source: task.metadata?.source } })}>生成笔记</button>
+    {completed && <VideoTaskActions status="已下载" disabled={disabled || busy} generate={() => onGenerateNotes({ id: task.id, filename: task.path?.split(/[\\/]/).pop() || task.metadata?.title || "下载的视频",
+          note_title: task.metadata?.title, duration: task.metadata?.duration, media_info: { thumbnail: task.metadata?.thumbnail, source: task.metadata?.source } })}>
       <button type="button" className="file-menu-trigger download-more" aria-label="更多下载操作" popoverTarget={menuId}>···</button>
       <div id={menuId} className="file-action-menu download-menu" role="group" aria-label="下载操作" popover="auto"
         onClick={event => { if ((event.target as HTMLElement).closest("button")) event.currentTarget.hidePopover(); }}>
@@ -115,8 +113,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
         <button type="button" disabled={!localPath} onClick={() => void navigator.clipboard.writeText(localPath!).catch(error => void reportClientError(error, "下载路径复制失败，请重试。").then(notifyError))}>复制下载路径</button>
         <button type="button" disabled={busy || !metadataReady} onClick={() => void start()}>重新下载</button>
       </div>
-    </div>}
-    <button type="button" className="download-dismiss" aria-label="关闭任务卡片" title="关闭任务卡片，不删除文件" disabled={busy || (running && !pollingError)} onClick={clearResult}><Icon name="close" /></button>
+    </VideoTaskActions>}
     {pollingError && (
       <div className="video-download-retry">
         <button
@@ -128,5 +125,5 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
         </button>
       </div>
     )}
-  </section>}</>;
+  </VideoTaskCard>}</>;
 }

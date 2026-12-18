@@ -8,7 +8,9 @@ import {
 } from "../settings/AnalysisSetupDialog";
 import { createAnalysis } from "./requests";
 
-// 将下载成品导入为视频，再把已接受的任务回执交给详情页接管。
+type IntakeSource = { kind: "upload"; file: Video } | { kind: "download"; file: SetupSource };
+
+// 两种视频共用确认和回执；仅链接下载需要先导入成品。
 export function useDownloadAnalysis({
   blocked,
   refresh,
@@ -24,7 +26,7 @@ export function useDownloadAnalysis({
   onBusyChange: (busy: boolean) => void;
   navigationKey: string;
 }) {
-  const [source, setSource] = useState<SetupSource | null>(
+  const [source, setSource] = useState<IntakeSource | null>(
     null,
   );
   const [busy, setBusy] = useState(false);
@@ -45,11 +47,10 @@ export function useDownloadAnalysis({
     onError("");
     const signal = lifetime.current.signal;
     try {
-      const video = await api<Video>(`/video-downloads/${source.id}/import`, {
-        method: "POST", errorPolicy: "caller",
-        signal,
+      const video = source.kind === "upload" ? source.file : await api<Video>(`/video-downloads/${source.file.id}/import`, {
+        method: "POST", errorPolicy: "caller", signal,
       });
-      void refresh().catch(error => { if (!signal.aborted) onError(error); });
+      if (source.kind === "download") void refresh().catch(error => { if (!signal.aborted) onError(error); });
       const receipt = await createAnalysis(video.id, selection, signal);
       if (signal.aborted) return;
       setSource(null);
@@ -64,10 +65,12 @@ export function useDownloadAnalysis({
   }
   return {
     busy,
-    open: (source: SetupSource) => setSource(source),
+    openDownload: (file: SetupSource) => setSource({ kind: "download", file }),
+    openUpload: (file: Video) => setSource({ kind: "upload", file }),
     dialog: source && (
       <AnalysisSetupDialog
-        source={source}
+        source={source.file}
+        videoId={source.kind === "upload" ? source.file.id : undefined}
         busy={busy || blocked}
         onStart={start}
         onClose={() => setSource(null)}

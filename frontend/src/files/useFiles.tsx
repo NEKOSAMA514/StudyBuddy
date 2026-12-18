@@ -184,7 +184,13 @@ export function useFiles({
     setUploadPercent(0);
     try {
       const uploaded = await uploadFile(file, setUploadPercent, document);
-      await refresh();
+      if (uploaded.kind === "document") {
+        await refresh();
+      } else {
+        // 成功回执足以显示任务卡，即使紧随其后的列表读取暂时失败。
+        setLibrary(files => files.some(item => item.id === uploaded.id) ? files : orderFiles([...files, uploaded]));
+        await refresh().catch(onError);
+      }
       onUploaded(uploaded);
       importing.uploaded();
     } catch (error) {
