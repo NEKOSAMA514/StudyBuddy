@@ -1,9 +1,11 @@
 import { useLayoutEffect, useId, useRef, type ReactNode } from "react";
 
 // 头部和操作区不滚动，内容与能否提交由各生成入口决定。
-export function GenerationSetupDialog({ title, children, busy, canSubmit, onSubmit, onClose, onSettings }: {
+export function GenerationSetupDialog({ title, children, busy, submitLabel = "生成笔记", busyLabel = "正在提交…", canSubmit, onSubmit, onClose, onSettings }: {
   title: string;
   children: ReactNode;
+  submitLabel?: string;
+  busyLabel?: string;
   busy: boolean;
   canSubmit: boolean;
   onSubmit: () => void;
@@ -40,7 +42,7 @@ export function GenerationSetupDialog({ title, children, busy, canSubmit, onSubm
         <button type="button" className="text-button" disabled={busy} onClick={onSettings}>模型设置</button>
         <button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button>
         <button type="submit" className="primary" disabled={busy || !canSubmit}>
-          {busy ? "正在提交…" : "生成笔记"}
+          {busy ? busyLabel : submitLabel}
         </button>
       </div>
     </form>

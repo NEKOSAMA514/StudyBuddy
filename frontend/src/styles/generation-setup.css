@@ -107,3 +107,8 @@
 .setup-estimate { position: relative; font-size: 13px; line-height: 32px; color: var(--text-secondary); }
 .setup-estimate > .setup-info { display: inline; }
 .setup-estimate .setup-info-panel { line-height: 1.5; }
+
+.document-parsing .parser-row { display: grid; grid-template-columns: minmax(80px,1fr) minmax(0,1.6fr); align-items: center; gap: 8px; }
+.document-parsing .parser-row select { width: 100%; }
+.document-parsing small, .document-parsing .muted { font-size: 12px; color: var(--text-secondary); margin: 4px 0; }
+@media (max-width: 420px) { .document-parsing .parser-row { grid-template-columns: 1fr; gap: 2px; } }

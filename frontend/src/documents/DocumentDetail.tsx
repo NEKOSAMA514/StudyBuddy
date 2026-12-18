@@ -194,7 +194,7 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
     {!pending && (inReader ? expanded && <ReaderAside title="提取内容" onClose={() => setExpanded(false)}>
       {sourcePanel}
     </ReaderAside> : sourcePanel)}
-    {setup && (pending ? <DocumentImportDialog filename={document.filename} format={document.format} busy={processing} stage={processingStage} error={processingError}
+    {setup && (pending ? <DocumentImportDialog file={document} busy={processing} stage={processingStage} error={processingError}
       onClose={() => setSetup(false)} onError={onError} onStart={selection => processDocument(document, selection)} />
       : <DocumentSetupDialog id={document.id} busy={analysis.busy} onClose={() => setSetup(false)} onError={onError}
         onStart={async (profile, style) => {
