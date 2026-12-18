@@ -224,5 +224,9 @@
     grid-column: 1 / -1;
     order: 1;
   }
+  /* 阶段和百分比靠左成组，给浮动的回顶按钮留出可读空间。 */
+  .video-download-status:has(progress) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; }
+  .video-download-status:has(progress) small { grid-column: 2; grid-row: 1; margin: 0; }
+  .video-download-status progress { grid-column: 1 / -1; grid-row: 2; width: 100%; }
   .download-options select { max-width: 100%; }
 }
