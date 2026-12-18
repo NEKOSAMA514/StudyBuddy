@@ -17,7 +17,7 @@ async function mockDownloads(page: Page) {
   const video = { id: "imported-video", filename: "链接下载测试视频-360P.webm", size_bytes: 1024, duration: 125, created_at: "2026-10-12T00:00:00Z", latest_task: null as any };
   const videos: typeof video[] = [];
   const downloadName = () => `链接下载测试视频-360P.${state.ext}`;
-  const metadata = () => ({ url: "https://www.bilibili.com/video/test", title: "链接下载测试视频", thumbnail: state.thumbnail, duration: 125,
+  const metadata = () => ({ url: "https://www.bilibili.com/video/test", title: "链接下载测试视频", source: { platform: "bilibili" }, thumbnail: state.thumbnail, duration: 125,
     qualities: state.heights, default_quality: state.defaultQuality,
     quality_options: state.heights.map(height => ({ height, ext: height === 360 ? state.ext : "mp4",
       filesize: height === 1080 ? null : height === 360 ? 25 * 1024 ** 2 : 10 * 1024 ** 2, approximate: height === 360 })) });
@@ -361,6 +361,10 @@ test("下载完成后选择设置，取消不导入，确认后进入对应笔�
   await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog).toBeVisible();
+  const source = dialog.getByRole("region", { name: "资料信息" });
+  await expect(source.locator("strong[title]")).toHaveText("链接下载测试视频");
+  await expect(source).toContainText("视频 · 02:05");
+  await expect(dialog.getByText("优先使用平台字幕", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#summary$/);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   expect(state.posts.filter(path => path.endsWith("/import") || path.endsWith("/analyses"))).toEqual([]);

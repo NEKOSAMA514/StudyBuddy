@@ -498,3 +498,20 @@ test("从阅读页重新生成文档，正文和下载自动跟随新版本，�
   await page.getByRole("button", { name: "版本与导出" }).click();
   await expect(page.getByRole("link", { name: "下载 TXT" })).toHaveAttribute("href", `/api/v1/document-analyses/${first.task_id}/notes?format=txt`);
 });
+
+test("文档材料预检失败能原地重试，成功之前不提交", async ({ page, request }) => {
+  const doc = await upload(request, "重试预检.txt", "已有提取内容。");
+  const pattern = `**/documents/${doc.id}/analysis-preview?*`;
+  let reads = 0;
+  await page.route(pattern, route => ++reads === 1
+    ? route.fulfill({ status: 503, json: { error: { message: "临时读取失败" } } }) : route.continue());
+  await page.goto(`/#summary/${doc.id}`);
+  await page.getByRole("button", { name: "生成笔记", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "生成笔记", exact: true });
+  const submit = dialog.getByRole("button", { name: "生成笔记", exact: true });
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(submit).toBeEnabled();
+  expect(reads).toBe(2);
+  expect(await (await request.get(`/api/v1/documents/${doc.id}/analyses`)).json()).toEqual([]);
+});

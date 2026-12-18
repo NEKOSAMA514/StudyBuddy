@@ -162,3 +162,20 @@ test("切换风格和API重新估算，迟到响应不覆盖新选择，失败�
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await page.request.delete(`/api/v1/settings/model/profiles/${profile.id}`);
 });
+
+test("缺少密钥有设置入口，取消配置不提交分析或修改默认值", async ({ page }) => {
+  const video = await upload(page, "missing-key");
+  await page.route("**/api/v1/settings/model/profiles", route => route.fulfill({ json: {
+    active_id: "unconfigured", profiles: [{ id: "unconfigured", name: "未配置连接", model: "example-model", has_token: false }],
+  } }));
+  const writes: string[] = [];
+  page.on("request", req => { if (["PUT", "PATCH", "POST"].includes(req.method()) &&
+    (/\/settings\//.test(req.url()) || req.url().endsWith("/analyses"))) writes.push(req.url()); });
+  const dialog = await open(page, video.id);
+  await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeDisabled();
+  await expect(dialog.getByText("example-model", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "前往模型设置" }).click();
+  await expect(page).toHaveURL(/#settings$/);
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
