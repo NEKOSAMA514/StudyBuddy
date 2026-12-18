@@ -451,8 +451,8 @@ for (const operation of ["profiles", "start", "invalid"]) {
       message: "本次模型请求失败", error_id: "analysis-error", log_file: "log/analysis.log", log_saved: true,
     } } }));
     await page.getByRole("button", { name: "开始处理", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "选择处理模型" });
-    if (operation === "start") await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "生成笔记" });
+    if (operation === "start") await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
     if (operation === "invalid") await expect(page.locator(".error-notification")).toBeVisible();
     else await expect(page.locator(".error-notification")).toContainText("本次模型请求失败");
     await expect(page.getByRole("alert")).toHaveCount(1);

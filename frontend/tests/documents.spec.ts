@@ -22,7 +22,7 @@ for (const extension of ["pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md
     expect(source.ok()).toBeTruthy();
     await expect(page.getByLabel("选择本地文件", { exact: true })).toHaveAttribute("accept", new RegExp(`\\.${extension}`));
     await page.getByLabel("选择本地文件", { exact: true }).setInputFiles({ name: filename, mimeType: "application/octet-stream", buffer: await source.body() });
-    const setup = page.getByRole("dialog", { name: "生成文档笔记" });
+    const setup = page.getByRole("dialog", { name: "生成笔记" });
     await expect(page.getByRole("heading", { name: filename, exact: true })).toBeVisible();
     await expect(setup).toHaveCount(0);
     const pending = await (await request.get("/api/v1/documents")).json();
@@ -32,13 +32,13 @@ for (const extension of ["pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md
     await expect(setup).toBeVisible();
     if (extension === "pdf") await setup.getByLabel("PDF 解析方式").selectOption("local");
     if (["ppt", "pptx"].includes(extension)) await setup.getByLabel("PPT 解析方式").selectOption("local");
-    if (extension === "txt") await setup.getByRole("combobox", { name: /^笔记风格/ }).selectOption("concise");
-    await setup.getByRole("button", { name: "开始生成", exact: true }).click();
-    await expect(page.getByRole("heading", { name: filename, exact: true })).toBeVisible();
+    if (extension === "txt") await setup.getByRole("radio", { name: "简洁笔记" }).check();
+    await setup.getByRole("button", { name: "生成笔记", exact: true }).click();
+    const original = page.getByRole("button", { name: "原文", exact: true });
+    await expect(original).toHaveAttribute("aria-pressed", "false");
     const preview = page.getByRole("region", { name: "文档内容预览" });
-    await expect(preview.locator("details")).not.toHaveAttribute("open");
-    await expect(preview.getByRole("spinbutton")).toBeHidden();
-    await preview.locator("summary").click();
+    await expect(preview).toHaveCount(0);
+    await original.click();
     await expect(preview.locator("article").first()).toBeVisible();
     const labels: Record<string, string> = { pdf: "第 1 页", docx: "正文块 1", ppt: "幻灯片 1", pptx: "幻灯片 1", xlsx: "测量记录", csv: "第 1–2 条记录", txt: "第 1–2 行", md: "第 1–7 行" };
     await expect(preview.locator("h3").first()).toContainText(labels[extension]);
@@ -64,7 +64,7 @@ for (const extension of ["pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md
       await page.screenshot({ path: test.info().outputPath("document-table-dark.png"), fullPage: true, animations: "disabled" });
     }
     await page.reload();
-    await expect(page.getByRole("heading", { name: filename, exact: true })).toBeVisible();
+    await expect(original).toBeVisible();
     await request.delete(`/api/v1/documents/${id}`);
   });
 }

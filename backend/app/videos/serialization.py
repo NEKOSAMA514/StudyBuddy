@@ -29,7 +29,9 @@ def task_progress(task):
     concise = task.config.get("note_style") == "concise"
     if concise:
         steps = (*STEPS[:3], {"key": "concise", "title": "生成简洁笔记", "description": "按输入预算逐段生成短文"})
-    if uses_line_ocr(task.config):
+    if not task.config.get("ocr_enabled", True):
+        steps = tuple(step for step in steps if step["key"] != "ocr")
+    elif uses_line_ocr(task.config):
         steps = tuple({**step, "description": "每秒检查画面，识别并筛选文字行"}
                       if step["key"] == "ocr" else step for step in steps)
     stages = [step["key"] for step in steps]
@@ -46,7 +48,7 @@ def task_progress(task):
     fraction = done / total if total else 0
     if segmented and segment and (stage in {"segments", "queued"} or
             stage in {"checking", "transcribing", "ocr"} and current_notes(task.result)):
-        completed = 3
+        completed = stages.index("segments")
         phase = segment["phase"]
         inner = (0.25 + 0.7 * segment.get("chapter_processed", 0) / max(1, segment.get("chapter_total", 1))
                  if phase == "summarizing" else 0.95 if phase == "issues" else 0)

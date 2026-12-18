@@ -141,7 +141,7 @@ test("准备失败不阻止开始分析，轮询不重复弹窗，手动重试�
   await page.goto(`/#summary/${video.id}`);
   await expect(page.getByText("正在准备播放视频", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "选择处理模型" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "生成笔记" })).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "取消", exact: true }).click();
   const toast = page.getByRole("alert").filter({ hasText: "播放副本测试失败" });
   await expect(toast).toBeVisible();

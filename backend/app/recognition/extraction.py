@@ -55,22 +55,24 @@ def extraction_config(settings, previous=None):
         return {**config, "speech_cache_signature": speech_signature(config),
                 "extract_version": EXTRACT_VERSION, "frame_interval": VIDEO_OCR_INTERVAL,
                 "ocr_min_confidence": VIDEO_OCR_CONFIDENCE}
-    config.update({key: previous[key] for key in ("extract_version", "frame_count", "speech_cache_signature")
+    config.update({key: previous[key] for key in ("extract_version", "frame_count", "speech_cache_signature", "ocr_enabled")
                    if key in previous})
     return config
 
 
 def uses_line_ocr(config):
-    return config.get("extract_version") in _VIDEO_OCR_POLICIES
+    return config.get("ocr_enabled", True) and config.get("extract_version") in _VIDEO_OCR_POLICIES
 
 
 def uses_speech_for_ocr(config):
     policy = _VIDEO_OCR_POLICIES.get(config.get("extract_version"))
-    return policy is not None and policy.use_speech
+    return config.get("ocr_enabled", True) and policy is not None and policy.use_speech
 
 
 # 还原历史任务的均匀采样位置或固定间隔位置。
 def frame_times(config, duration):
+    if not config.get("ocr_enabled", True):
+        return []
     if "frame_count" in config:
         return [i * (duration / config["frame_count"]) for i in range(config["frame_count"])]
     return [i * config["frame_interval"] for i in range(math.ceil(duration / config["frame_interval"]))]
@@ -83,6 +85,8 @@ def extraction_signature(config):
         value["frame_count"] = config["frame_count"]
     else:
         value["interval"] = config["frame_interval"]
+    if not config.get("ocr_enabled", True):
+        value["ocr_enabled"] = False
     if config.get("asr_engine"):
         value.update({key: config[key] for key in ("asr_engine", "asr_language", "ocr_engine", "ocr_min_confidence")})
     if config.get("transcript_source", {}).get("kind") in {"youtube_subtitle", "bilibili_subtitle"}:
@@ -102,7 +106,7 @@ def speech_signature(config):
     if "speech_cache_signature" in config:
         return config["speech_cache_signature"]
     return extraction_signature({key: value for key, value in config.items()
-                                 if key not in {"frame_count", "transcript_source"}})
+                                 if key not in {"frame_count", "transcript_source", "ocr_enabled"}})
 
 
 def speech_cache_path(folder, signature):

@@ -1,62 +1,66 @@
-import { APIProfileSelect } from "../settings/APIProfileSelect";
-import { loadGenerationSettings, type APIProfileSummary } from "../settings/generationSettings";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { DocumentAnalysisPreview, NoteStyle } from "../types";
-import { NoteStyleSelect } from "../settings/NoteStyleSelect";
+import type { DocumentAnalysisPreview, DocumentFile, NoteStyle } from "../types";
+import { GenerationModel, SetupEstimate } from "../settings/GenerationModel";
+import { GenerationSetupDialog } from "../settings/GenerationSetupDialog";
+import { GenerationSource } from "../settings/GenerationSource";
+import { loadGenerationSettings, type APIProfileSummary } from "../settings/generationSettings";
+import { NoteStyleCards } from "../settings/NoteStyleCards";
 
-// 已有材料重新生成前读取配置并预检规模，不再次提取原文件。
-export function DocumentSetupDialog({ id, busy, onStart, onClose, onError }: {
-  id: string; busy: boolean; onStart: (profileId: string, noteStyle: NoteStyle) => Promise<boolean>;
+// 已提取文档只预检本次模型和风格，不重复解析或识别。
+export function DocumentSetupDialog({ file, regenerating, busy, onStart, onClose, onError }: {
+  file: DocumentFile; regenerating: boolean; busy: boolean;
+  onStart: (profileId: string, noteStyle: NoteStyle) => Promise<boolean>;
   onClose: () => void; onError: (error: unknown) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [data, setData] = useState<{ preview: DocumentAnalysisPreview; profiles: APIProfileSummary[] } | null>(null);
+  const [profiles, setProfiles] = useState<APIProfileSummary[] | null>(null);
   const [selected, setSelected] = useState("");
-  const [noteStyle, setNoteStyle] = useState<NoteStyle>("detailed");
-  const [previewKey, setPreviewKey] = useState("");
+  const [style, setStyle] = useState<NoteStyle>("detailed");
+  const [result, setResult] = useState<{ key: string; value: DocumentAnalysisPreview | null } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const key = JSON.stringify([file.id, selected, style, attempt]);
   useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    const controller = new AbortController();
-    loadGenerationSettings(controller.signal, "caller")
-      .then(async (profiles) => {
-        const preview = await api<DocumentAnalysisPreview>(`/documents/${id}/analysis-preview?llm_profile_id=${encodeURIComponent(profiles.active_id)}&note_style=${profiles.style}`, { errorPolicy: "caller", signal: controller.signal });
-        if (!controller.signal.aborted) { setData({ preview, profiles: profiles.profiles }); setSelected(profiles.active_id);
-          setNoteStyle(profiles.style); setPreviewKey(`${profiles.active_id}:${profiles.style}`); }
-      }).catch(error => { if (!controller.signal.aborted) { setFailed(true); onError(error); } });
-    return () => { controller.abort(); element.close(); };
-  }, [id, onError]);
-  useEffect(() => {
-    if (!selected || `${selected}:${noteStyle}` === previewKey) return;
+    if (profiles) return;
     const controller = new AbortController();
     setFailed(false);
-    api<DocumentAnalysisPreview>(`/documents/${id}/analysis-preview?llm_profile_id=${encodeURIComponent(selected)}&note_style=${noteStyle}`, { errorPolicy: "caller", signal: controller.signal })
-      .then(preview => {
-        if (!controller.signal.aborted) { setData(previous => previous && { ...previous, preview }); setPreviewKey(`${selected}:${noteStyle}`); }
-      }).catch(error => { if (!controller.signal.aborted) { setFailed(true); onError(error); } });
+    loadGenerationSettings(controller.signal, "caller").then(data => {
+      if (!controller.signal.aborted) { setProfiles(data.profiles); setSelected(data.active_id); setStyle(data.style); }
+    }).catch(error => { if (!controller.signal.aborted) { setFailed(true); onError(error); } });
     return () => controller.abort();
-  }, [selected, noteStyle, previewKey, id, onError]);
-  const previewReady = `${selected}:${noteStyle}` === previewKey;
-  return <dialog ref={dialog} className="settings-dialog analysis-setup-dialog" aria-labelledby="document-setup-title"
-    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <button className="dialog-close" aria-label="关闭文档生成设置" disabled={busy} onClick={onClose}>×</button>
-    <h2 id="document-setup-title">生成文档笔记</h2>
-    {!data ? <p role="status">{failed ? "读取失败，请关闭后重试。" : "正在检查材料…"}</p> : <>
-      {previewReady ? <p>{data.preview.character_count.toLocaleString()} 字符 · 预计 {data.preview.estimated_segments} 段</p>
-        : <p role="status">{failed ? "检查失败，请重新选择配置或关闭后重试。" : "正在检查所选配置的材料规模…"}</p>}
-      <p className="muted">最多 {data.preview.limits.characters.toLocaleString()} 字符。文档和视频按提交顺序排队。</p>
-      {previewReady && !data.preview.eligible && <p className="notice">{data.preview.reason}</p>}
-      <APIProfileSelect profiles={data.profiles} value={selected} disabled={busy} onChange={setSelected} />
-      <NoteStyleSelect value={noteStyle} disabled={busy} onChange={setNoteStyle} />
-      {!data.profiles.find(p => p.id === selected)?.has_token && <p>请先在设置中为此配置填写 API 密钥。</p>}
-      <p className="muted">沿用已有提取内容和当前已保存的笔记补充要求，不再次 OCR。如需换用 OCR 模型，请重新导入原文件；图片识别结果以提取预览为准。</p>
+  }, [profiles, attempt, onError]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ llm_profile_id: selected, note_style: style });
+    api<DocumentAnalysisPreview>(`/documents/${file.id}/analysis-preview?${params}`, { errorPolicy: "caller", signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setResult({ key, value }); })
+      .catch(error => { if (!controller.signal.aborted) { setResult({ key, value: null }); onError(error); } });
+    return () => controller.abort();
+  }, [file.id, selected, style, key, onError]);
+  const preview = result?.key === key ? result.value : undefined;
+  const hasToken = profiles?.find(profile => profile.id === selected)?.has_token;
+  const settings = () => { onClose(); location.hash = "settings"; };
+  const tryAgain = <button type="button" className="text-button" onClick={() => retry(n => n + 1)}>重试</button>;
+
+  return <GenerationSetupDialog title={regenerating ? "重新生成笔记" : "生成笔记"} busy={busy}
+    canSubmit={!!preview?.eligible && !!hasToken} onSettings={settings} onClose={onClose}
+    onSubmit={async () => { if (await onStart(selected, style)) onClose(); }}>
+    <GenerationSource file={file} characters={preview?.character_count ?? file.character_count} />
+    {!profiles ? <p role="status">{failed ? <>读取配置失败。{tryAgain}</> : "正在读取生成配置…"}</p> : <>
+      <section className="generation-section"><NoteStyleCards value={style} disabled={busy} onChange={next => {
+        setResult(null); setStyle(next);
+      }} /></section>
+      <GenerationModel profiles={profiles} selected={selected} disabled={busy} onSettings={settings}
+        onChange={id => { setResult(null); setSelected(id); }}>
+        {preview ? <>
+          <SetupEstimate characters={preview.character_count} segments={preview.estimated_segments}>
+            沿用已有提取内容，不再次 OCR。最多 {preview.limits.characters.toLocaleString()} 字符。
+          </SetupEstimate>
+          {!preview.eligible && <p className="notice" role="status">{preview.reason}</p>}
+        </> : <p role="status">{preview === null ? <>材料预检失败。{tryAgain}</> : "正在检查所选配置的材料规模…"}</p>}
+      </GenerationModel>
     </>}
-    <div className="settings-actions">
-      <button disabled={busy} onClick={onClose}>取消</button>
-      <button className="primary" disabled={busy || !previewReady || !data?.preview.eligible || !data?.profiles.find(p => p.id === selected)?.has_token}
-        onClick={async () => { if (await onStart(selected, noteStyle)) onClose(); }}>{busy ? "正在提交…" : "开始生成"}</button>
-    </div>
-  </dialog>;
+  </GenerationSetupDialog>;
 }

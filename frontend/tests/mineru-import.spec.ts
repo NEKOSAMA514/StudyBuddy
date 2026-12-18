@@ -19,10 +19,10 @@ test.beforeEach(async ({ request }) => {
 test("无MinerU Token默认轻量解析，可生成笔记并刷新恢复", async ({ page, request }) => {
   const source = await importPDF(page, request);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog.getByLabel("PDF 解析方式")).toHaveValue("mineru_agent");
   await expect(dialog.getByText("确认开始后会将 PDF", { exact: false })).toBeVisible();
-  await dialog.getByRole("button", { name: "开始生成", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => (await (await request.get(`/api/v1/documents/${source}/extraction`)).json()).status).toBe("done");
   const state = await (await request.get(`/api/v1/documents/${source}/extraction`)).json();
@@ -39,7 +39,7 @@ test("无MinerU Token默认轻量解析，可生成笔记并刷新恢复", async
   await expect(page.getByText("文件不存在或已被删除。", { exact: true })).toHaveCount(0);
   disconnected = false;
   await expect(page).toHaveURL(new RegExp(`#summary/${state.document_id}$`));
-  await expect(page.getByRole("heading", { name: "文档笔记", exact: true })).toBeVisible();
+  await expect(page.locator("#document-notes .note-markdown").first()).toBeVisible();
   await request.delete(`/api/v1/documents/${state.document_id}`);
 });
 
@@ -73,7 +73,7 @@ test("MinerU Token独立保存清除，配置后PDF默认精准且可选本地",
   expect(await (await request.get("/api/v1/settings/mineru")).json()).toEqual({ has_token: true });
   await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   const parser = dialog.getByLabel("PDF 解析方式");
   await expect(parser).toHaveValue("mineru_vlm");
   await expect(dialog.getByText("确认开始后会将 PDF", { exact: false })).toBeVisible();
@@ -97,7 +97,7 @@ test("没有模型密钥时仍可切换本地提取，补齐密钥后生成笔�
   await parser.selectOption("local");
   await expect(dialog.getByRole("link", { name: /配置 MinerU Token/ })).toHaveCount(0);
   const submitted = page.waitForResponse(response => response.url().endsWith("/extract") && response.request().method() === "POST");
-  await dialog.getByRole("button", { name: "开始提取", exact: true }).click();
+  await dialog.getByRole("button", { name: "提取文档", exact: true }).click();
   const response = await submitted;
   expect(response.status()).toBe(202);
   expect(response.request().postDataJSON()).toMatchObject({ parser: "local", generate_notes: false });
@@ -111,8 +111,8 @@ test("没有模型密钥时仍可切换本地提取，补齐密钥后生成笔�
 
   expect((await request.put("/api/v1/settings/model", { data: { token: "fake-mineru-notes" } })).ok()).toBe(true);
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-  await page.getByRole("dialog", { name: "生成文档笔记", exact: true }).getByRole("button", { name: "开始生成", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "文档笔记", exact: true })).toBeVisible();
+  await page.getByRole("dialog", { name: /^(重新)?生成笔记$/, exact: true }).getByRole("button", { name: "生成笔记", exact: true }).click();
+  await expect(page.locator("#document-notes .note-markdown").first()).toBeVisible();
   await request.delete(`/api/v1/documents/${state.document_id}`);
 });
 
@@ -137,9 +137,9 @@ test("刷新保留并行进度、当前错误常驻及手动重试和本地选�
   await page.route(`**/api/v1/documents/${id}/extraction`, route => route.fulfill(disconnected
     ? { status: 503, json: { error: { message: "模拟断线", error_id: "connection" } } } : { json: state() }));
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await dialog.getByLabel("PDF 解析方式").selectOption("mineru_agent");
-  await dialog.getByRole("button", { name: "开始生成", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   const progress = page.getByRole("region", { name: "文档提取进度" });
   await expect(progress).toContainText("本地图片 OCR");
   await page.reload();
@@ -181,7 +181,7 @@ test("刷新保留并行进度、当前错误常驻及手动重试和本地选�
 test("解析方式复用表单外观，窄屏和亮暗主题保持对齐", async ({ page, request }, testInfo) => {
   await importPDF(page, request);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   const parser = dialog.getByLabel("PDF 解析方式");
   const ocr = dialog.getByLabel("OCR 模型");
   for (const width of [1280, 375]) {
@@ -192,7 +192,7 @@ test("解析方式复用表单外观，窄屏和亮暗主题保持对齐", async
       expect(Math.abs(parserBox.width - ocrBox.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(parserBox.x - ocrBox.x)).toBeLessThanOrEqual(1);
       expect(await parser.evaluate(node => {
-        const other = document.querySelector('label.note-style-selection select')!;
+        const other = document.querySelector('.document-parsing select[aria-label="OCR 模型"]')!;
         return ["font-size", "border-radius", "border-color", "background-color", "padding"].every(property =>
           getComputedStyle(node).getPropertyValue(property) === getComputedStyle(other).getPropertyValue(property));
       })).toBe(true);
@@ -211,20 +211,20 @@ test("MinerU配置读取失败不阻止本地提取，重读不重置手动选�
     : { json: { has_token: true } }));
   await importPDF(page, request);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog.getByRole("alert")).toContainText("模拟解析配置读取失败");
   await expect(dialog.getByLabel("PDF 解析方式")).toHaveValue("local");
-  await expect(dialog.getByRole("button", { name: "开始生成", exact: true })).toBeEnabled();
+  await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeEnabled();
   await expect(dialog.locator('option[value="mineru_vlm"]')).toHaveAttribute("disabled", "");
-  await dialog.getByLabel("笔记风格", { exact: false }).selectOption("concise");
+  await dialog.getByRole("radio", { name: "简洁笔记" }).check();
   failed = false;
   await dialog.getByRole("button", { name: "重新读取 MinerU 设置", exact: true }).click();
   await expect(dialog.locator('option[value="mineru_vlm"]')).not.toHaveAttribute("disabled");
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByLabel("PDF 解析方式")).toHaveValue("local");
-  await expect(dialog.getByLabel("笔记风格", { exact: false })).toHaveValue("concise");
+  await expect(dialog.getByRole("radio", { name: "简洁笔记" })).toBeChecked();
   const submitted = page.waitForResponse(response => response.url().endsWith("/extract") && response.request().method() === "POST");
-  await dialog.getByRole("button", { name: "开始生成", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   const response = await submitted;
   expect(response.status()).toBe(202);
   expect(response.request().postDataJSON()).toMatchObject({ parser: "local", note_style: "concise" });
@@ -357,12 +357,12 @@ for (const extension of ["ppt", "pptx"]) {
       await page.getByLabel("选择本地文件", { exact: true }).setInputFiles({ name: `云端选择.${extension}`, mimeType: "application/octet-stream", buffer: raw });
       await expect(page.getByRole("heading", { name: `云端选择.${extension}`, exact: true })).toBeVisible();
       await page.getByRole("button", { name: "开始处理", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
+      const dialog = page.getByRole("dialog", { name: "生成笔记" });
       const parser = dialog.getByLabel("PPT 解析方式", { exact: true });
       await expect(parser).toHaveValue(mode);
       await expect(parser.locator("option")).toHaveCount(3);
       await expect(dialog.getByLabel("OCR 模型", { exact: true })).toHaveCount(0);
-      const start = dialog.getByRole("button", { name: "开始生成", exact: true });
+      const start = dialog.getByRole("button", { name: "生成笔记", exact: true });
       await expect(start).toBeEnabled();
       await parser.selectOption("local");
       if (extension === "pptx") await expect(start).toBeDisabled();

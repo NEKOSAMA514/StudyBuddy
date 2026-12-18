@@ -229,6 +229,7 @@ class Pipeline:
             evidence = []
             clipped_lines = {}
             advance_stage("transcribing")
+            ocr_enabled = config.get("ocr_enabled", True)
             speech = self.read_subtitles(task_id, config, settings, folder, video.duration, warnings, activity)
             self.update(task_id, config=dict(config))
             self.checkpoint(task_id)
@@ -251,6 +252,8 @@ class Pipeline:
                         raise
                     except Exception as exc:
                         self.checkpoint(task_id)
+                        if not ocr_enabled:
+                            raise AppError("asr_failed", "语音识别失败，请重试或开启画面文字识别后重新生成。") from exc
                         reference = self.diagnostics.record("asr_failed", "语音识别失败，继续 OCR。", exc, task_id=task_id, stage=stage)
                         activity("preparing", message=reference["message"], level="warning", error=reference)
                         logger.warning("task=%s stage=transcribing failed; OCR continues", task_id)
@@ -259,7 +262,8 @@ class Pipeline:
                         warnings.append(f"{reference['message']}{log_message}重试时会再次尝试识别。")
             elif speech is None:
                 speech = []
-                warnings.append("视频没有音轨，本次仅依据抽样画面文字。")
+                if ocr_enabled:
+                    warnings.append("视频没有音轨，本次仅依据抽样画面文字。")
             bound = with_ocr_speech(config, speech)
             if bound != config:
                 config = bound
@@ -280,7 +284,8 @@ class Pipeline:
                             transcript_source=config.get("transcript_source"))
             self.checkpoint(task_id)
 
-            advance_stage("ocr")
+            if ocr_enabled:
+                advance_stage("ocr")
             failures = 0
             cache_hits = 0
             ocr_log = None
@@ -367,9 +372,11 @@ class Pipeline:
                 activity("cached", message=f"复用 {cache_hits} 张画面的文字识别结果")
             evidence.sort(key=lambda e: (e["start_seconds"], e["kind"]))
             if not evidence:
+                if not ocr_enabled:
+                    raise AppError("no_evidence", "没有可用的字幕或语音，请开启「识别画面文字（OCR）」后重新生成。")
                 raise AppError("no_evidence", "没有识别到有效语音或画面文字，不能生成有依据的总结。")
             kinds = {e["kind"] for e in evidence}
-            if kinds == {"speech"}:
+            if ocr_enabled and kinds == {"speech"}:
                 warnings.append("没有提取到有效画面文字，本次总结仅依据讲解文本。")
             elif kinds == {"frame"} and video.audio_codec:
                 warnings.append("本次总结仅依据抽样画面文字，不能代表未识别的语音内容。")

@@ -126,7 +126,7 @@ export type Video = {
   created_at: string;
   pinned?: boolean;
   note_title?: string | null;
-  media_info?: { container?: string | null; thumbnail?: string | null } | null;
+  media_info?: { source?: { platform?: string } | null; container?: string | null; thumbnail?: string | null } | null;
   latest_task?: Task | null;
 };
 export type Evidence = {
@@ -270,7 +270,7 @@ export type RecognitionModel = {
 export type RecognitionCatalog = { settings: RecognitionSelection; models: RecognitionModel[]; active_download: string | null };
 
 
-export type AnalysisSelection = Pick<RecognitionSelection, "asr_option" | "ocr_option"> & { llm_profile_id: string; note_style: NoteStyle };
+export type AnalysisSelection = Pick<RecognitionSelection, "asr_option" | "ocr_option"> & { ocr_enabled?: boolean; llm_profile_id: string; note_style: NoteStyle };
 export type DocumentImportSelection = {
   llm_profile_id: string; note_style: NoteStyle; ocr_option: string;
   parser?: "local" | "mineru_agent" | "mineru_vlm"; generate_notes?: boolean;

@@ -17,7 +17,7 @@ async function mockDownloads(page: Page) {
   const video = { id: "imported-video", filename: "链接下载测试视频-360P.webm", size_bytes: 1024, duration: 125, created_at: "2026-10-12T00:00:00Z", latest_task: null as any };
   const videos: typeof video[] = [];
   const downloadName = () => `链接下载测试视频-360P.${state.ext}`;
-  const metadata = () => ({ url: "https://www.bilibili.com/video/test", title: "链接下载测试视频", thumbnail: state.thumbnail, duration: 125,
+  const metadata = () => ({ url: "https://www.bilibili.com/video/test", title: "链接下载测试视频", source: { platform: "bilibili" }, thumbnail: state.thumbnail, duration: 125,
     qualities: state.heights, default_quality: state.defaultQuality,
     quality_options: state.heights.map(height => ({ height, ext: height === 360 ? state.ext : "mp4",
       filesize: height === 1080 ? null : height === 360 ? 25 * 1024 ** 2 : 10 * 1024 ** 2, approximate: height === 360 })) });
@@ -359,15 +359,24 @@ test("下载完成后选择设置，取消不导入，确认后进入对应笔�
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   state.done = true;
   await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "选择处理模型" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog).toBeVisible();
+  const source = dialog.getByRole("region", { name: "资料信息" });
+  await expect(source.locator("strong[title]")).toHaveText("链接下载测试视频");
+  await expect(source).toContainText("视频 · 02:05");
+  const thumbnail = source.locator(".image-cover img");
+  await expect(thumbnail).toHaveJSProperty("naturalWidth", 320);
+  const size = await thumbnail.boundingBox();
+  expect(size!.width).toBeGreaterThanOrEqual(112);
+  expect(size!.width / size!.height).toBeCloseTo(16 / 9, 1);
+  await expect(dialog.getByText("优先使用平台字幕")).toHaveCount(0);
   await expect(page).toHaveURL(/#summary$/);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   expect(state.posts.filter(path => path.endsWith("/import") || path.endsWith("/analyses"))).toEqual([]);
   await expect(page.getByRole("region", { name: "文件列表", exact: true }).getByRole("status")).toHaveText("0 份");
   await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
   await dialog.getByLabel("OCR 模型", { exact: true }).selectOption("rapidocr");
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page).toHaveURL(/#summary\/imported-video$/);
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "链接下载测试视频-360P.mp4", exact: true })).toBeVisible();
@@ -389,9 +398,9 @@ test("导入失败停留设置，重试相同错误也通知，不创建分析�
   state.done = true;
   state.failImport = true;
   await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "选择处理模型" });
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
   for (const count of [1, 2]) {
-    await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+    await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
     await expect.poll(() => page.evaluate(() => (window as any).downloadNotifications.length)).toBe(count);
     await expect(page.getByRole("alert")).toHaveCount(1);
     await expect(page.getByRole("alert")).toContainText("下载文件无法读取");
@@ -411,14 +420,14 @@ test("创建分析失败保留已导入文件，再次确认复用文件且可�
   state.done = true;
   state.failAnalysis = true;
   await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "选择处理模型" });
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "生成笔记" });
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("所选模型无法使用");
   await expect(page.getByRole("region", { name: "文件列表", exact: true }).getByRole("status")).toHaveText("1 份");
   await expect(page.getByRole("region", { name: "文件列表", exact: true })).toContainText("未生成笔记");
   await expect(dialog).toBeVisible();
   state.failAnalysis = false;
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page).toHaveURL(/#summary\/imported-video$/);
   expect(state.starts).toBe(1);
   expect(state.selections.length).toBe(2);
@@ -990,7 +999,7 @@ test("下载任务回执交接详情，列表及首次任务读取失败不丢�
   await page.route("**/api/v1/videos", route => failList ? route.fulfill({ status: 503, json: { error: { message: "列表暂不可用", error_id: "list" } } }) : route.fallback());
   await page.route("**/api/v1/tasks/imported-task", route => ++reads === 1
     ? route.fulfill({ status: 503, json: { error: { message: "任务暂不可用", error_id: "task" } } }) : route.fallback());
-  await page.getByRole("dialog", { name: "选择处理模型", exact: true }).getByRole("button", { name: "开始处理", exact: true }).click();
+  await page.getByRole("dialog", { name: "生成笔记", exact: true }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page).toHaveURL(/#summary\/imported-video$/);
   await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "链接下载测试视频-360P.mp4", exact: true })).toBeVisible();

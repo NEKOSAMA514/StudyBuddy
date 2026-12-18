@@ -143,6 +143,47 @@ def test_old_task_transcript_export_scopes_version_and_checks_video(client, app,
     assert client.get(f'/api/v1/videos/{video["id"]}/transcript', params={"task_id": task_id, "format": "exe"}).status_code == 422
 
 
+@pytest.mark.parametrize("style", ["detailed", "concise"])
+def test_skip_ocr_reuses_speech_but_not_frames(client, app, video_file, monkeypatch, style):
+    video, first, pipeline, recognizer = prepare(client, app, video_file)
+    with app.state.sessions.begin() as session:
+        session.get(Video, video["id"]).audio_codec = "aac"
+    monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda a, b, media_info=None: b.write_bytes(b"audio"))
+    pipeline.run(first)
+    assert recognizer.ocr_calls > 0
+    monkeypatch.setattr(pipeline, "read_video_lines", lambda *args: pytest.fail("不能读取画面缓存"))
+    url = f'/api/v1/videos/{video["id"]}'
+    options = {"ocr_enabled": False, "note_style": style, "ocr_option": "rapidocr"}
+    monkeypatch.setattr("app.recognition.local_models.runtime_ready", lambda name: name != "rapidocr")
+    monkeypatch.setattr("app.recognition.local_models.model_ready", lambda settings, name: name != "rapidocr")
+    preview = client.get(url + "/analysis-preview", params=options)
+    assert preview.status_code == 200, preview.text
+    speech = client.get(url + "/evidence", params={"task_id": first}).json()
+    assert preview.json()["character_count"] == sum(len(item["text"]) for item in speech if item["kind"] == "speech")
+    task_id = client.post(url + "/analyses", json=options).json()["task_id"]
+    assert task_id != first
+    assert stored_task_config(app, task_id)["ocr_enabled"] is False
+    pipeline.run(task_id)
+    task = client.get(f"/api/v1/tasks/{task_id}").json()
+    assert task["status"] == "succeeded", task
+    assert all(step["key"] != "ocr" for step in task["progress"]["steps"])
+    result = client.get(f"/api/v1/analyses/{task_id}").json()
+    assert result["basis"] == ["speech"]
+    assert not any("画面" in warning for warning in result["warnings"])
+    assert recognizer.asr_calls == 1
+
+
+def test_skip_ocr_without_speech_never_calls_model(client, app, video_file):
+    video = upload(client, video_file)
+    task_id = client.post(f'/api/v1/videos/{video["id"]}/analyses', json={"ocr_enabled": False}).json()["task_id"]
+    pipeline = Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics,
+                        FakeRecognizer, lambda _: pytest.fail("没有材料时不调用模型"))
+    pipeline.run(task_id)
+    error = client.get(f"/api/v1/tasks/{task_id}").json()["error"]
+    assert error["code"] == "no_evidence"
+    assert "OCR" in error["message"]
+
+
 def test_no_evidence_never_calls_model(client, app, video_file):
     _, task_id, pipeline, recognizer = prepare(client, app, video_file)
     recognizer.ocr = lambda path: ("", None)

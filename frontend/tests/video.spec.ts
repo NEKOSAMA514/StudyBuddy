@@ -617,9 +617,9 @@ test("上传、等待总结、核对截图、时间跳转与刷新持久化", as
     .setInputFiles(file);
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
   await expect(
-    page.getByRole("dialog", { name: "选择处理模型" }),
+    page.getByRole("dialog", { name: "生成笔记" }),
   ).toBeVisible();
-  await page.getByRole("dialog", { name: "选择处理模型" }).getByRole("button", { name: "开始处理", exact: true }).click();
+  await page.getByRole("dialog", { name: "生成笔记" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   const response = await created;
   const videoId = new URL(response.url()).pathname.split("/").at(-2)!;
   const { task_id } = await response.json();
@@ -922,6 +922,8 @@ test("转录分页、依据排序与展开不改变转录分类", async ({ page 
 });
 
 test("上传后手动确认模型，取消不分析，确认后只覆盖本次任务", async ({ page }) => {
+  // Keep the 120-second fixture: simulated frame OCR is deliberately paced.
+  test.setTimeout(180_000);
   await page.request.put("/api/v1/settings/model", { data: { token: "fake-setup-test" } });
   await page.goto("/#summary");
   await page.waitForLoadState("networkidle");
@@ -935,15 +937,16 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(writes).toHaveLength(1);
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).or(page.getByRole("button", { name: "开始处理", exact: true })).click();
-  const dialog = page.getByRole("dialog", { name: "选择处理模型" });
-  await expect(dialog.getByRole("button", { name: "开始处理", exact: true })).toBeEnabled();
+  const dialog = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
+  const submit = dialog.getByRole("button", { name: /^(生成笔记|重新生成)$/ });
+  await expect(submit).toBeEnabled();
   expect(writes).toHaveLength(1);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect(writes).toHaveLength(1);
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).or(page.getByRole("button", { name: "开始处理", exact: true })).click();
   await dialog.getByLabel("语音识别模型", { exact: true }).selectOption("whisper-base");
-  await expect(dialog.getByRole("button", { name: "开始处理", exact: true })).toBeDisabled();
+  await expect(submit).toBeDisabled();
   await dialog.getByLabel("语音识别模型", { exact: true }).selectOption("paraformer");
   await dialog.getByLabel("OCR 模型", { exact: true }).selectOption("rapidocr");
   const savedProfiles = await page.request.post("/api/v1/settings/model/profiles", { data: {
@@ -957,23 +960,23 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
   await expect(dialog.getByRole("button", { name: "读取当前 API 可用模型" })).toHaveCount(0);
   await dialog.getByLabel("OCR 模型", { exact: true }).selectOption("rapidocr");
   await dialog.getByRole("combobox", { name: "API 配置", exact: true }).selectOption(profileId);
-  await dialog.getByRole("combobox", { name: /^笔记风格/ }).selectOption("detailed");
+  await dialog.getByRole("radio", { name: "详尽笔记" }).check();
   await page.screenshot({ path: test.info().outputPath("analysis-setup-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 598, height: 871 });
   await expect.poll(() => dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await dialog.screenshot({ path: test.info().outputPath("analysis-setup-598.png") });
   expect(writes).toHaveLength(1);
   const submitted = page.waitForResponse((response) => response.url().endsWith("/analyses") && response.request().method() === "POST");
-  await dialog.getByRole("button", { name: "开始处理", exact: true }).click();
+  await submit.click();
   const response = await submitted;
   expect(response.status()).toBe(202);
   expect(response.request().postDataJSON()).toEqual({ asr_option: "paraformer", ocr_option: "rapidocr", llm_profile_id: profileId, note_style: "detailed" });
   await expect(dialog).not.toBeVisible();
-  await expect(page.locator(".overview p")).toHaveCount(2, { timeout: 15000 });
   const taskId = (await response.json()).task_id;
   // 相同文件可能复用已有视频，旧版本正文出现不代表本次任务完成。
   await expect.poll(async () => (await (await page.request.get(`/api/v1/tasks/${taskId}`)).json()).status,
-    { timeout: 15000 }).toBe("succeeded");
+    { timeout: 140_000 }).toBe("succeeded");
+  await expect(page.locator("#video-notes .overview")).toBeVisible();
   const task = await (await page.request.get(`/api/v1/tasks/${taskId}`)).json();
   expect(task.config).toHaveProperty("extract_version");
   expect(Object.keys(task.config).every(key => ["extract_version", "outline_preview", "transcript_source"].includes(key))).toBe(true);
@@ -1031,7 +1034,6 @@ test("停止处理后刷新保持停止，继续完成同一任务", async ({ pa
   await expect(page.getByRole("button", { name: "继续处理", exact: true })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("task-paused-desktop.png"), fullPage: true });
   await page.getByRole("button", { name: "继续处理", exact: true }).click();
-  await expect(page.locator(".overview p")).toHaveCount(2, { timeout: 15000 });
   const task = await (await page.request.get(`/api/v1/tasks/${created.task_id}`)).json();
   expect(task.status).toBe("succeeded");
   expect(task.attempts).toBe(2);

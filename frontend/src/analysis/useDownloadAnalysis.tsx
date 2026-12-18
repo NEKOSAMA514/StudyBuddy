@@ -1,3 +1,4 @@
+import type { SetupSource } from "../settings/GenerationSource";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -23,7 +24,7 @@ export function useDownloadAnalysis({
   onBusyChange: (busy: boolean) => void;
   navigationKey: string;
 }) {
-  const [source, setSource] = useState<{ id: string; filename: string } | null>(
+  const [source, setSource] = useState<SetupSource | null>(
     null,
   );
   const [busy, setBusy] = useState(false);
@@ -63,10 +64,10 @@ export function useDownloadAnalysis({
   }
   return {
     busy,
-    open: (id: string, filename: string) => setSource({ id, filename }),
+    open: (source: SetupSource) => setSource(source),
     dialog: source && (
       <AnalysisSetupDialog
-        filename={source.filename}
+        source={source}
         busy={busy || blocked}
         onStart={start}
         onClose={() => setSource(null)}

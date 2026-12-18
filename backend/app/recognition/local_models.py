@@ -29,6 +29,7 @@ class AnalysisInput(RecognitionInput):
     language: Literal["zh", "en", "auto"] | None = None
     asr_option: str | None = Field(default=None, max_length=60)
     ocr_option: str | None = Field(default=None, max_length=60)
+    ocr_enabled: bool = True
     model: str | None = Field(default=None, min_length=1, max_length=200)
     llm_profile_id: str | None = Field(default=None, min_length=1, max_length=64)
     note_style: Literal["concise", "detailed"] | None = None
@@ -45,15 +46,17 @@ def analysis_candidate(settings, value):
     if value.asr_option is not None or value.ocr_option is not None or value.language is not None:
         recognition = RecognitionInput(asr_option=value.asr_option or option_for(settings), ocr_option=value.ocr_option or settings.ocr_engine,
                                        language=value.language or settings.asr_language)
-        settings = recognition_candidate(settings, recognition)
+        settings = recognition_candidate(settings, recognition, ocr_enabled=value.ocr_enabled)
     if value.llm_profile_id is not None:
         from ..settings.model_profiles import find, for_profile
         settings = for_profile(settings, find(settings, value.llm_profile_id))
     return replace(settings, llm_model=value.model or settings.llm_model, note_style=value.note_style or settings.note_style)
 
 
-def recognition_candidate(settings, value):
+def recognition_candidate(settings, value, *, ocr_enabled=True):
     for identifier, kind in [(value.asr_option, "asr"), (value.ocr_option, "ocr")]:
+        if kind == "ocr" and not ocr_enabled:
+            continue
         spec = MODELS.get(identifier)
         if not spec or spec["kind"] != kind:
             raise AppError("unknown_model", "请选择列表中的识别模型。")
@@ -65,7 +68,7 @@ def recognition_candidate(settings, value):
         raise AppError("language_unsupported", "当前 Paraformer 权重面向中文，英文请选 Whisper 等模型。")
     spec = MODELS[value.asr_option]
     return replace(settings, asr_engine=spec["engine"], asr_model=spec["model"],
-                   asr_language=value.language, ocr_engine=value.ocr_option)
+                   asr_language=value.language, ocr_engine=value.ocr_option if ocr_enabled else settings.ocr_engine)
 
 
 def recognition_settings(settings):

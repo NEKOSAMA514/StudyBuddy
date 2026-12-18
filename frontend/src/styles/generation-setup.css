@@ -1,0 +1,121 @@
+/* 仅生成确认页使用，不改变全局设置、文档弹窗或思维导图。 */
+.settings-dialog.generation-setup {
+  --focus: var(--primary);
+  --setup-gutter: clamp(16px, 4vw, 28px);
+  width: min(626px, calc(100% - 20px));
+  max-width: none;
+  max-height: min(90dvh, calc(100dvh - 20px));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 20px;
+}
+.generation-setup[open], .generation-form {
+  display: flex;
+  flex-direction: column;
+}
+.generation-head, .generation-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-inline: var(--setup-gutter);
+}
+.generation-head {
+  justify-content: space-between;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(105deg, var(--surface), var(--primary-soft) 160%);
+}
+.generation-head h1 { margin: 0; font-size: clamp(22px, 3vw, 28px); line-height: 1.3; }
+.generation-head .dialog-close { position: static; flex: none; }
+.generation-form, .generation-body { min-height: 0; min-width: 0; }
+.generation-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px var(--setup-gutter);
+  scrollbar-width: thin;
+}
+.generation-source { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.generation-section { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.generation-section h2, .generation-section.settings-card > label.note-style-selection {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.generation-section .api-profile-selection { margin: 0; }
+.generation-section select { max-width: 100%; min-width: 0; }
+.generation-section.settings-card select { margin-top: 4px; padding: 8px 10px; }
+.generation-section.settings-card > label:not(.note-style-selection) { margin: 9px 0 0; }
+.generation-section small { display: block; font-weight: 400; line-height: 1.5; }
+.generation-section .setting-check { margin: 10px 0; }
+.generation-section .video-analysis-preview p { margin: 6px 0 0; }
+.generation-actions {
+  padding-block: 12px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  justify-content: flex-end;
+}
+.generation-actions .text-button { margin-right: auto; color: var(--primary); font-size: 13px; }
+.generation-actions button { min-height: 38px; }
+@media (max-width: 600px) {
+  .settings-dialog.generation-setup { max-height: calc(100dvh - 20px); border-radius: 16px; }
+  .generation-head { padding-block: 12px; }
+  .generation-actions { gap: 6px; }
+}
+
+.generation-art { width: clamp(58px, 11vw, 84px); height: 58px; flex: none; }
+.generation-head { justify-content: flex-start; }
+.generation-head .dialog-close { margin-left: auto; }
+.generation-source { display: flex; gap: 13px; align-items: center; }
+.generation-source .file-cover { width: 60px; height: 54px; border-radius: 4px 7px 7px 4px; }
+.generation-source[data-kind="video"] .file-cover { width: clamp(88px, 22vw, 128px); height: auto; aspect-ratio: 16 / 9; }
+.generation-source > div { min-width: 0; line-height: 1.5; }
+.generation-source:not([data-kind="video"]) .file-cover strong { font-size: 10px; }
+.generation-source small { display: block; margin-top: 4px; font-size: 12px; font-weight: 400; color: var(--text-secondary); }
+
+.generation-styles { min-width: 0; margin: 0; padding: 0; border: 0; }
+.generation-styles legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 9px; }
+.generation-styles > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+.generation-styles label { display: flex; align-items: center; position: relative; gap: 8px; cursor: pointer; border: 1px solid var(--border); border-radius: 11px; padding: 11px; }
+.generation-styles label:has(:checked) { background: var(--primary-soft); border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.generation-styles label:has(:focus-visible) { outline: 2px solid var(--primary); outline-offset: 2px; }
+.generation-styles input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.generation-styles svg, .selection-mark { color: var(--primary); flex: none; }
+.generation-styles small { color: var(--text-secondary); font-size: 12px; }
+.selection-mark { margin-left: auto; width: 16px; height: 16px; border: 1px solid var(--border); border-radius: 50%; text-align: center; font: bold 12px/15px sans-serif; }
+.generation-styles label:has(:checked) .selection-mark { background: var(--primary); color: var(--surface); }
+@media (max-width: 420px) { .generation-styles > div { grid-template-columns: 1fr; } }
+
+.recognition-field { position: relative; margin-top: 10px; }
+.recognition-row {
+  min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 252px;
+  align-items: center; gap: 8px; padding-inline-end: 34px;
+}
+.recognition-row > span { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; line-height: 1.5; }
+.recognition-row svg { flex: none; color: var(--primary); }
+.generation-section.settings-card .recognition-row select { width: 100%; margin: 0; }
+@media (max-width: 500px) {
+  .recognition-row { grid-template-columns: minmax(0, 1fr); gap: 5px; padding-inline-end: 0; }
+  .recognition-row > span { padding-inline-end: 32px; min-height: 32px; }
+}
+.setup-info-button { width: 28px; min-height: 32px; border: 0; color: var(--primary); background: transparent; padding: 0; }
+.recognition-field .setup-info-button { position: absolute; right: 0; top: 0; }
+.setup-info-panel { margin-top: 5px; background: var(--surface-muted); border-radius: 8px; padding: 7px 10px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.generation-section.settings-card > label.generation-toggle { margin: 16px 0 0; font-size: 14px; line-height: 1.5; display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.generation-toggle input { margin: 0; order: 1; appearance: none; flex: none; width: 38px; height: 22px; border-radius: 20px; background: var(--control-border); position: relative; cursor: pointer; }
+.generation-toggle input::before { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); }
+.generation-toggle input:checked { background: var(--primary); }
+.generation-toggle input:checked::before { left: 19px; }
+
+.generation-model select { width: 100%; font-weight: 600; }
+.video-analysis-preview > small { color: var(--text-secondary); overflow-wrap: anywhere; }
+.generation-model .notice .text-button { margin-left: 5px; color: var(--primary); text-decoration: underline; }
+.setup-estimate { position: relative; font-size: 13px; line-height: 32px; color: var(--text-secondary); }
+.setup-estimate > .setup-info { display: inline; }
+.setup-estimate .setup-info-panel { line-height: 1.5; }
+
+.document-parsing .parser-row { display: grid; grid-template-columns: minmax(80px,1fr) minmax(0,1.6fr); align-items: center; gap: 8px; }
+.document-parsing .parser-row select { width: 100%; }
+.document-parsing small, .document-parsing .muted { font-size: 12px; color: var(--text-secondary); margin: 4px 0; }
+@media (max-width: 420px) { .document-parsing .parser-row { grid-template-columns: 1fr; gap: 2px; } }
