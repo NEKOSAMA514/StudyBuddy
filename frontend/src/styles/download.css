@@ -13,8 +13,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
-  margin-top: 8px;
-  font-size: 13px;
+  min-height: 36px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
@@ -32,7 +32,8 @@
   font-size: 13px;
 }
 
-.video-download .bilibili-session button {
+.video-download .bilibili-session button,
+.video-download .bilibili-parse-mode button {
   padding: 4px 0;
   border: 0;
   background: transparent;
@@ -56,8 +57,7 @@
   color: var(--text-secondary, #888);
 }
 
-.video-link-controls,
-.video-quality-controls {
+.video-link-controls {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -72,7 +72,19 @@
   border-radius: 9px;
 }
 
+.bilibili-online::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
 .video-quality-controls select {
+  min-width: 0;
+  max-width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--control-border);
   border-radius: 9px;
@@ -82,84 +94,161 @@
   font-size: 13px;
 }
 
-.video-download button {
+.video-download button,
+.download-result button {
   margin: 0;
   font-size: 13px;
   padding: 10px 14px;
   white-space: nowrap;
 }
 
+.download-result {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  min-width: 0;
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
 .video-link-preview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  flex: 1 1 430px;
+  min-width: 0;
+  gap: 12px;
 }
 
-.video-link-preview:not(:has(img:not([hidden]))) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.video-link-preview img {
-  display: block;
-  max-width: 640px;
-  margin: 0 auto;
-  width: 100%;
+.video-link-preview > .file-cover {
+  flex: none;
+  width: clamp(248px, 23vw, 340px);
   aspect-ratio: 16 / 9;
-  object-fit: cover;
+  object-fit: contain;
+  background: var(--surface-muted);
   border-radius: 10px;
 }
 
+.video-link-preview > .file-cover { height: auto; }
+.video-link-preview > .compact-video-cover {
+  width: clamp(160px, 16vw, 200px);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  border: 0;
+}
+.compact-video-cover::after { content: none; }
+.compact-video-cover svg { width: 25px; height: 25px; }
+.bv-label { white-space: nowrap; }
+.video-link-preview .image-cover img { object-fit: contain; }
+.video-download-actions :is(.primary,.secondary) { min-height: 38px; }
+.copy-feedback { color: var(--success); font-size: 13px; }
+.video-link-preview > div { flex: 1; min-width: 0; }
 .video-link-preview h3 {
-  margin: 0;
-  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.4;
+  margin: 0;
 }
 
-.video-link-preview p,
-.video-download-status small {
-  font-size: 15px;
-  color: var(--text, #000000);
+.video-link-preview p, .download-options p, .video-download-status small {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin: 3px 0 0;
 }
 
-.video-download-retry {
-  padding-top: 16px;
-}
-
-.video-quality-controls {
+.download-options, .video-quality-controls, .video-download-actions, .video-download-status {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-}
-
-.video-quality-controls select {
+  gap: 8px;
+  min-width: 0;
   max-width: 100%;
 }
 
-.video-download-actions {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 
 .video-download-status {
-  display: grid;
-  gap: 10px;
-  margin-top: 20px;
+  order: 3;
+  flex-basis: 100%;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  gap: 8px 16px;
 }
 
-.video-download-status progress {
-  width: 100%;
-}
+.video-download-status strong { font-size: 14px; }
+.video-download-status progress { flex: 1; min-width: 0; accent-color: var(--accent); }
+.video-download-retry, .video-parse-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
-.video-download-status button {
-  justify-self: start;
+.video-task-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; }
+.video-task-badge[data-tone="success"] { color: var(--success); }
+.video-task-badge[data-tone="info"] { color: var(--info); }
+.video-task-badge[data-tone="danger"] { color: var(--danger); }
+.video-task-badge[data-tone="warning"] { color: var(--warning); }
+.video-task-badge svg { width: 15px; height: 15px; stroke-width: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  .video-task-badge [data-icon="spinner"] { animation: video-task-spin 1s linear infinite; }
 }
-
-@media (max-width: 1000px) {
-  .video-link-preview {
-    grid-template-columns: minmax(0, 1fr);
+@keyframes video-task-spin { to { transform: rotate(360deg); } }
+.download-result .download-dismiss, .download-result .download-more {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.download-result .download-dismiss { margin-left: auto; }
+.download-dismiss svg { width: 16px; height: 16px; }
+.download-result .download-more { font-size: 19px; font-weight: 700; anchor-name: --download-more; }
+.download-result :is(.download-more,.download-dismiss):hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.download-menu {
+  margin: auto;
+  width: max-content;
+  color: var(--text);
+}
+@supports (top: anchor(bottom)) {
+  .download-menu {
+    position-anchor: --download-more;
+    inset: auto;
+    margin: 4px 0;
+    top: anchor(bottom);
+    right: anchor(right);
+    position-try-fallbacks: flip-block, flip-inline;
   }
+}
+.download-options select { max-width: min(100%, 300px); }
 
-  .video-link-preview img {
-    max-width: 260px;
+@media (max-width: 640px) {
+  .download-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 12px;
   }
+  .video-link-preview { display: contents; }
+  .video-link-preview > .file-cover { grid-column: 1 / -1; width: 100%; }
+  .video-link-preview > .compact-video-cover { width: clamp(88px, 26vw, 124px); grid-column: auto; }
+  .video-link-preview:has(.compact-video-cover) { display: flex; grid-column: 1; }
+  .video-link-preview > div { grid-column: 1; }
+  .download-result .download-dismiss { grid-column: 2; order: 0; }
+  .download-options, .video-download-actions, .video-download-status, .video-download-retry {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+  /* 进度条和数值都避开固定在右下角的回顶按钮，包括滚动途中。 */
+  .video-download-status:has(progress) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; padding-inline-end: 64px; }
+  .video-download-status:has(progress) small { grid-column: 2; grid-row: 1; margin: 0; }
+  .video-download-status progress { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+  .download-options select { max-width: 100%; }
 }

@@ -6,12 +6,17 @@ import { VideoDownload } from "./VideoDownload";
 
 import { Home } from "./Home";
 import { Icon } from "./Icon";
-import type { Navigate } from "./navigation";
-import type { LibraryFile } from "./types";
+import type { Navigate, VideoView } from "./navigation";
+import { formatSize } from "./util/formatSize";
+import { FileCover } from "./files/FileCover";
+import { inProgress } from "./files/fileStatus";
+import { VideoTaskActions, VideoTaskCard, VideoTaskPreview } from "./files/VideoTaskCard";
+import { videoDuration } from "./util/time";
+import type { LibraryFile, Video } from "./types";
 
 // 展示上传入口、排序后的文件和读取恢复状态，写操作由共用文件 Hook 执行。
 export function FileLibrary({ home, navigate, files, busy, loading, loadError, retryRead, uploadPercent, maxUploadBytes, maxDurationSeconds, maxDocumentBytes, extensions,
-  onUpload, onOpen, onAction, onGenerateNotes }: {
+  uploaded, onDismissUpload, onGenerateUpload, onUpload, onOpen, onAction, onGenerateNotes }: {
   home: boolean;
   navigate: Navigate;
   files: LibraryFile[];
@@ -24,14 +29,20 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
   maxDurationSeconds: number;
   maxDocumentBytes: number;
   extensions: string[];
+  uploaded?: Video;
+  onDismissUpload: () => void;
+  onGenerateUpload: (video: Video) => void;
   onUpload: (files: FileList | null) => void;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, view?: VideoView) => void;
   onAction: (id: string, action: FileAction) => void;
   onGenerateNotes: (source: SetupSource) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const latest = uploaded?.latest_task?.status;
+  const active = !!uploaded && inProgress(uploaded);
+  const completed = latest === "succeeded";
   const intake = <div className="note-intake">
       <section className={`file-upload ${dragging ? "dragging" : ""}`} aria-label="文件上传"
         onDragEnter={event => {
@@ -69,6 +80,18 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
         {uploadPercent !== null && <progress aria-label="文件上传进度" max={100} value={uploadPercent} />}
       </section>
       <VideoDownload onGenerateNotes={onGenerateNotes} disabled={busy} />
+      {uploaded && <VideoTaskCard label="本地视频上传结果" onDismiss={onDismissUpload} locked={busy}>
+        <VideoTaskPreview title={uploaded.filename} cover={<FileCover compactVideo file={uploaded} />}
+          meta={["本地视频", videoDuration(uploaded.duration), uploaded.media_info?.container?.toUpperCase(), formatSize(uploaded.size_bytes)].filter(Boolean).join(" · ")} />
+        <VideoTaskActions status={latest ?? "uploaded"} disabled={busy} primaryLabel={active ? "查看进度" : completed ? "打开笔记" : latest ? "重新生成" : "生成笔记"}
+          generate={() => active ? onOpen(uploaded.id, "details") : completed ? onOpen(uploaded.id) : onGenerateUpload(uploaded)}>
+          {completed && <button type="button" className="secondary" disabled={busy} onClick={() => onGenerateUpload(uploaded)}>重新生成</button>}
+          {latest && !active && !completed && <>
+            <button type="button" className="secondary" disabled={busy} onClick={() => onOpen(uploaded.id, "details")}>查看详情</button>
+            {uploaded.saved_note_id && <button type="button" className="secondary" disabled={busy} onClick={() => onOpen(uploaded.id, "saved")}>打开已有笔记</button>}
+          </>}
+        </VideoTaskActions>
+      </VideoTaskCard>}
     </div>;
   const readError = loadError && <p className="notice" role="alert">文件列表读取失败，请重新读取。<button className="secondary" disabled={loading} onClick={retryRead}>重新读取</button></p>;
   return (

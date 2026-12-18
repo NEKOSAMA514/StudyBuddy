@@ -1,5 +1,6 @@
 import { taskResponse } from "./support/taskContract";
 import { test, expect } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
@@ -604,7 +605,10 @@ test("页面异常生成本机日志并显示位置，服务离线时不声称�
 
 test("上传、等待总结、核对截图、时间跳转与刷新持久化", async ({ page }) => {
   await page.request.put("/api/v1/settings/model", { data: { token: "fake-upload-flow" } });
-  const file = { name: "upload-flow.mp4", mimeType: "video/mp4", buffer: Buffer.concat([readFileSync(samplePath), Buffer.from(`upload-flow-${Date.now()}`)]) };
+  // 保留非零时间的画面证据，不必等两分钟样本逐帧完成模拟 OCR。
+  const shortVideo = test.info().outputPath("short-upload.mp4");
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-i", samplePath, "-t", "15", "-c", "copy", shortVideo]);
+  const file = { name: "upload-flow.mp4", mimeType: "video/mp4", buffer: Buffer.concat([readFileSync(shortVideo), Buffer.from(`upload-flow-${Date.now()}`)]) };
   await page.goto("/#summary");
   await page.waitForLoadState("networkidle");
   const created = page.waitForResponse(
@@ -615,7 +619,7 @@ test("上传、等待总结、核对截图、时间跳转与刷新持久化", as
   await page
     .getByLabel("选择本地文件")
     .setInputFiles(file);
-  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(
     page.getByRole("dialog", { name: "生成笔记" }),
   ).toBeVisible();
@@ -634,6 +638,9 @@ test("上传、等待总结、核对截图、时间跳转与刷新持久化", as
   await expect(page.locator(".overview h3")).toHaveText("TCP 慢启动与拥塞窗口增长");
   await expect(page.getByRole("list", { name: "关键标签" }).getByRole("listitem")).toHaveText(["#TCP", "#慢启动", "#拥塞窗口"]);
   await expect(page.getByRole("heading", { name: "先看整体", exact: true })).toHaveCount(0);
+  // 阅读页默认收起处理细节，用户可主动查看原转录与完成步骤。
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await page.getByRole("button", { name: "回到生成", exact: true }).click();
   await expect(page.getByRole("heading", { name: "原始转录" })).toBeVisible();
   await expect(page.locator(".summary-panel .warning")).toHaveCount(0);
   await expect(page.locator(".summary-footnote")).toHaveCount(0);
@@ -657,7 +664,11 @@ test("上传、等待总结、核对截图、时间跳转与刷新持久化", as
   const frame = evidence.find((item: { kind: string; start_seconds: number }) => item.kind === "frame" && item.start_seconds > 0);
   expect(frame).toBeTruthy();
   const timestamp = `${Math.floor(frame.start_seconds / 60).toString().padStart(2, "0")}:${Math.floor(frame.start_seconds % 60).toString().padStart(2, "0")}`;
-  await citation.getByRole("button", { name: `${timestamp} ↗`, exact: true }).click();
+  await page.getByRole("button", { name: "关闭资料面板", exact: true }).click();
+  await page.getByRole("tab", { name: /图像识别/ }).click();
+  const entry = page.locator(`.evidence-item[data-start="${frame.start_seconds}"]`);
+  await entry.locator("summary").click();
+  await entry.getByRole("button", { name: `定位 ${timestamp} ↗`, exact: true }).click();
   await expect(page.getByText(`已定位至 ${timestamp}`)).toBeVisible();
   await expect
     .poll(() =>
@@ -671,6 +682,7 @@ test("上传、等待总结、核对截图、时间跳转与刷新持久化", as
   await page.locator(".detail-back").click();
   await page.getByLabel("选择本地文件").setInputFiles(file);
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "打开笔记", exact: true }).click();
   await expect(page.locator(".overview p")).toHaveCount(2);
   await expect(page.getByRole("region", { name: "文件上传" })).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -933,10 +945,11 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
     if (request.method() === "POST" && (request.url().endsWith("/videos") || request.url().endsWith("/analyses"))) writes.push(request.url());
   });
   await page.getByLabel("选择本地文件").setInputFiles(samplePath);
-  await expect(page).toHaveURL(/#summary\/[^/]+$/);
+  await expect(page.getByRole("region", { name: "本地视频上传结果" })).toBeVisible();
+  await expect(page).toHaveURL(/#summary$/);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(writes).toHaveLength(1);
-  await page.getByRole("button", { name: "重新生成笔记", exact: true }).or(page.getByRole("button", { name: "开始处理", exact: true })).click();
+  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
   const submit = dialog.getByRole("button", { name: /^(生成笔记|重新生成)$/ });
   await expect(submit).toBeEnabled();
@@ -944,7 +957,7 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect(writes).toHaveLength(1);
-  await page.getByRole("button", { name: "重新生成笔记", exact: true }).or(page.getByRole("button", { name: "开始处理", exact: true })).click();
+  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await dialog.getByLabel("语音识别模型", { exact: true }).selectOption("whisper-base");
   await expect(submit).toBeDisabled();
   await dialog.getByLabel("语音识别模型", { exact: true }).selectOption("paraformer");
@@ -954,7 +967,7 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
   } });
   const profileId = (await savedProfiles.json()).profiles.at(-1).id;
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
-  await page.getByRole("button", { name: "重新生成笔记", exact: true }).or(page.getByRole("button", { name: "开始处理", exact: true })).click();
+  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(dialog.getByLabel("视频语音语言", { exact: true })).toHaveCount(0);
   await expect(dialog.getByLabel("总结大模型", { exact: true })).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "读取当前 API 可用模型" })).toHaveCount(0);

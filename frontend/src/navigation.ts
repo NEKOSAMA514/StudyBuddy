@@ -16,8 +16,9 @@ export function noteLocationLink(fileId: string, target: NoteTarget) {
     ...(target.chapterId ? { chapter: target.chapterId } : {}),
     ...(target.headingIndex ? { heading: String(target.headingIndex) } : {}), ...centerParams(target.returnTo) });
 }
-type PageRoute = { mode: Mode; fileId?: string; query?: string; page?: number; view?: "search" | "marks"; target?: NoteTarget };
-export type Navigate = (mode: Mode, fileId?: string) => void;
+export type VideoView = "details" | "saved";
+type PageRoute = { mode: Mode; videoView?: VideoView; fileId?: string; query?: string; page?: number; view?: "search" | "marks"; target?: NoteTarget };
+export type Navigate = (mode: Mode, fileId?: string, videoView?: VideoView) => void;
 
 // 解析历史兼容的哈希路由，并为缺失或非法的分页和定位参数设置默认值。
 export function readRoute(hash: string): PageRoute {
@@ -29,7 +30,7 @@ export function readRoute(hash: string): PageRoute {
   const view = params.get("view") === "marks" ? "marks" : "search";
   if (path === "#notes") return { mode: "notes", query: params.get("q") || "", page: Number.isSafeInteger(page) && page > 0 ? page : 1, view };
   return summary
-    ? { mode: "summary", fileId: summary[1], target: params.get("task") ? {
+    ? { mode: "summary", fileId: summary[1], videoView: params.get("video") === "details" ? "details" : params.get("video") === "saved" ? "saved" : undefined, target: params.get("task") ? {
         taskId: params.get("task")!, chapterId: params.get("chapter") || undefined,
         headingIndex: Number.isSafeInteger(heading) && heading > 0 ? heading : undefined,
         returnTo: { query: params.get("q") || "", page: Number.isSafeInteger(page) && page > 0 ? page : 1, view },
@@ -41,7 +42,7 @@ function routeHash(route: PageRoute) {
   if (route.target) return noteLocationLink(route.fileId!, route.target);
   return route.mode === "home"
     ? ""
-    : route.mode + (route.fileId ? "/" + route.fileId : "");
+    : route.mode + (route.fileId ? "/" + route.fileId : "") + (route.videoView ? "?video=" + route.videoView : "");
 }
 
 // 设置作为覆盖层保留底下页面，关闭后恢复原资料和笔记定位参数。
@@ -58,8 +59,8 @@ export function usePageRoute() {
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  const navigate: Navigate = useCallback((mode, fileId) => {
-    const next = { mode, fileId };
+  const navigate: Navigate = useCallback((mode, fileId, videoView) => {
+    const next = { mode, fileId, videoView };
     setRoute(next);
     setSettingsOpen(false);
     location.hash = routeHash(next);

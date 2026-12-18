@@ -24,6 +24,9 @@ for (const extension of ["mp4", "webm", "mkv"]) {
     const input = page.getByLabel("选择本地文件", { exact: true });
     await expect(input).toHaveAttribute("accept", /\.webm.*\.mkv.*\.avi/);
     await input.setInputFiles({ name: `多格式.${extension}`, mimeType: "application/octet-stream", buffer });
+    await expect(page.getByRole("region", { name: "本地视频上传结果" })).toContainText(extension.toUpperCase());
+    await expect(page).toHaveURL(/#summary$/);
+    await page.getByRole("region", { name: "文件列表" }).getByRole("button", { name: `多格式.${extension}`, exact: true }).click();
     await expect(page).toHaveURL(/#summary\/[^/]+$/);
     await expect(page.locator("video")).toHaveAttribute("src", extension === "mkv" ? /\/playback\/content$/ : /\/content$/, { timeout: 20000 });
     await expect.poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
@@ -34,7 +37,7 @@ for (const extension of ["mp4", "webm", "mkv"]) {
     await expect.poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThanOrEqual(1);
     await page.locator(".detail-back").click();
     const row = page.locator(".file-list tr").filter({ hasText: `多格式.${extension}` });
-    await expect(row.getByText(`视频 · ${extension.toUpperCase()}`, { exact: true })).toBeVisible();
+    await expect(row.locator(".file-info")).toContainText(`${extension.toUpperCase()} ·`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }

@@ -31,7 +31,7 @@ def add_note_titles(session, kind, files):
         return
     model, file_key, date = _version_fields(kind)
     result = model.result
-    query = (select(file_key.label("file_id"),
+    query = (select(file_key.label("file_id"), model.id.label("note_id"),
                     case((func.json_type(result, "$.title") == "text", result["title"].as_string())).label("title"),
                     func.json_array_length(result, "$.chapters").label("chapters"),
                     func.coalesce(result["complete"].as_boolean(), kind == "video").label("complete"),
@@ -42,6 +42,8 @@ def add_note_titles(session, kind, files):
     for row in session.execute(query).mappings():
         if row["file_id"] in pending and is_complete_note(kind, row):
             item = pending.pop(row["file_id"])
+            if kind == "video":
+                item["saved_note_id"] = row["note_id"]
             title = (row["title"] or "").strip()
             if title:
                 item["note_title"] = title

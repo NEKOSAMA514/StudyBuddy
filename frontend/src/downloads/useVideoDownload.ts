@@ -39,17 +39,34 @@ function storedTask(value?: string | null): string | null {
   return null;
 }
 
+// Download creation belongs to the tab. Leaving the view stops its polls, not its receipt.
+let pendingStart: AbortController | null = null;
+const startListeners = new Set<(task?: DownloadTask) => void>();
+
+function resetTrackedTask() {
+  pendingStart?.abort();
+  pendingStart = null;
+  storedTask(null);
+}
+
+export function forgetDownloadedTask(id: string) {
+  if (storedTask() === id) storedTask(null);
+}
+
 // 管理链接解析、分 P、登录衔接和下载恢复，展示组件只转交操作。
 export function useVideoDownload() {
   const [url, setUrl] = useState("");
   const [metadata, setMetadata] = useState<Metadata | null>(null);
   const [quality, setQuality] = useState<number | "">("");
   const [selectedPart, setSelectedPart] = useState(1);
+  const [parseError, setParseError] = useState("");
+  const previousPart = useRef<{ metadata: Metadata; quality: number | "" } | null>(null);
   const [metadataReady, setMetadataReady] = useState(false);
   const [bilibiliMode, setBilibiliMode] = useState<BilibiliMode>("auto");
   const [bilibiliSession, setBilibiliSession] = useState<BilibiliSession | null>(null);
   const [loginIntent, setLoginIntent] = useState<{ url?: string; immediate: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [parsing, setParsing] = useState(false);
   const [openingFolder, setOpeningFolder] = useState(false);
   const [task, setTask] = useState<DownloadTask | null>(null);
   const [pollingError, setPollingError] = useState(false);
@@ -65,7 +82,23 @@ export function useVideoDownload() {
   const pendingPart = !metadataReady ? metadata?.parts?.find(part => part.page === selectedPart) : undefined;
   const displayedDuration = pendingPart?.duration ?? metadata?.duration;
 
-  useEffect(() => () => { parseController.current?.abort(); }, []);
+  useEffect(() => {
+    function onStartSettled(result?: DownloadTask) {
+      setBusy(false);
+      if (!result) return;
+      freshTask.current = result.id;
+      setTask(result);
+      setIdentifier(result.id);
+    }
+    startListeners.add(onStartSettled);
+    // The receipt may have arrived between this view's first render and subscription.
+    setIdentifier(storedTask());
+    setBusy(pendingStart !== null);
+    return () => {
+      startListeners.delete(onStartSettled);
+      parseController.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     // 已确认的会话变更先取消旧查询，避免迟到结果恢复已退出的状态。
@@ -119,10 +152,12 @@ export function useVideoDownload() {
   // 更换链接或分 P 时取消旧解析，重新确认画质后才允许下载。
   async function loadMetadata(nextUrl: string, mode: BilibiliMode) {
     setBilibiliMode(mode);
+    setParseError("");
     parseController.current?.abort();
     const controller = new AbortController();
     parseController.current = controller;
     setBusy(true);
+    setParsing(true);
     setMetadataReady(false);
     setQuality("");
     try {
@@ -131,19 +166,24 @@ export function useVideoDownload() {
         body: JSON.stringify({ url: nextUrl, ...bilibiliRequest(nextUrl, mode) }), signal: controller.signal,
       });
       if (controller.signal.aborted) return;
+      previousPart.current = null;
       setMetadata(result);
       setMetadataReady(true);
       setUrl(result.url);
       setSelectedPart(result.selected_part ?? 1);
       setQuality(result.default_quality ?? "");
-    } catch { /* requestJSON 已通过统一通知展示错误，取消请求不提示。 */ }
-    finally { if (!controller.signal.aborted) setBusy(false); }
+    } catch (error) {
+      if (!controller.signal.aborted) setParseError(error instanceof ReportedError ? error.reference?.message || "解析失败，请重试。" : "解析失败，请重试。");
+    }
+    finally { if (!controller.signal.aborted) { setBusy(false); setParsing(false); } }
   }
 
   // 普通解析沿用本轮选择；只在自动模式且未确认登录时询问用户。
   async function parse(mode: BilibiliMode = bilibiliMode) {
+    setParseError("");
+    previousPart.current = null;
     setIdentifier(null);
-    storedTask(null);
+    resetTrackedTask();
     setTask(null);
     setPollingError(false);
     setMetadata(null);
@@ -179,45 +219,75 @@ export function useVideoDownload() {
     if (nextUrl) void loadMetadata(nextUrl, mode);
   }
 
-  function changeUrl(value: string) {
-    if (value === url) return;
-    setUrl(value);
-    setBilibiliMode("auto");
+  function clearResult() {
+    parseController.current?.abort();
+    setBusy(false);
+    setParsing(false);
+    setParseError("");
+    previousPart.current = null;
     setMetadata(null);
     setMetadataReady(false);
     setQuality("");
     setTask(null);
     setIdentifier(null);
-    storedTask(null);
+    resetTrackedTask();
     setPollingError(false);
+  }
+
+  function changeUrl(value: string) {
+    if (value === url) return;
+    clearResult();
+    setUrl(value);
+    setBilibiliMode("auto");
   }
 
   function selectPart(page: number) {
     const part = metadata?.parts?.find(item => item.page === page);
     if (!part) return;
+    if (metadata && metadataReady) previousPart.current = { metadata, quality };
     setSelectedPart(page);
     setUrl(part.url);
     setTask(null);
     setIdentifier(null);
-    storedTask(null);
+    resetTrackedTask();
     void loadMetadata(part.url, bilibiliMode);
+  }
+
+  function restorePart() {
+    const saved = previousPart.current;
+    if (!saved) return;
+    clearResult();
+    setMetadata(saved.metadata);
+    setQuality(saved.quality);
+    setUrl(saved.metadata.url);
+    setSelectedPart(saved.metadata.selected_part ?? 1);
+    setMetadataReady(true);
   }
 
   // 只按已确认的链接与画质创建下载，并保存任务编号供刷新后读取。
   async function start() {
-    if (!metadata || !metadataReady || quality === "" || busy) return;
+    if (busy || pendingStart || running || pollingError) return;
+    const target = task ? { url: task.url, quality: task.quality, mode: task.bilibili_mode ?? bilibiliMode }
+      : metadata && metadataReady && quality !== "" ? { url: metadata.url, quality, mode: bilibiliMode } : null;
+    if (!target) return;
+    const controller = new AbortController();
+    pendingStart = controller;
     setBusy(true);
+    let result: DownloadTask | undefined;
     try {
-      const result = await requestJSON<DownloadTask>(apiUrl("/video-downloads"), {
+      result = await requestJSON<DownloadTask>(apiUrl("/video-downloads"), {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: metadata.url, quality, ...bilibiliRequest(metadata.url, bilibiliMode) }),
+        signal: controller.signal, body: JSON.stringify({ url: target.url, quality: target.quality, ...bilibiliRequest(target.url, target.mode) }),
       });
-      freshTask.current = result.id;
+      if (controller.signal.aborted) return;
       storedTask(result.id);
-      setTask(result);
-      setIdentifier(result.id);
     } catch { /* 请求失败只显示统一通知。 */ }
-    finally { setBusy(false); }
+    finally {
+      if (pendingStart === controller) {
+        pendingStart = null;
+        for (const listener of startListeners) listener(result);
+      }
+    }
   }
 
   async function openFolder() {
@@ -233,9 +303,10 @@ export function useVideoDownload() {
   }
 
   return {
-    input: { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
+    input: { parsing, url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
+      parseError, retryParse: () => loadMetadata(url, bilibiliMode), canRestore: !!previousPart.current, restorePart,
       parse, selectPart, selectQuality: setQuality, changeUrl, bilibiliMode },
-    download: { task, running, localPath, openingFolder, pollingError, start, openFolder,
+    download: { task, running, localPath, openingFolder, pollingError, start, openFolder, clearResult,
       retry: () => setPollVersion(value => value + 1) },
     login: { session: bilibiliSession, intent: loginIntent, continueAnonymously: () => continueParsing("anonymous"),
       open: () => setLoginIntent({ immediate: true }), close: () => setLoginIntent(null),

@@ -75,6 +75,16 @@ export function App() {
   const [detailBusy, setDetailBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [deskFile, setDeskFile] = useState<string>();
+  const [uploadId, setUploadId] = useState<string | null>(() => {
+    try { return sessionStorage.getItem("studybuddy-upload-result"); } catch { return null; }
+  });
+  function showUpload(id: string | null) {
+    setUploadId(id);
+    try {
+      if (id) sessionStorage.setItem("studybuddy-upload-result", id);
+      else sessionStorage.removeItem("studybuddy-upload-result");
+    } catch { /* 存储不可用时仍显示当前卡片。 */ }
+  }
   const activeFileId = route.mode === "summary" ? route.fileId : undefined;
   // 下载建任务后的回执只在应用层短期交接，详情接管或离开目标页后清除。
   const [handoff, setHandoff] = useState<{ id: string; receipt: Pick<TaskReceipt, "task_id"> } | null>(null);
@@ -85,10 +95,11 @@ export function App() {
   function navigate(
     mode: Parameters<typeof navigation.navigate>[0],
     fileId?: string,
+    videoView?: import("./navigation").VideoView,
   ) {
     setSidebarOpen(false);
     setDeskFile(route.mode === "home" && mode === "summary" ? fileId : undefined);
-    navigation.navigate(mode, fileId);
+    navigation.navigate(mode, fileId, videoView);
     window.scrollTo(0, 0);
   }
   const fromDesk = !!activeFileId && deskFile === activeFileId;
@@ -102,10 +113,16 @@ export function App() {
     blocked: detailBusy || downloadBusy,
     onError,
     onUploaded: (file, receipt) => {
+      if (file.kind !== "document" && !receipt) {
+        showUpload(file.id);
+        if (route.fileId || route.mode === "notes") navigate("home");
+        return;
+      }
       if (receipt) setHandoff({ id: file.id, receipt });
       navigate("summary", file.id);
     },
     onDeleted: (id) => {
+      if (uploadId === id) showUpload(null);
       if (activeFileId === id) navigate("summary");
     },
   });
@@ -113,7 +130,8 @@ export function App() {
     blocked: files.busy || detailBusy,
     refresh: files.refresh,
     onError,
-    onOpen: (video, receipt) => {
+    onOpen: (video, receipt, source) => {
+      if (source === "upload" && uploadId === video.id) showUpload(null);
       files.remember(video);
       setHandoff({ id: video.id, receipt });
       navigate("summary", video.id);
@@ -122,6 +140,7 @@ export function App() {
     navigationKey: `${route.mode}/${route.fileId || ""}/${settingsOpen}`,
   });
   const busy = files.busy || detailBusy || downloadBusy;
+  const uploaded = files.library.find(file => file.id === uploadId);
   const selectedFile = files.library.find((item) => item.id === activeFileId);
   useEffect(() => {
     onError("");
@@ -225,8 +244,11 @@ export function App() {
             maxDocumentBytes={health?.max_document_bytes || 100 * 1024 ** 2}
             extensions={[...(health?.supported_video_extensions || []), ...(health?.supported_document_extensions || [])]}
             onUpload={(items) => void files.upload(items)}
-            onGenerateNotes={download.open}
-            onOpen={(id) => navigate("summary", id)}
+            uploaded={uploaded?.kind !== "document" ? uploaded : undefined}
+            onDismissUpload={() => showUpload(null)}
+            onGenerateUpload={download.openUpload}
+            onGenerateNotes={download.openDownload}
+            onOpen={(id, view) => navigate("summary", id, view)}
             onAction={(id, action) => {
               const item = files.library.find((file) => file.id === id);
               if (item) void files.act(item, action);
@@ -252,6 +274,7 @@ export function App() {
         ) : (
           <VideoDetail
             key={selectedFile.id}
+            videoView={route.videoView}
             video={selectedFile}
             receipt={handoff?.id === selectedFile.id ? handoff.receipt : undefined}
             onTaken={taken}

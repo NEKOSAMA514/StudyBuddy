@@ -118,6 +118,7 @@ export type Task = {
   timings: Record<string, number>;
 };
 export type Video = {
+  saved_note_id?: string;
   kind?: "video";
   id: string;
   filename: string;
