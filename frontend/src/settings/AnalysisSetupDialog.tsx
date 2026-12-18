@@ -109,15 +109,11 @@ export function AnalysisSetupDialog({
           <h2>内容识别</h2>
           <RecognitionField kind="asr" catalog={catalog} value={selection.asr_option} disabled={busy}
             onChange={asr_option => setSelection({ ...selection, asr_option })} languageMismatch={!!unsupportedLanguage} />
-          {["youtube", "bilibili"].includes(source.media_info?.source?.platform || "") &&
-            <small className="subtitle-hint">优先使用平台字幕，无字幕时自动转写</small>}
           <label className="setting-check generation-toggle">
             <input type="checkbox" checked={ocrEnabled} disabled={busy}
               aria-label="识别画面文字（OCR）"
               onChange={event => setSelection({ ...selection, ocr_enabled: event.target.checked ? undefined : false })} />
-            <span><strong>识别画面文字（OCR）</strong>
-              <small>提取课件、板书和屏幕文字</small>
-            </span>
+            <strong>识别画面文字（OCR）</strong>
           </label>
           {ocrEnabled && <RecognitionField kind="ocr" catalog={catalog} value={selection.ocr_option} disabled={busy}
             onChange={ocr_option => setSelection({ ...selection, ocr_option })} />}

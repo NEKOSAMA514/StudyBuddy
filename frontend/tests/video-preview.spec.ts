@@ -32,7 +32,7 @@ test("视频默认识别画面文字，关闭后预估和提交都使用本次�
   const info = dialog.getByRole("button", { name: "语音识别模型说明" });
   await info.click();
   await expect(info).toHaveAttribute("aria-expanded", "true");
-  await expect(dialog.getByText("优先使用平台字幕")).toHaveCount(0);
+  await expect(dialog.getByText("提取课件、板书和屏幕文字")).toHaveCount(0);
   const preview = page.waitForResponse(r => r.url().includes("/analysis-preview?") &&
     new URL(r.url()).searchParams.get("ocr_enabled") === "false");
   await toggle.uncheck();
@@ -107,13 +107,18 @@ test("确认页在五种宽度下仅正文滚动，固定操作可见，Escape �
       for (const name of ["模型设置", "取消", "生成笔记"]) {
         await expect(dialog.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
       }
-      if (width >= 598) {
-        const speech = await dialog.getByLabel("语音识别模型", { exact: true }).boundingBox();
-        const ocr = await dialog.getByLabel("OCR 模型", { exact: true }).boundingBox();
-        expect(ocr!.x).toBeCloseTo(speech!.x, 0);
-        expect(ocr!.width).toBeCloseTo(speech!.width, 0);
-      }
-      await expect(dialog.locator('[data-icon="scan"]')).toBeVisible();
+      const speech = await dialog.getByLabel("语音识别模型", { exact: true }).boundingBox();
+      const ocr = await dialog.getByLabel("OCR 模型", { exact: true }).boundingBox();
+      expect(ocr!.x).toBeCloseTo(speech!.x, 0);
+      expect(ocr!.width).toBeCloseTo(speech!.width, 0);
+      const labels = await dialog.locator(".recognition-row > span").evaluateAll(rows =>
+        rows.map(row => {
+          const text = document.createRange();
+          text.selectNodeContents(row.lastChild!);
+          return { icon: row.querySelector("svg")!.getBoundingClientRect().x, text: text.getBoundingClientRect().x };
+        }));
+      expect(labels).toHaveLength(2);
+      expect(labels[1]).toEqual(labels[0]);
       await page.screenshot({ path: test.info().outputPath(`setup-${width}-${theme}.png`), animations: "disabled" });
       const actions = dialog.locator(".generation-actions");
       const before = await actions.boundingBox();

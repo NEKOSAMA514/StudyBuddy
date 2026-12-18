@@ -369,7 +369,7 @@ test("下载完成后选择设置，取消不导入，确认后进入对应笔�
   const size = await thumbnail.boundingBox();
   expect(size!.width).toBeGreaterThanOrEqual(112);
   expect(size!.width / size!.height).toBeCloseTo(16 / 9, 1);
-  await expect(dialog.getByText("优先使用平台字幕，无字幕时自动转写", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("优先使用平台字幕")).toHaveCount(0);
   await expect(page).toHaveURL(/#summary$/);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   expect(state.posts.filter(path => path.endsWith("/import") || path.endsWith("/analyses"))).toEqual([]);
