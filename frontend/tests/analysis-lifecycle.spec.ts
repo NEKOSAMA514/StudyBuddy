@@ -357,7 +357,7 @@ for (const regenerate of [false, true]) {
     await expect(names).toHaveText(["置顶pinned.mp4", "second.mp4", "first.mp4"]);
     await names.filter({ hasText: "first.mp4" }).click();
     await page.getByRole("button", { name: regenerate ? "重新生成笔记" : "开始处理", exact: true }).click();
-    await page.getByRole("dialog", { name: regenerate ? "重新生成笔记" : "生成笔记" }).getByRole("button", { name: "生成笔记", exact: true }).click();
+    await page.getByRole("dialog", { name: regenerate ? "重新生成笔记" : "生成笔记" }).getByRole("button", { name: regenerate ? "重新生成" : "生成笔记", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator(".sidebar .library-item")).toHaveText([
       /pinned\.mp4/, /first\.mp4/, /second\.mp4/,
@@ -402,7 +402,7 @@ test("重新生成完成后自动替换旧笔记、引用与下载任务", async
   await expect(page.locator(".overview h3")).toHaveText("完整笔记 first");
   await page.getByRole("button", { name: "查看本章依据", exact: true }).click();
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
-  await page.getByRole("dialog", { name: "重新生成笔记" }).getByRole("button", { name: "生成笔记", exact: true }).click();
+  await page.getByRole("dialog", { name: "重新生成笔记" }).getByRole("button", { name: "重新生成", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.locator(".summary-panel")).toHaveCount(1);
   await expect(page.locator(".overview h3")).toHaveText("完整笔记 first");
@@ -646,7 +646,7 @@ test("停止完成后可继续或重新生成笔记，重新生成创建新任�
   await expect(resume).toBeVisible();
   expect(state.writes).toEqual(["/api/v1/tasks/first-task/stop"]);
   await regenerate.click();
-  await setup.getByRole("button", { name: "生成笔记", exact: true }).click();
+  await setup.getByRole("button", { name: "重新生成", exact: true }).click();
   await expect(setup).toHaveCount(0);
   await expect(page.getByRole("button", { name: "停止处理", exact: true })).toBeVisible();
   await expect(resume).toHaveCount(0);
@@ -690,7 +690,7 @@ test("识别失败后可重新生成笔记，即使旧任务无法重试", async
 
   await regenerate.click();
   const setup = page.getByRole("dialog", { name: "重新生成笔记" });
-  await setup.getByRole("button", { name: "生成笔记", exact: true }).click();
+  await setup.getByRole("button", { name: "重新生成", exact: true }).click();
   await expect(setup).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "停止处理", exact: true })).toBeVisible();
   expect(state.tasks[failed.id].status).toBe("failed");

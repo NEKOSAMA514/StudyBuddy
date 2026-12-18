@@ -76,9 +76,11 @@ test("未识别提示、已有材料字符与段数，打开预估不创建任�
   dialog = page.getByRole("dialog", { name: "重新生成笔记", exact: true });
   const preview = await (await page.request.get(`/api/v1/videos/${video.id}/analysis-preview`)).json();
   await expect(dialog.locator(".video-analysis-preview")).toContainText(`${preview.character_count.toLocaleString()} 字符 · 预计 ${preview.estimated_segments} 段`);
-  await expect(dialog.getByText(/片段数不是费用/)).toBeHidden();
+  await expect(dialog.getByRole("region", { name: "资料信息" })).not.toContainText("字符");
+  await expect(dialog.getByRole("button", { name: "重新生成", exact: true })).toBeEnabled();
+  await expect(dialog.getByText("根据已有识别内容估算。")).toBeHidden();
   await dialog.getByRole("button", { name: "材料预估说明" }).click();
-  await expect(dialog.getByText(/片段数不是费用/)).toBeVisible();
+  await expect(dialog.getByText("根据已有识别内容估算。")).toBeVisible();
   const versions = await (await page.request.get(`/api/v1/videos/${video.id}/analyses`)).json();
   expect(versions).toHaveLength(1);
 });
@@ -92,6 +94,9 @@ test("确认页在五种宽度下仅正文滚动，固定操作可见，Escape �
   await expect(source.locator(".file-cover")).toBeVisible();
   await expect(source.getByTitle("预估课程.mp4", { exact: true })).toBeVisible();
   await expect(source).toContainText("视频 · ");
+  const cover = await source.locator(".file-cover").boundingBox();
+  expect(cover!.width).toBeGreaterThanOrEqual(112);
+  expect(cover!.width / cover!.height).toBeCloseTo(16 / 9, 1);
   const body = dialog.locator(".generation-body");
   for (const width of [320, 375, 598, 887, 1280]) {
     await page.setViewportSize({ width, height: width < 600 ? 568 : 871 });
@@ -102,6 +107,13 @@ test("确认页在五种宽度下仅正文滚动，固定操作可见，Escape �
       for (const name of ["模型设置", "取消", "生成笔记"]) {
         await expect(dialog.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
       }
+      if (width >= 598) {
+        const speech = await dialog.getByLabel("语音识别模型", { exact: true }).boundingBox();
+        const ocr = await dialog.getByLabel("OCR 模型", { exact: true }).boundingBox();
+        expect(ocr!.x).toBeCloseTo(speech!.x, 0);
+        expect(ocr!.width).toBeCloseTo(speech!.width, 0);
+      }
+      await expect(dialog.locator('[data-icon="scan"]')).toBeVisible();
       await page.screenshot({ path: test.info().outputPath(`setup-${width}-${theme}.png`), animations: "disabled" });
       const actions = dialog.locator(".generation-actions");
       const before = await actions.boundingBox();
@@ -115,6 +127,13 @@ test("确认页在五种宽度下仅正文滚动，固定操作可见，Escape �
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollTop === 0)).toBe(true);
     }
   }
+  await dialog.getByRole("button", { name: "取消", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  const submit = dialog.getByRole("button", { name: "生成笔记", exact: true });
+  await expect(submit).toBeFocused();
+  await expect(submit).toHaveCSS("outline-style", "solid");
+  const primary = await dialog.getByRole("button", { name: "模型设置", exact: true }).evaluate(el => getComputedStyle(el).color);
+  await expect(submit).toHaveCSS("outline-color", primary);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: "开始处理", exact: true })).toBeFocused();
@@ -163,6 +182,25 @@ test("切换风格和API重新估算，迟到响应不覆盖新选择，失败�
   await page.request.delete(`/api/v1/settings/model/profiles/${profile.id}`);
 });
 
+test("模型配置失败可在原弹窗重新加载，恢复前不创建任务", async ({ page }) => {
+  const video = await upload(page, "retry-config");
+  let failures = 1;
+  await page.route("**/api/v1/settings/model/profiles", route => failures-- > 0
+    ? route.fulfill({ status: 503, json: { error: { error_id: "test-503", log_saved: true, message: "配置暂时不可用" } } })
+    : route.continue());
+  const dialog = await open(page, video.id);
+  const submit = dialog.getByRole("button", { name: "生成笔记", exact: true });
+  await expect(dialog.getByRole("status")).toContainText("模型配置加载失败");
+  await expect(submit).toBeDisabled();
+  const retry = dialog.getByRole("button", { name: "重新加载", exact: true });
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("combobox", { name: "API 配置" })).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await expect(retry).toHaveCount(0);
+  expect(await (await page.request.get(`/api/v1/videos/${video.id}/analyses`)).json()).toEqual([]);
+});
+
 test("缺少密钥有设置入口，取消配置不提交分析或修改默认值", async ({ page }) => {
   const video = await upload(page, "missing-key");
   await page.route("**/api/v1/settings/model/profiles", route => route.fulfill({ json: {
@@ -173,7 +211,7 @@ test("缺少密钥有设置入口，取消配置不提交分析或修改默认�
     (/\/settings\//.test(req.url()) || req.url().endsWith("/analyses"))) writes.push(req.url()); });
   const dialog = await open(page, video.id);
   await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeDisabled();
-  await expect(dialog.getByText("example-model", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("API 配置").locator("option:checked")).toHaveText("未配置连接 · example-model");
   await dialog.getByRole("button", { name: "前往模型设置" }).click();
   await expect(page).toHaveURL(/#settings$/);
   await expect(dialog).toHaveCount(0);

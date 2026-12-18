@@ -10,7 +10,7 @@ export function GenerationSource({ file, characters }: { file: SetupSource; char
   const meta = [file.kind === "document" ? (file.format?.toUpperCase() || "文档") : "视频",
     file.duration != null && Number.isFinite(file.duration) ? clock(file.duration) : null,
     characters != null ? `${characters.toLocaleString()} 字符` : null];
-  return <section aria-label="资料信息" className="generation-source">
+  return <section aria-label="资料信息" className="generation-source" data-kind={file.kind ?? "video"}>
     <FileCover file={file} />
     <div><strong title={file.filename}>{file.note_title?.trim() || file.filename}</strong>
       <small>{meta.filter(Boolean).join(" · ")}</small></div>

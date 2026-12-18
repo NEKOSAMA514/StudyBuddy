@@ -12,9 +12,9 @@ export function RecognitionField({ catalog, kind, value, disabled, onChange, lan
     : !model?.ready ? "模型文件未准备好，请到模型设置中下载。"
     : !model.runtime_ready ? "运行组件不可用，请在模型设置中检查。"
     : languageMismatch ? "所选语音模型不支持此语言，请更换模型或语言。" : "";
-  return <div className="recognition-field">
+  return <div className="recognition-field" data-kind={kind}>
     <div className="recognition-row">
-      <span>{kind === "asr" && <Icon name="voice" />}{label}</span>
+      <span><Icon name={kind === "asr" ? "voice" : "scan"} />{label}</span>
       <select aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
         {catalog.models.filter(item => item.kind === kind).map(item =>
           <option key={item.id} value={item.id}>{item.name}{!item.ready ? " · 未下载" : !item.runtime_ready ? " · 引擎未安装" : ""}</option>)}

@@ -33,6 +33,7 @@ export function AnalysisSetupDialog({
   const [selection, setSelection] = useState<AnalysisSelection | null>(null);
   const [profiles, setProfiles] = useState<APIProfileSummary[]>([]);
   const [failed, setFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [preview, setPreview] = useState<{ key: string; value: VideoAnalysisPreview | null } | null>(null);
   const previewKey = JSON.stringify([videoId, selection]);
   const ocrEnabled = selection?.ocr_enabled !== false;
@@ -74,7 +75,7 @@ export function AnalysisSetupDialog({
         if (!(error instanceof ReportedError)) throw error;
       });
     return () => controller.abort();
-  }, []);
+  }, [loadAttempt]);
 
   async function start() {
     if (!selection) return;
@@ -95,9 +96,10 @@ export function AnalysisSetupDialog({
 
   return (
     <GenerationSetupDialog title={regenerating ? "重新生成笔记" : "生成笔记"}
+      submitLabel={regenerating ? "重新生成" : "生成笔记"}
       busy={busy} canSubmit={!!ready && !unsupportedLanguage && !!selectedProfile?.has_token}
       onSubmit={() => void start()} onClose={onClose} onSettings={onSettings}>
-      <GenerationSource file={source} characters={ready && preview?.key === previewKey ? preview.value?.character_count : null} />
+      <GenerationSource file={source} />
       {selection && catalog ? <>
         <section className="generation-section settings-card">
           <NoteStyleCards value={selection.note_style} disabled={busy}
@@ -108,13 +110,13 @@ export function AnalysisSetupDialog({
           <RecognitionField kind="asr" catalog={catalog} value={selection.asr_option} disabled={busy}
             onChange={asr_option => setSelection({ ...selection, asr_option })} languageMismatch={!!unsupportedLanguage} />
           {["youtube", "bilibili"].includes(source.media_info?.source?.platform || "") &&
-            <small className="subtitle-hint">优先使用平台字幕</small>}
+            <small className="subtitle-hint">优先使用平台字幕，无字幕时自动转写</small>}
           <label className="setting-check generation-toggle">
             <input type="checkbox" checked={ocrEnabled} disabled={busy}
               aria-label="识别画面文字（OCR）"
               onChange={event => setSelection({ ...selection, ocr_enabled: event.target.checked ? undefined : false })} />
             <span><strong>识别画面文字（OCR）</strong>
-              <small>提取视频中的课件、板书及屏幕文字，辅助生成笔记。</small>
+              <small>提取课件、板书和屏幕文字</small>
             </span>
           </label>
           {ocrEnabled && <RecognitionField kind="ocr" catalog={catalog} value={selection.ocr_option} disabled={busy}
@@ -128,11 +130,16 @@ export function AnalysisSetupDialog({
               : !preview.value ? <small>暂无法读取材料规模，仍可生成笔记。</small>
               : preview.value.character_count !== null && <SetupEstimate characters={preview.value.character_count} segments={preview.value.estimated_segments}>
                 {preview.value.reason && <>{preview.value.reason} </>}
-                按已有识别文字估算，实际以本次识别结果为准；片段数不是费用或耗时估价。
+                根据已有识别内容估算。
               </SetupEstimate>}
           </div>
         </GenerationModel>
-      </> : !failed && <p role="status">正在读取模型…</p>}
+      </> : failed ? <div className="settings-read-error" role="status">
+        模型配置加载失败
+        <button type="button" className="secondary" onClick={() => { setFailed(false); setLoadAttempt(n => n + 1); }}>
+          重新加载
+        </button>
+      </div> : <p role="status">正在读取模型…</p>}
     </GenerationSetupDialog>
   );
 }
