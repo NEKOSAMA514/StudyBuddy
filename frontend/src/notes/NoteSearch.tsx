@@ -1,3 +1,4 @@
+import { displayTitle } from "../files/fileStatus";
 import { noteCenterLink, noteLocationLink } from "../navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { FileCover } from "../files/FileCover";
@@ -72,7 +73,9 @@ function SearchResults({ query, page }: { query: string; page: number }) {
         <p role="status">{result.total ? `找到 ${result.total} 处相关内容` : "没有找到相关内容，试试更短的关键词。"}</p>
         {[...groups].map(([id, hits]) => <section className="note-search-group" key={id}>
           <header className="note-search-source"><Icon name={hits[0].kind === "video" ? "video" : "file-text"} />
-            <h2><Highlight text={hits[0].filename} ranges={hits[0].filename_highlights} /></h2></header>
+            <h2 title={hits[0].filename}>{hits[0].filename_highlights.length
+              ? <Highlight text={hits[0].filename} ranges={hits[0].filename_highlights} />
+              : displayTitle(hits[0])}</h2></header>
           {hits.map(hit => {
             return <article className="note-search-hit" key={`${hit.task_id}/${hit.chapter_id || "overview"}`}>
               <span className="muted">{hit.area === "overview" ? "文件名、标题与概览" : "章节"}</span>
@@ -170,8 +173,7 @@ function MarkedNotes({ page, query, files }: { page: number; query: string; file
               || { id: item.file_id, filename: item.filename, kind: item.kind };
             return <article className="note-search-hit" key={target}>
               <FileCover file={file} noteTitle={item.note_title} />
-              <span className="muted">{item.filename}{item.version === 2 && " · 上一份笔记"}
-                {item.note_title && !item.filename.startsWith(item.note_title) && ` · ${item.note_title}`}
+              <span className="muted" title={item.filename}>{displayTitle(item)}{item.version === 2 && " · 上一份笔记"}
                 {item.heading_index > 0 && ` · ${item.chapter_title}`}</span>
               <h3><a href={noteLocationLink(item.file_id, { taskId: item.task_id, chapterId: item.chapter_id, headingIndex: item.heading_index, returnTo: { query, page, view: "marks" } })}>{item.title}</a></h3>
               {item.snippet && <p>{item.snippet}</p>}

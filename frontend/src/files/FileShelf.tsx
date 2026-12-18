@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { LibraryFile } from "../types";
 import { FileMenu, type FileAction } from "./FileActions";
 import { FileCover } from "./FileCover";
-import { fileStatusLabel, inProgress } from "./fileStatus";
+import { displayTitle, fileStatusLabel, inProgress } from "./fileStatus";
 
 function hasOpenTask(file: LibraryFile) {
   if (file.latest_task) return file.latest_task.status !== "succeeded";
@@ -58,7 +58,7 @@ export function FileShelf({ files, busy, loading, error, onOpen, onAction }: {
               <FileCover file={file} />
               <div>
                 <button type="button" className="file-name" title={file.filename} disabled={busy} onClick={open}>
-                  {file.pinned && <span className="file-pin">置顶</span>}{file.filename}
+                  {file.pinned && <span className="file-pin">置顶</span>}{displayTitle(file)}
                 </button>
                 <FileInfo file={file} />
               </div>

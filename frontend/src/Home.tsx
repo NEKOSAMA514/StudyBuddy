@@ -1,7 +1,7 @@
 import type { Navigate } from "./navigation";
 import { Icon } from "./Icon";
 import { FileCover } from "./files/FileCover";
-import { fileStatusLabel, inProgress } from "./files/fileStatus";
+import { displayTitle, fileStatusLabel, inProgress } from "./files/fileStatus";
 import type { LibraryFile } from "./types";
 import { clock } from "./util/time";
 
@@ -19,7 +19,7 @@ export function Home({ files, busy, loading, navigate }: {
       {active.slice(0, 3).map(file =>
         <button key={file.id} type="button" disabled={busy} onClick={() => navigate("summary", file.id)}>
           <Icon name={file.kind === "document" ? "file-text" : "video"} />
-          <span>{file.filename}</span>
+          <span title={file.filename}>{displayTitle(file)}</span>
           <small>{fileStatusLabel(file)}</small>
           <Icon name="chev" />
         </button>)}
@@ -40,7 +40,7 @@ export function Home({ files, busy, loading, navigate }: {
           <FileCover file={file} />
           <span className="recent-copy">
             <small>{kind} · {task?.note_style ? task.note_style === "concise" ? "简洁笔记" : "详尽笔记" : fileStatusLabel(file)}</small>
-            <strong>{file.filename}</strong>
+            <strong>{displayTitle(file)}</strong>
             <span>{detail} · {new Date(task?.updated_at || file.created_at).toLocaleDateString("zh-CN")}</span>
           </span>
         </button>;

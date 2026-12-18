@@ -1,3 +1,4 @@
+import { displayTitle } from "./files/fileStatus";
 import { ReaderContext } from "./notes/ReaderTools";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
@@ -36,7 +37,7 @@ function CompletionNotice({ library, collapsed, mobileOpen }: {
     return () => window.clearTimeout(timer);
   }, [completed]);
   return completed && <div className="completion-notice" role="status">
-    <span aria-hidden="true">✓</span>笔记已生成<strong>{completed.filename}</strong>
+    <span aria-hidden="true">✓</span>笔记已生成<strong title={completed.filename}>{displayTitle(completed)}</strong>
   </div>;
 }
 

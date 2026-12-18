@@ -61,6 +61,8 @@ async function reader(page: Page, kind: "video" | "document", failures = { notes
 for (const kind of ["video", "document"] as const)
 test(kind + " 阅读器长文件列表不会盖住封面或截获页签点击", async ({ page }) => {
   await reader(page, kind, undefined, "detailed", 25);
+  await expect(page.locator(".reader-filename")).toHaveText("阅读检查");
+  await expect(page.locator(".reader-filename")).toHaveAttribute("title", /^实验课：/);
   const tabs = page.locator(".reader-tabs");
   const files = page.getByRole("navigation", { name: "已上传的文件" });
   for (const [width, height] of [[1280, 800], [841, 720], [840, 720], [375, 812], [667, 320]]) {
@@ -120,6 +122,10 @@ test("工作台、资料库和重点复用平台封面，本地标题按版本�
   });
   await page.goto("/");
   const recent = page.locator(".recent-grid");
+  await expect(recent.locator('.recent-entry[title="平台课.mp4"] .recent-copy strong')).toHaveText("平台笔记");
+  const sidebarFile = page.locator('.library-item[title$="实验.mp4"]').first();
+  await expect(sidebarFile.locator(".library-filename")).toHaveText("本地笔记 v1.2");
+  await expect(sidebarFile).toHaveAttribute("title", "本地笔记 v1.2\n实验.mp4");
   await expect(recent.locator(".file-cover img")).toHaveCount(1);
   await expect(recent.locator(".file-cover img")).toHaveAttribute("src", thumbnail);
   await expect(recent.locator(".file-cover img")).toHaveJSProperty("complete", true);
@@ -131,8 +137,10 @@ test("工作台、资料库和重点复用平台封面，本地标题按版本�
   await page.reload();
   const shelf = page.locator(".shelf-entry");
   await expect(shelf.filter({ hasText: "原稿.md" }).locator(".file-cover strong")).toHaveText("原稿");
-  await expect(shelf.filter({ hasText: "实验.mp4" }).locator(".file-cover strong")).toHaveText("本地笔记 v1.2");
-  await expect(shelf.filter({ hasText: "失效图片.mp4" }).locator(".file-cover strong")).toHaveText("离线回退");
+  await expect(shelf.filter({ hasText: "本地笔记 v1.2" }).locator(".file-cover strong")).toHaveText("本地笔记 v1.2");
+  await expect(shelf.filter({ hasText: "离线回退" }).locator(".file-cover strong")).toHaveText("离线回退");
+  await expect(shelf.locator('.file-name[title="实验.mp4"]')).toHaveText("本地笔记 v1.2");
+  await expect(shelf.locator('.file-name[title="原稿.md"]')).toHaveText("原稿.md");
   await expect(shelf.locator("img")).toHaveAttribute("src", thumbnail);
   const desktop = page.viewportSize()!;
   expect((await shelf.locator("img").boundingBox())!.width).toBeGreaterThanOrEqual(desktop.width >= 1280 ? 116 : 92);
@@ -181,7 +189,7 @@ test("本地视频和文档在生成完成后自动把文件名封面换成笔�
       note_title: ready ? (video ? "视频笔记 v1.2" : "文档笔记 v2.0") : undefined }] });
   });
   await page.goto("/#summary");
-  const cover = (name: string) => page.locator(".shelf-entry").filter({ hasText: name }).locator(".file-cover strong");
+  const cover = (name: string) => page.locator(".shelf-entry").filter({ has: page.locator(`.file-name[title="${name}"]`) }).locator(".file-cover strong");
   await expect(cover("课程.mp4")).toHaveText("课程");
   await expect(cover("课件.md")).toHaveText("课件");
   ready = true;

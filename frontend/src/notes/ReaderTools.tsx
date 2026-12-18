@@ -101,8 +101,8 @@ export function useReadingPreferences() {
   return { style, settings };
 }
 
-export function ReaderToolbar({ tools, shortcuts, menu, settings, onBack }: {
-  tools: ReactNode; shortcuts: ReactNode; menu: ReactNode; settings: ReactNode; onBack: () => void;
+export function ReaderToolbar({ noteTitle, tools, shortcuts, menu, settings, onBack }: {
+  noteTitle?: string; tools: ReactNode; shortcuts: ReactNode; menu: ReactNode; settings: ReactNode; onBack: () => void;
 }) {
   const { toolbar, file, backLabel } = useContext(ReaderContext);
   const filename = file?.filename || "";
@@ -113,7 +113,7 @@ export function ReaderToolbar({ tools, shortcuts, menu, settings, onBack }: {
     <button type="button" className="detail-back" aria-label="返回" title={"返回" + backLabel} onClick={onBack}>
       <Icon name="back" /><span>{backLabel}</span>
     </button>
-    <span className="reader-filename" title={filename}>{filename}</span>
+    <span className="reader-filename" title={filename}>{noteTitle || filename}</span>
     {shortcuts}
     {tools}
     <button type="button" className="format-button" aria-label="阅读设置" title="阅读设置" popoverTarget={formatId}>Aa</button>

@@ -250,7 +250,8 @@ test("隔离文档真实保存与导出、搜索及任务快照不变", async ({
     await page.reload(); await expect(button).toHaveAttribute("aria-pressed", "true");
     expect((await (await request.get(`/api/v1/note-marks/document/${id}`)).json()).marks).toEqual([{ chapter_id: notes.chapters[0].chapter_id, heading_index: 0 }]);
     await page.goto("/#notes?view=marks&page=1");
-    const group = page.locator(".note-search-group").filter({ hasText: "重点闭环.txt" });
+    const group = page.getByRole("region", { name: "重点闭环.txt" });
+    await expect(group.locator('.muted[title="重点闭环.txt"]')).toContainText(notes.title);
     await expect(group.getByRole("link")).toHaveText(notes.chapters[0].title);
     await group.getByRole("link").click();
     await expect(page.locator(`#document-note-${notes.chapters[0].chapter_id}`)).toBeFocused();

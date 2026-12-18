@@ -1,5 +1,5 @@
 import { FileMenu, type FileAction } from "./files/FileActions";
-import { fileStatusLabel } from "./files/fileStatus";
+import { displayTitle, fileStatusLabel } from "./files/fileStatus";
 import type { LibraryFile } from "./types";
 import type { Mode, Navigate } from "./navigation";
 import { clock } from "./util/time";
@@ -68,6 +68,7 @@ export function Sidebar({
             </h2>
             {files.map((file) => {
               const status = file.latest_task?.status;
+              const title = displayTitle(file);
               return (
                 <div
                   className={`library-row ${activeFileId === file.id ? "selected" : ""}`}
@@ -75,6 +76,7 @@ export function Sidebar({
                 >
                   <a
                     href={busy ? undefined : "#summary/" + encodeURIComponent(file.id)}
+                    title={title === file.filename ? title : `${title}\n${file.filename}`}
                     aria-disabled={busy}
                     className={`library-item ${activeFileId === file.id ? "selected" : ""}`}
                     onClick={event => {
@@ -88,7 +90,7 @@ export function Sidebar({
                       className={`file-glyph ${status || ""}`}
                     />
                     <span className="library-name">
-                      <span className="library-filename">{file.filename}</span>
+                      <span className="library-filename">{title}</span>
                       <small>
                         {file.kind === "document" ? file.format.toUpperCase() : clock(file.duration)} · {fileStatusLabel(file)}
                       </small>

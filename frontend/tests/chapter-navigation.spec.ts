@@ -246,6 +246,9 @@ test("切换笔记版本和视频更新导航，不保留旧章节预览", async
   await expect(page.locator(".chapter-mark").first()).toHaveAttribute("aria-label", /旧章1/);
   await expect(page.locator(".chapter-mark").first()).not.toContainText("章节1");
   await expect(cover).toHaveText("上一版 v1.0");
+  await expect(page.locator(".reader-filename")).toHaveText("上一版 v1.0");
+  await expect(page.locator(".reader-filename")).toHaveAttribute("title", /[.]mp4$/);
+  await expect(page.locator(".reader-cover strong[title]")).toHaveText("上一版 v1.0");
   await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "最新笔记", exact: true }).click();
   await expect(page.locator(".chapter-mark")).toHaveCount(5);
