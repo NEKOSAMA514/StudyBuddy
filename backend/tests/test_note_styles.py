@@ -90,14 +90,15 @@ def test_concise_prompt_handles_short_tail_as_part_of_notes(model_type, continua
     assert "只写 primary 的新增内容" in prompt and "不重建整篇结构" in prompt
     assert "不把当前片段未提及的内容说成整份材料没有" in prompt
     assert "不另写点评" in prompt
-    assert "每节是一个具体标题和一段一至两句话的内容介绍" in prompt
-    assert "不展开公式、解题步骤、计算答案或完整代码" in prompt
-    assert "详细写作要求不用于展开本导览" in prompt
     assert "约 2000 字" not in prompt and "必要完整代码" not in prompt
     if model_type is ModelClient:
-        assert "带时间戳的章节大纲" in prompt and "一至两句话" in prompt
+        assert "精读摘要" in prompt and "结论和理由" in prompt
+        assert "一至两句话" not in prompt and "不展开公式" not in prompt
         assert "课件列出的全章目录不代表本段都已讲解" in prompt
     else:
+        assert "每节是一个具体标题和一段一至两句话的内容介绍" in prompt
+        assert "不展开公式、解题步骤、计算答案或完整代码" in prompt
+        assert "详细写作要求不用于展开本导览" in prompt
         assert "文档导览编辑" in prompt and "按原文顺序" in prompt
         assert "document_title 仅辅助理解" in prompt
         assert "文档目录不代表本段已包含所有章节的正文" in prompt
