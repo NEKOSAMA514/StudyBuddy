@@ -1,6 +1,8 @@
 import { VideoTaskActions, VideoTaskCard, VideoTaskPreview } from "./files/VideoTaskCard";
 import { formatSize } from "./util/formatSize";
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
+import { FileCover } from "./files/FileCover";
+import { videoDuration } from "./util/time";
 import type { SetupSource } from "./settings/GenerationSource";
 import { Icon } from "./Icon";
 import { notifyError } from "./notifications";
@@ -27,6 +29,12 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
   disabled: boolean;
 }) {
   const menuId = useId();
+  const [copied, setCopied] = useState<{ path: string } | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   const { input, download, login } = useVideoDownload();
   const { parsing, url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
     parseError, retryParse, canRestore, restorePart, parse, selectPart, selectQuality, changeUrl, bilibiliMode } = input;
@@ -40,7 +48,7 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
   const completed = task?.status === "succeeded";
   const source = metadata?.source?.platform;
   const platform = source?.toLowerCase() === "bilibili" || bilibiliLink ? "B 站" : source?.toLowerCase() === "youtube" ? "YouTube" : source;
-  const duration = displayedDuration == null ? "时长未知" : `${Math.floor(displayedDuration / 60)}:${String(Math.floor(displayedDuration % 60)).padStart(2, "0")}`;
+  const duration = videoDuration(displayedDuration);
   const finalOption = task ? task.metadata?.quality_options?.find(option => option.height === task.quality) : undefined;
 
   return <><section className="panel video-download" aria-label="视频链接下载">
@@ -81,12 +89,12 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
     {metadata && <>
       <VideoTaskPreview title={title} hint={completed ? qualityLabel(task.quality, task.metadata?.quality_options) : undefined}
         meta={[platform, duration, task ? `${task.quality}P · ${fileSize(finalOption)}` : null].filter(Boolean).join(" · ")}
-        cover={metadata.thumbnail && <img key={metadata.thumbnail} src={metadata.thumbnail} alt="视频封面" referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />} />
+        cover={<FileCover imageAlt="视频封面" file={{ id: metadata.url, filename: title || "视频", media_info: { thumbnail: metadata.thumbnail } }} />} />
       {!task && !pollingError && <div className="download-options">
         {metadata.parts && metadata.parts.length > 1 && <div className="video-quality-controls">
           <label htmlFor="video-part">视频分 P</label>
           <select id="video-part" value={selectedPart} disabled={running || (busy && metadataReady)} onChange={event => selectPart(Number(event.target.value))}>
-            {metadata.parts.map(part => <option key={part.page} value={part.page}>P{part.page} · {part.title} · {Math.floor(part.duration / 60)}:{String(Math.floor(part.duration % 60)).padStart(2, "0")}</option>)}
+            {metadata.parts.map(part => <option key={part.page} value={part.page}>P{part.page} · {part.title} · {videoDuration(part.duration)}</option>)}
           </select>
         </div>}
         {busy && !metadataReady && <p role="status">{pendingPart ? `正在读取 P${pendingPart.page}…` : "正在读取视频信息…"}</p>}
@@ -111,11 +119,12 @@ export function VideoDownload({ onGenerateNotes, disabled }: {
     </div>}
     {completed && <VideoTaskActions status="已下载" disabled={disabled || busy} generate={() => onGenerateNotes({ id: task.id, filename: task.path?.split(/[\\/]/).pop() || task.metadata?.title || "下载的视频",
           note_title: task.metadata?.title, duration: task.metadata?.duration, media_info: { thumbnail: task.metadata?.thumbnail, source: task.metadata?.source } })}>
+      {copied && copied.path === localPath && <span className="copy-feedback" role="status">已复制</span>}
       <button type="button" className="file-menu-trigger download-more" aria-label="更多下载操作" popoverTarget={menuId}>···</button>
       <div id={menuId} className="file-action-menu download-menu" role="group" aria-label="下载操作" popover="auto"
         onClick={event => { if ((event.target as HTMLElement).closest("button")) event.currentTarget.hidePopover(); }}>
         <button type="button" disabled={openingFolder} onClick={() => void openFolder()}>{openingFolder ? "正在打开…" : "打开文件所在位置"}</button>
-        <button type="button" disabled={!localPath} onClick={() => void navigator.clipboard.writeText(localPath!).catch(error => void reportClientError(error, "下载路径复制失败，请重试。").then(notifyError))}>复制下载路径</button>
+        <button type="button" disabled={!localPath} onClick={() => void Promise.resolve().then(() => navigator.clipboard.writeText(localPath!)).then(() => setCopied({ path: localPath! })).catch(error => void reportClientError(error, "下载路径复制失败，请重试。").then(notifyError))}>复制下载路径</button>
         <button type="button" disabled={busy || !metadataReady} onClick={() => void start()}>重新下载</button>
       </div>
     </VideoTaskActions>}

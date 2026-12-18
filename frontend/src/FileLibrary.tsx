@@ -11,7 +11,7 @@ import { formatSize } from "./util/formatSize";
 import { FileCover } from "./files/FileCover";
 import { inProgress } from "./files/fileStatus";
 import { VideoTaskActions, VideoTaskCard, VideoTaskPreview } from "./files/VideoTaskCard";
-import { clock } from "./util/time";
+import { videoDuration } from "./util/time";
 import type { LibraryFile, Video } from "./types";
 
 // 展示上传入口、排序后的文件和读取恢复状态，写操作由共用文件 Hook 执行。
@@ -83,7 +83,7 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
       <VideoDownload onGenerateNotes={onGenerateNotes} disabled={busy} />
       {uploaded && <VideoTaskCard label="本地视频上传结果" onDismiss={onDismissUpload} locked={busy}>
         <VideoTaskPreview title={uploaded.filename} cover={<FileCover file={uploaded} />}
-          meta={["本地视频", clock(uploaded.duration), uploaded.media_info?.container?.toUpperCase(), formatSize(uploaded.size_bytes)].filter(Boolean).join(" · ")} />
+          meta={["本地视频", videoDuration(uploaded.duration), uploaded.media_info?.container?.toUpperCase(), formatSize(uploaded.size_bytes)].filter(Boolean).join(" · ")} />
         <VideoTaskActions status={uploadStatus} disabled={busy} primaryLabel={active ? "查看进度" : completed ? "打开笔记" : latest ? "重新生成" : "生成笔记"}
           generate={() => active ? onOpen(uploaded.id, "details") : completed ? onOpen(uploaded.id) : onGenerateUpload(uploaded)}>
           {completed && <button type="button" className="secondary" disabled={busy} onClick={() => onGenerateUpload(uploaded)}>重新生成</button>}

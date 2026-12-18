@@ -14,14 +14,14 @@ const covers = [
 
 type CoverFile = Pick<LibraryFile, "id" | "filename" | "kind" | "note_title"> & Pick<Video, "media_info">;
 
-export function FileCover({ file, noteTitle = file.note_title }: { file: CoverFile; noteTitle?: string | null }) {
+export function FileCover({ file, noteTitle = file.note_title, imageAlt }: { file: CoverFile; noteTitle?: string | null; imageAlt?: string }) {
   const { id, filename: name } = file;
   const video = file.kind !== "document";
   const thumbnail = video ? file.media_info?.thumbnail : null;
   const [failed, setFailed] = useState<string>();
   if (thumbnail && thumbnail !== failed) {
-    return <span aria-hidden="true" className="file-cover image-cover">
-      <img key={thumbnail} src={thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(thumbnail)} />
+    return <span aria-hidden={imageAlt ? undefined : true} className="file-cover image-cover">
+      <img key={thumbnail} src={thumbnail} alt={imageAlt || ""} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(thumbnail)} />
     </span>;
   }
   const hash = Array.from(id).reduce((n, c) => Math.imul(n ^ c.codePointAt(0)!, 16777619) >>> 0, 2166136261);
