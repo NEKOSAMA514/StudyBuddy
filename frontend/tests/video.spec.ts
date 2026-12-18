@@ -682,7 +682,7 @@ test("上传、等待总结、核对截图、时间跳转与刷新持久化", as
   await page.locator(".detail-back").click();
   await page.getByLabel("选择本地文件").setInputFiles(file);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "查看已有笔记" }).click();
+  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "打开笔记", exact: true }).click();
   await expect(page.locator(".overview p")).toHaveCount(2);
   await expect(page.getByRole("region", { name: "文件上传" })).toHaveCount(0);
   await page.evaluate(() => window.scrollTo(0, 0));

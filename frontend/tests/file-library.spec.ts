@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const samplePath = process.env.E2E_VIDEO_PATH!;
 if (!samplePath) throw new Error("请使用隔离浏览器服务并设置 E2E_VIDEO_PATH。");
@@ -225,7 +226,7 @@ test("重复上传打开已有笔记，不自动再分析", async ({ page, reque
   page.on("request", req => { if (req.method() === "POST" && /\/analyses$/.test(req.url())) analyses.push(req.url()); });
   await page.goto("/#summary");
   await page.getByLabel("选择本地文件", { exact: true }).setInputFiles(payload(video.filename));
-  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "查看已有笔记" }).click();
+  await page.getByRole("region", { name: "本地视频上传结果" }).getByRole("button", { name: "打开笔记", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`#summary/${video.id}$`));
   await expect(page.getByText("这是自动化测试返回的总结：视频介绍 TCP 慢启动。", { exact: true })).toBeVisible();
   expect(analyses).toHaveLength(0);
@@ -258,7 +259,12 @@ test("关闭设置回到原详情或列表，删除当前文件不跳到另一�
 });
 
 test("返回列表保持后台处理，并自动刷新完成状态", async ({ page, request }) => {
-  const video = await save(request, "后台处理.mp4");
+  // 和上传端到端用例一样用 15 秒样本，保留 OCR 和完整后台流程。
+  const sample = test.info().outputPath("background-processing.mp4");
+  execFileSync("ffmpeg", ["-nostdin", "-v", "error", "-i", samplePath, "-t", "15", "-c", "copy", sample]);
+  const saved = await request.post("/api/v1/videos", { multipart: { file: { name: "后台处理.mp4", mimeType: "video/mp4", buffer: readFileSync(sample) } } });
+  expect(saved.status()).toBe(201);
+  const video = await saved.json();
   const stops: string[] = [];
   page.on("request", req => { if (req.method() === "POST" && /\/stop$/.test(req.url())) stops.push(req.url()); });
   await page.goto(`/#summary/${video.id}`);
@@ -266,7 +272,8 @@ test("返回列表保持后台处理，并自动刷新完成状态", async ({ pa
   await page.getByRole("dialog", { name: "生成笔记" }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.locator(".detail-back").click();
-  const row = page.getByRole("region", { name: "文件列表", exact: true }).getByRole("row").filter({ hasText: video.filename });
+  const row = page.getByRole("region", { name: "文件列表", exact: true }).getByRole("row").filter({ has: page.getByTitle(video.filename, { exact: true }) });
+  await expect(row.getByText(/处理中|排队中/)).toBeVisible();
   await expect(row.getByText("笔记已生成", { exact: true })).toBeVisible({ timeout: 45000 });
   expect(stops).toHaveLength(0);
 });
@@ -312,4 +319,94 @@ test("不存在的详情地址提供返回入口，不自动选择其他文件",
   await expect(page.locator(".player-panel")).toHaveCount(0);
   await page.locator(".notice").getByRole("button", { name: "返回", exact: true }).click();
   await expect(page.getByRole("region", { name: "文件列表", exact: true })).toBeVisible();
+});
+
+test("失败重做保留旧笔记入口；进度与详情按任务状态区分", async ({ page, request }) => {
+  const video = await save(request, "已有版本.mp4");
+  const created = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { ocr_enabled: false } })).json();
+  await finish(request, created.task_id);
+  const item = (await (await request.get("/api/v1/videos")).json())[0];
+  expect(item.saved_note_id).toBe(created.task_id);
+  let status = "failed";
+  const current = () => ({ ...item.latest_task, id: "later-attempt", status, stage: "checking", notes_state: "none", notes_revision: 0 });
+  await page.route("**/api/v1/videos", route => route.fulfill({ json: [{ ...item, latest_task: current() }] }));
+  await page.route("**/api/v1/tasks/later-attempt", route => route.fulfill({ json: current() }));
+  await page.goto("/");
+  await page.evaluate(id => sessionStorage.setItem("studybuddy-upload-result", id), video.id);
+  await page.reload();
+  const card = page.getByRole("region", { name: "本地视频上传结果" });
+  await expect(card).toContainText("生成失败");
+  await card.getByRole("button", { name: "打开已有笔记" }).click();
+  await expect(page.getByText("这是自动化测试返回的总结：视频介绍 TCP 慢启动。", { exact: true })).toBeVisible();
+  await page.goBack();
+  await card.getByRole("button", { name: "查看详情" }).click();
+  await expect(page.locator(".video-column .task-panel")).toBeVisible();
+  await page.goBack();
+  await card.getByRole("button", { name: "重新生成", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "重新生成笔记" })).toBeVisible();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  status = "paused";
+  await page.reload();
+  await expect(card).toContainText("已停止");
+  await expect(card.getByRole("button", { name: "重新生成" })).toBeEnabled();
+  status = "running";
+  await page.reload();
+  await expect(card).toContainText("生成中");
+  await expect(card.getByRole("button", { name: "重新生成" })).toHaveCount(0);
+  await card.getByRole("button", { name: "查看进度" }).click();
+  await expect(page.locator(".video-column .task-panel")).toBeVisible();
+});
+
+test("工作台双卡明暗主题和四种宽度", async ({ page }) => {
+  const title = "数据结构与算法：散列表的冲突处理、查找与性能比较";
+  const metadata = { title, url: "https://www.youtube.com/watch?v=fixture", thumbnail: "/__test__/unavailable-cover", duration: 5025,
+    source: { platform: "youtube" }, qualities: [1080], default_quality: 1080, quality_options: [{ height: 1080, ext: "mp4", filesize: 328 * 1024 ** 2, approximate: false }] };
+  const task = { id: "visual-fixture", url: metadata.url, metadata, quality: 1080, status: "running", stage: "downloading", progress: 68.4, error: null };
+  await page.route("**/__test__/unavailable-cover", route => route.fulfill({ status: 404, body: "" }));
+  await page.route("**/api/v1/video-downloads/parse", route => route.fulfill({ json: metadata }));
+  await page.route("**/api/v1/video-downloads", route => route.fulfill({ json: task }));
+  await page.route("**/api/v1/video-downloads/visual-fixture", route => route.fulfill({ json: task }));
+  await page.goto("/");
+  await page.getByLabel("选择本地文件").setInputFiles(payload("操作系统课程录屏：进程与线程.mp4"));
+  const local = page.getByRole("region", { name: "本地视频上传结果" });
+  const online = page.getByRole("region", { name: "视频下载结果" });
+  await expect(local).toBeVisible();
+  await page.getByLabel("视频链接", { exact: true }).fill(metadata.url);
+  await page.getByRole("button", { name: "解析链接" }).click();
+  await online.getByRole("button", { name: "下载视频" }).click();
+  await expect(online).toContainText("01:23:45");
+  await expect(online.getByRole("progressbar")).toHaveAttribute("value", "68.4");
+  await expect(online.locator(".file-cover:not(.image-cover)")).toBeVisible();
+  const widths = test.info().project.name === "desktop-887" ? [320, 887] : [390, 1280];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width < 700 ? 844 : 900 });
+    for (const theme of ["light", "dark"]) {
+      if (await page.locator("html").getAttribute("data-theme") !== theme) {
+        const toggle = page.locator(".theme-toggle");
+        if (await toggle.isVisible()) await toggle.click();
+        else {
+          await page.getByRole("button", { name: /^显示主题/ }).click();
+          await page.getByRole("button", { name: theme === "dark" ? "夜读" : "暖纸", exact: true }).click();
+        }
+      }
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(online.getByRole("heading")).toHaveAttribute("title", title);
+      for (const card of [local, online]) expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const lc = (await local.locator(".file-cover").boundingBox())!;
+      const dc = (await online.locator(".file-cover").boundingBox())!;
+      expect(dc.width).toBeCloseTo(lc.width, 0);
+      expect(dc.height).toBeCloseTo(lc.height, 0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      if (width < 700) {
+        const percent = online.locator(".video-download-status small");
+        expect(await percent.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + 8, box.top + box.height / 2);
+          return hit === el || el.contains(hit);
+        })).toBe(true);
+      }
+      await page.screenshot({ path: test.info().outputPath(`workspace-${theme}-${width}.png`), fullPage: true, animations: "disabled" });
+    }
+  }
 });
