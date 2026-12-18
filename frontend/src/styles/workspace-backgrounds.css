@@ -1,0 +1,42 @@
+/* Background-only companion to the graphite reader. Never replace the shared
+   palette: buttons, fields, links and status indicators use those same tokens. */
+:root[data-theme="light"] {
+  --workspace-bg-page: #F6F6F3;
+  --workspace-bg-rail: #F0F1ED;
+  --workspace-bg-surface: #FCFCF9;
+  --workspace-bg-muted: #EDEEEA;
+  --workspace-bg-upload: #EBF0EB;
+  --workspace-bg-link: #F4EEEA;
+  --workspace-bg-tint: #E2EBE5;
+}
+:root[data-theme="dark"] {
+  --workspace-bg-page: #222222;
+  --workspace-bg-rail: #1F201F;
+  --workspace-bg-surface: #2B2C2B;
+  --workspace-bg-muted: #333533;
+  --workspace-bg-upload: #2B3430;
+  --workspace-bg-link: #36302D;
+  --workspace-bg-tint: #34443C;
+}
+:root:is([data-theme="light"], [data-theme="dark"]) {
+  &:not(:has(.reader-paper)) {
+    background-color: var(--workspace-bg-page);
+    & .topbar { background-color: var(--workspace-bg-page); }
+    & .sidebar { background-color: var(--workspace-bg-rail); }
+    & :is(section.panel, .download-result) { background-color: var(--workspace-bg-surface); }
+    & :is(.overview, .task-activity, .notes-partial, .citation-table, .citation-table th) {
+      background-color: var(--workspace-bg-muted);
+    }
+    & .note-intake .file-upload { background-color: var(--workspace-bg-upload); }
+    & .note-intake .video-download { background-color: var(--workspace-bg-link); }
+  }
+
+  /* Shared dialogs have the same backdrop whether opened from a reader or elsewhere. */
+  & :is(dialog.settings-dialog, dialog.file-edit-dialog, .settings-card, .generation-actions) {
+    background-color: var(--workspace-bg-surface);
+  }
+  & :is(.local-model-detail, .setup-info-panel) { background-color: var(--workspace-bg-muted); }
+  & .generation-head {
+    background-image: linear-gradient(105deg, var(--workspace-bg-surface), var(--workspace-bg-tint) 160%);
+  }
+}

@@ -16,6 +16,7 @@
 @import "./styles/download.css";
 @import "./styles/responsive.css";
 @import "./styles/reader.css";
+@import "./styles/workspace-backgrounds.css";
 
 /* 输入框只保留一圈内描边，避免表单在滚动面板中出现双重或裁切的焦点。 */
 :is(input:not([type=range], [type=checkbox], [type=radio], [type=file], [type=hidden], [type=search], #video-link), select, textarea):focus,
