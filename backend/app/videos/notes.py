@@ -11,9 +11,8 @@ def partial_notice(result):
     if result.get("complete", True):
         return []
     if result.get("note_style") == "concise":
-        cursor = result["source_cursor"]
         return [f"未完成笔记：已完成 {result['completed_segments']}/{result['total_segments']} 段，"
-                f"处理至原记录 {cursor['evidence_id']} 的第 {cursor['offset']} 字符。", ""]
+                f"覆盖至 {timestamp(result['covered_until_seconds'])}。", ""]
     if result.get("format_version") == 5:
         return [f"未完成笔记：可读 {result['published_chapters']}/{result['total_chapters']} 章，"
                 f"已完成 {result['completed_chapters']}/{result['total_chapters']} 章。", ""]
@@ -94,9 +93,9 @@ def concise_markdown(filename, duration, result):
     lines = [*partial_notice(result), f"# {escape_markdown(result['title'])}", "",
              f"来源视频：{escape_markdown(filename)}", "", f"视频时长：{timestamp(duration)}", ""]
     for chapter in result["chapters"]:
-        if result["total_segments"] > 1:
+        if result["total_segments"] > 1 and chapter["title"].strip() != result["title"].strip():
             lines.extend([f"## {escape_markdown(chapter['title'])}", ""])
-        lines.extend([plain_timestamps(chapter["markdown"]), "", f"来源定位：{timestamp(chapter['start_seconds'])}–{timestamp(chapter['end_seconds'])}", ""])
+        lines.extend([plain_timestamps(chapter["markdown"]), "", "来源定位：" + "、".join(_time_ranges(chapter, "–")), ""])
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -168,7 +168,7 @@ export function Notes({
                     {!concise && <NoteMarkButton state={marks} chapter={heading.chapter_id} />}
                     {!concise && !reader && citation(heading)}
                   </div>
-                  {(!concise || (result.total_segments || 1) > 1) && <div className="note-heading"><h3>{heading.title}</h3></div>}
+                  {(!concise || ((result.total_segments || 1) > 1 && heading.title.trim() !== result.title.trim())) && <div className="note-heading"><h3>{heading.title}</h3></div>}
                   <div className="note-subsection">
                     <Suspense fallback={<p className="note-markdown-loading" role="status">正在显示正文…</p>}>
                         <NoteMarkdown onTimeJump={concise ? seconds => jump(seconds, anchor) : undefined}

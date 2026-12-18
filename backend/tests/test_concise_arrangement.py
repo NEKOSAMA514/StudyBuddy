@@ -86,3 +86,57 @@ def test_old_body_and_manifest_cache_not_reused(tmp_path, concise_calls, monkeyp
             assert fresh["generation_key"] != previous["generation_key"]
             assert len(concise_calls) == 2 and len(list(tmp_path.glob("*concise-body*.json"))) == 2
     asyncio.run(run())
+
+
+def test_arranged_reader_export_marks_and_search(app, client, video_file, concise_calls):
+    from app.db import Task
+    from app.videos.pipeline import Pipeline
+    from .conftest import upload
+    from .fakes import FakeRecognizer
+
+    class Recognizer(FakeRecognizer):
+        def ocr_video(self, samples, on_sample, **kwargs):
+            return [{"text": ch * 2300, "confidence": 99, "start_seconds": t, "end_seconds": t}
+                    for ch, t in zip("甲乙丙丁", [0.1, 0.4, 0.9, 1.6])]
+    seen = []
+    def response(payload, value):
+        if "sections" in payload:
+            assert len(seen) > 1
+            groups = [{"title": "归并主题", "sections": [s["id"] for s in reversed(payload["sections"])]}]
+            return {"title": "归并主题", "groups": groups}
+        k = len(seen) + 1
+        seen.append(k)
+        return {**value, "markdown": f"## 小节{k} [回看](#source-E1)\n\n特定要点{k}：条件与公式 " + r"\(v=d/t\)"}
+    concise_calls.hook = response
+    assert client.put("/api/v1/settings/note-style", json={"summary_prompt": "", "input_text_limit": 5000}).is_success
+    assert client.put("/api/v1/settings/model", json={"token": "mock", "stream": False}).is_success
+    v = upload(client, video_file)
+    tid = client.post(f"/api/v1/videos/{v['id']}/analyses", json={"note_style": "concise"}).json()["task_id"]
+    Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics, Recognizer, ModelClient).run(tid)
+    status = client.get(f"/api/v1/tasks/{tid}").json()
+    assert status["status"] == "succeeded", status
+    base = f"/api/v1/analyses/{tid}"
+    result = client.get(base).json()
+    chapter, = result["chapters"]
+    target = chapter["chapter_id"]
+    assert result["model_requests"] == len(seen) + 1
+    assert len(chapter["time_ranges"]) > 1
+    md = client.get(base + "/notes?format=md").text
+    assert md.count("归并主题") == 1 and "#source-" not in md and "#video-time-" not in md
+    assert md.count("$v=d/t$") == chapter["markdown"].count("$v=d/t$") == len(seen)
+    assert [md.index(f"## 小节{k} ") for k in reversed(seen)] == sorted(md.index(f"## 小节{k} ") for k in seen)
+    r = client.put(f"/api/v1/note-marks/video/{tid}", json={"chapter_id": target, "heading_index": 1, "marked": True})
+    assert r.is_success
+    mark, = client.get("/api/v1/note-marks").json()["items"]
+    assert mark["chapter_id"] == target and mark["title"].startswith(f"小节{seen[-1]} ")
+    hit, = client.get("/api/v1/notes/search", params={"q": f"特定要点{seen[-1]}"}).json()["items"]
+    assert hit["chapter_id"] == target
+    # 保留未变的原始记录，把保存的回看秒数伪造后，读取和下载必须拒绝。
+    with app.state.sessions.begin() as session:
+        task = session.get(Task, tid)
+        damaged = deepcopy(task.result)
+        original = damaged["source_chapters"][0]
+        original["markdown"] = original["markdown"].replace("#video-time-", "#video-time-9", 1)
+        task.result = damaged
+    assert client.get(base).json()["error"]["code"] == "invalid_timestamp"
+    assert client.get(base + "/notes?format=md").json()["error"]["code"] == "invalid_timestamp"

@@ -12,7 +12,7 @@ from .schemas import LEGACY_FORMAT_VERSION
 from .versions import CONCISE_PROMPT_VERSION, digest
 from .concise_arrangement import section_catalog, assemble
 from .schemas import validate_evidence_timestamps
-from .timestamps import render_timestamps
+from .timestamps import render_timestamps, verify_timestamps
 
 
 def payload_for(title, primary, context):
@@ -51,6 +51,14 @@ def validate_result(result, evidence, duration):
         validate_markdown(chapter["markdown"])
         if chapter["chapter_id"] != f"S{number}":
             raise AppError("invalid_checkpoint", "简洁笔记片段编号不连续。")
+        if result.get("source_anchor_version") == 1:
+            try:
+                anchors = chapter["time_anchor_ids"]
+                if not anchors or not set(anchors) <= set(chapter["evidence_ids"]):
+                    raise ValueError("anchor_outside_segment")
+                verify_timestamps(chapter["markdown"], anchors, evidence)
+            except (KeyError, ValueError, TypeError) as exc:
+                raise AppError("invalid_timestamp", "回看定位与原始来源不一致。") from exc
         items = []
         for span in chapter["evidence_spans"]:
             source = evidence.get(span["evidence_id"])
@@ -72,7 +80,7 @@ def validate_result(result, evidence, duration):
         raise AppError("invalid_checkpoint", "简洁笔记覆盖进度与字符范围不一致。")
     if "source_chapters" in result:
         try:
-            plan, expected_chapters = assemble(result["arrangement"], section_catalog(originals))
+            plan, expected_chapters = assemble(result["arrangement"], section_catalog(originals, evidence))
             if result["title"] != plan["title"] or result["chapters"] != expected_chapters:
                 raise ValueError("display_differs_from_source")
         except (ValueError, KeyError) as exc:
@@ -150,14 +158,17 @@ class ConciseVideoGeneration:
             content_type = value["content_type"]
             atomic_json(type_path, content_type)
             items = segment["primary"]
+            anchors = []
+            markdown = render_timestamps(value["markdown"], time_sources, anchors=anchors)
+            original_ids = {item["id"]: source["id"] for item, source in zip(payload["primary"], items)}
             chapters.append({"chapter_id": f"S{number}", "title": value["title"],
-                "markdown": render_timestamps(value["markdown"], time_sources),
+                "markdown": markdown, "time_anchor_ids": [original_ids[key] for key in anchors],
                 "evidence_ids": list(dict.fromkeys(i["id"] for i in items)),
                 "evidence_spans": [{"evidence_id": i["id"], "start_offset": i["start_offset"], "end_offset": i["end_offset"]} for i in items],
                 "start_seconds": min(i["start_seconds"] for i in items), "end_seconds": max(i["end_seconds"] for i in items),
                 "timestamp_basis": "speech" if any(i["kind"] == "speech" for i in items) else "frame"})
             index, _ = validate_coverage(self.sources, segments[:number])
-            result = {"format_version": LEGACY_FORMAT_VERSION, "note_style": "concise", "content_type": content_type,
+            result = {"source_anchor_version": 1, "format_version": LEGACY_FORMAT_VERSION, "note_style": "concise", "content_type": content_type,
                 "title": value["title"] if len(segments) == 1 else self.title, "tags": [], "overview_paragraphs": [],
                 "source_issues": [], "segment_guides": [], "chapters": list(chapters), "complete": number == len(segments),
                 "completed_segments": number, "total_segments": len(segments), "generation_key": self.key,
@@ -176,9 +187,9 @@ class ConciseVideoGeneration:
         self.check()
         emit(self.model, "preparing", operation="concise_arrange", message="分段正文已保存，正在全局整理")
         try:
-            catalog = section_catalog(result["chapters"])
+            catalog = section_catalog(result["chapters"], {s["id"]: s for s in self.sources})
             payload = {"video_title": self.title, "content_type": result["content_type"],
-                       "sections": [entry for entry, _, _ in catalog.values()]}
+                       "sections": [entry for entry, _, _, _ in catalog.values()]}
             path = self.path("concise-arrange", payload)
             def validate(raw):
                 return assemble(raw, catalog)[0]

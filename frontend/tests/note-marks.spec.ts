@@ -382,3 +382,36 @@ test("重点列表按资料种类筛选并直接取消标记，失败保留内�
   expect(state.writes).toEqual(Array(2).fill({ id: "previous", chapter_id: "C1", heading_index: 2, marked: false }));
   expect(state.marks.latest).toHaveLength(1);
 });
+
+test("编排后的简洁视频沿展示顺序定位目录、回看和重点", async ({ page }) => {
+  const { state, result, open, root } = await reader(page, "video", "concise");
+  result.total_segments = result.completed_segments = 2;
+  Object.assign(result.chapters[0], { chapter_id: "G-S2-1", title: result.title,
+    markdown: "## 先读结论 [00:01](#video-time-1.25)\n\n关键公式 $v=d/t$。\n\n## 再读条件 [00:00](#video-time-0.25)\n\n限制条件。",
+    time_ranges: [{ start_seconds: .25, end_seconds: .3 }, { start_seconds: 1.25, end_seconds: 1.5 }] });
+  result.chapters.splice(1);
+  await open();
+  const chapter = root.locator("#note-block-G-S2-1");
+  await expect(chapter.locator("h2")).toHaveText(["先读结论 00:01", "再读条件 00:00"]);
+  await expect(root.getByRole("heading", { name: result.title, exact: true })).toHaveCount(1);
+  await expect(chapter.locator(".katex")).toHaveCount(1);
+  await page.getByRole("button", { name: "章节目录", exact: true }).click();
+  await page.getByRole("button", { name: "跳转到第 1 章：" + result.title }).click();
+  await expect(chapter).toBeFocused();
+  await chapter.locator(".note-mark-button").nth(1).click();
+  expect(state.writes.at(-1)).toMatchObject({ chapter_id: "G-S2-1", heading_index: 2 });
+  const video = page.locator("video");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  // 此路由模拟不提供 HTTP Range；观察播放器收到的 seek，实际解码在 note-styles 中验证。
+  await video.evaluate((v: HTMLVideoElement) => {
+    const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")!;
+    Object.defineProperty(v, "currentTime", {
+      configurable: true, get: () => original.get!.call(v),
+      set: value => { v.dataset.requestedSeek = String(value); original.set!.call(v, value); },
+    });
+  });
+  const replay = chapter.getByRole("link", { name: "00:01" });
+  await expect(replay).toHaveAttribute("href", "#video-time-1.25");
+  await replay.click();
+  await expect(video).toHaveAttribute("data-requested-seek", "1.25");
+});

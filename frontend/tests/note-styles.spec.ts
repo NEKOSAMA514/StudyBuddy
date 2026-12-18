@@ -249,6 +249,8 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog.getByRole("radio", { name: "详尽笔记" })).toBeChecked();
   await dialog.getByRole("radio", { name: "简洁笔记" }).check();
+  // 此用例验证已有语音定位，不等待 120 次模拟 OCR。
+  await dialog.getByLabel("识别画面文字（OCR）").uncheck();
   const created = page.waitForResponse(r => r.url().endsWith(`/videos/${video.id}/analyses`) && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   const { task_id } = await (await created).json();
@@ -297,7 +299,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await bodyTimes.nth(1).click();
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(0.25, 2);
   await page.unroute(`**/api/v1/analyses/${task_id}`);
-  const detailed = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { note_style: "detailed" } })).json();
+  const detailed = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { note_style: "detailed", ocr_enabled: false } })).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/tasks/${detailed.task_id}`)).json()).status).toBe("succeeded");
   await page.reload();
   await expect(page.locator("#video-notes .cite-button")).toHaveText("查看本章依据");

@@ -20,7 +20,7 @@ PROMPT_VERSION = "video-notes-v17-chapter-modes-" + digest([
     {key: schema.model_json_schema() for key, schema in SCHEMAS.items() if key not in {"concise", "concise_arrange"}}])
 
 CONCISE_PROMPT_VERSION = "video-concise-arranged-" + digest([
-    VIDEO_INSTRUCTIONS["concise"], VIDEO_INSTRUCTIONS["concise_arrange"],
+    "verified-section-anchors-v1", VIDEO_INSTRUCTIONS["concise"], VIDEO_INSTRUCTIONS["concise_arrange"],
     SCHEMAS["concise"].model_json_schema(), SCHEMAS["concise_arrange"].model_json_schema(),
     list(CONTENT_TYPES.values()), {name: VIDEO_STYLES[name] for name in CONTENT_TYPES}])
 
