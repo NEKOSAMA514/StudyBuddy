@@ -957,7 +957,7 @@ test("上传后手动确认模型，取消不分析，确认后只覆盖本次�
   await expect(dialog.getByRole("button", { name: "读取当前 API 可用模型" })).toHaveCount(0);
   await dialog.getByLabel("OCR 模型", { exact: true }).selectOption("rapidocr");
   await dialog.getByRole("combobox", { name: "API 配置", exact: true }).selectOption(profileId);
-  await dialog.getByRole("combobox", { name: /^笔记风格/ }).selectOption("detailed");
+  await dialog.getByRole("radio", { name: "详尽笔记" }).check();
   await page.screenshot({ path: test.info().outputPath("analysis-setup-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 598, height: 871 });
   await expect.poll(() => dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);

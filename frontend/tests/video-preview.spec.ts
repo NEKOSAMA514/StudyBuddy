@@ -135,7 +135,11 @@ test("切换风格和API重新估算，迟到响应不覆盖新选择，失败�
   });
   const dialog = await open(page, video.id);
   await expect(dialog.locator(".video-analysis-preview")).toContainText("正在检查已有识别材料");
-  await dialog.getByLabel("笔记风格").selectOption("concise");
+  const detailed = dialog.getByRole("radio", { name: "详尽笔记" });
+  await expect(detailed).toBeChecked();
+  await detailed.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(dialog.getByRole("radio", { name: "简洁笔记" })).toBeChecked();
   await expect(dialog.locator(".video-analysis-preview")).toContainText("20,000 字符 · 预计 2 段");
   release();
   const reloaded = page.waitForResponse(r => r.url().includes("/analysis-preview?") && new URL(r.url()).searchParams.get("llm_profile_id") === profile.id);
@@ -145,7 +149,7 @@ test("切换风格和API重新估算，迟到响应不覆盖新选择，失败�
   await expect(dialog.locator(".video-analysis-preview")).not.toContainText("111 字符");
   await page.unroute(`**/videos/${video.id}/analysis-preview?*`);
   await page.route(`**/videos/${video.id}/analysis-preview?*`, route => route.fulfill({ status: 503, json: { message: "预估读取失败" } }));
-  await dialog.getByLabel("笔记风格").selectOption("detailed");
+  await dialog.getByRole("radio", { name: "详尽笔记" }).check();
   await expect(dialog.locator(".video-analysis-preview")).toContainText("暂无法读取材料规模");
   await expect(dialog.getByRole("button", { name: "生成笔记", exact: true })).toBeEnabled();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();

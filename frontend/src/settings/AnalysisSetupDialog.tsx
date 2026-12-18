@@ -6,7 +6,7 @@ import { GenerationSetupDialog } from "./GenerationSetupDialog";
 import { useEffect, useState } from "react";
 import type { RecognitionCatalog, AnalysisSelection } from "../types";
 import type { VideoAnalysisPreview } from "../types";
-import { NoteStyleSelect } from "./NoteStyleSelect";
+import { NoteStyleCards } from "./NoteStyleCards";
 import { apiUrl, ReportedError, isAbortError, reportClientError, requestJSON } from "../api";
 
 
@@ -137,7 +137,7 @@ export function AnalysisSetupDialog({
       <GenerationSource file={source} characters={ready && preview?.key === previewKey ? preview.value?.character_count : null} />
       {selection && catalog ? <>
         <section className="generation-section settings-card">
-          <NoteStyleSelect value={selection.note_style} disabled={busy}
+          <NoteStyleCards value={selection.note_style} disabled={busy}
             onChange={note_style => setSelection({ ...selection, note_style })} />
         </section>
         <section className="generation-section settings-card" aria-label="内容识别">
