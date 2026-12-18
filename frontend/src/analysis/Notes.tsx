@@ -173,7 +173,7 @@ export function Notes({
                   {(!concise || grouped) && <div className="note-heading"><h3>{heading.title}</h3></div>}
                   <div className="note-subsection">
                     <Suspense fallback={<p className="note-markdown-loading" role="status">正在显示正文…</p>}>
-                        <NoteMarkdown headingOffset={concise ? (grouped ? 2 : 1) : 0} onTimeJump={concise ? seconds => jump(seconds, anchor) : undefined}
+                        <NoteMarkdown separateHeadingTime={concise && !!reader} headingOffset={concise ? (grouped ? 2 : 1) : 0} onTimeJump={concise ? seconds => jump(seconds, anchor) : undefined}
                           headingAction={concise && marks.enabled ? index => <NoteMarkButton state={marks} chapter={heading.chapter_id} heading={index} /> : undefined}>
                           {heading.markdown}
                         </NoteMarkdown>

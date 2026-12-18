@@ -439,7 +439,8 @@
 .reader-paper .section-label { padding-bottom: 14px; border-bottom: 1px solid var(--reading-line); }
 .reader-paper .summary-section { margin-bottom: 50px; padding-bottom: 0; border: 0; }
 /* 章节先读标题。来源和标星靠右，正文始终占满行宽，引用入口单独留在文末。 */
-.reader-paper:not([data-note-style="concise"]) .summary-section {
+.reader-paper:not([data-note-style="concise"]) .summary-section,
+.reader-paper .note-subheading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(46%);
   column-gap: 12px;
@@ -490,19 +491,36 @@
   margin: 0;
 }
 .chapter-meta .note-mark-button[aria-pressed="true"] { color: var(--warning); background: var(--warning-bg); }
-.reader-paper .chapter-meta .time-button, .reader-paper .document-source-jump {
+.reader-paper .chapter-meta .time-button, .reader-paper .document-source-jump, .reader-paper .note-subheading-actions > a {
   padding: 5px 10px;
   color: var(--primary);
   background: var(--primary-soft);
   border-radius: 8px;
 }
-.reader-paper .chapter-meta .time-button::before {
+.reader-paper :is(.chapter-meta .time-button, .note-subheading-actions > a)::before {
   content: "";
   display: inline-block;
   margin-right: 6px;
   border-block: 4px solid transparent;
   border-left: 6px solid currentColor;
 }
+.reader-paper .note-subheading-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.reader-paper .note-subheading-actions > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  font-size: 13px;
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.reader-paper .note-subheading-actions > a:hover { color: var(--reading-link); }
+.reader-paper .note-subheading-actions .note-mark-control { display: grid; justify-items: end; max-width: 8rem; }
 .reader-paper .note-mark-button {
   background: transparent;
   color: var(--text-secondary);
@@ -553,6 +571,18 @@
 }
 .reader-paper .markdown-content > p { margin-block: .8em; }
 .reader-paper .markdown-content :is(p, li) > strong { color: var(--reading-title); background: linear-gradient(transparent 68%, var(--reading-wash) 68%); }
+.reader-paper#video-notes[data-note-style="concise"] .note-markdown > .markdown-content > .note-subheading:not(:first-child) {
+  border: 0;
+  padding: 0;
+  margin-top: 1.65em;
+}
+.reader-paper#video-notes[data-note-style="concise"] .note-subheading > h2 {
+  font-size: calc(var(--reader-size) * 20 / 17);
+  margin: 0;
+  padding-left: 0;
+}
+.reader-paper#video-notes[data-note-style="concise"] .note-subheading > h2::before { content: none; }
+.reader-paper#video-notes[data-note-style="concise"] .markdown-content :is(p, li) > strong { background: none; }
 .reader-paper .markdown-content li::marker { color: var(--reading-link); font-weight: 600; }
 .reader-paper .markdown-content > ol:not([start]) { list-style: none; padding-left: 0; counter-reset: point; }
 .reader-paper .markdown-content > ol:not([start]) > li { position: relative; padding-left: 2.1em; counter-increment: point; }

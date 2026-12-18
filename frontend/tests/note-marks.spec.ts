@@ -92,7 +92,11 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
     await expect(controls.first()).toBeEnabled();
     if (style === "concise") {
       await expect(root.locator(".note-heading h2")).toHaveCount(5);
-      await expect(root.locator(".note-heading h2")).toHaveText(["相同标题 00:05", "相同标题 00:10", "Setext小标题", "引用小标题", /动力学/]);
+      await expect(root.locator(".note-heading h2")).toHaveText([
+        ...(kind === "video" ? ["相同标题", "相同标题"] : ["相同标题 00:05", "相同标题 00:10"]),
+        "Setext小标题", "引用小标题", /动力学/,
+      ]);
+      if (kind === "video") await expect(root.locator(".chapter-meta .time-button")).toHaveCount(2);
       await expect(root.locator("[data-footnotes] .note-mark-button")).toHaveCount(0);
       await expect(root.locator(".note-title .note-mark-button, h1 .note-mark-button, h3 .note-mark-button")).toHaveCount(0);
       for (let index = 0; index < 5; index++) {
@@ -396,7 +400,8 @@ test("编排后的简洁视频沿展示顺序定位目录、回看和重点", as
   await expect(chapter.locator(".chapter-meta")).toHaveCount(0);
   await expect(chapter.getByRole("heading", { level: 3, name: "关键比较" })).toHaveCount(1);
   const sections = chapter.locator("h2[aria-level='4']");
-  await expect(sections).toHaveText(["先读结论 00:01", "再读条件 00:00"]);
+  await expect(sections).toHaveText(["先读结论", "再读条件"]);
+  await expect(chapter.locator(".note-subheading-actions > a")).toHaveText(["00:01", "00:00"]);
   // Playwright 的 getByRole(level) 对原生标题只读标签；直接核对浏览器无障碍树。
   const cdp = await page.context().newCDPSession(page);
   const { root: document } = await cdp.send("DOM.getDocument");
@@ -409,8 +414,14 @@ test("编排后的简洁视频沿展示顺序定位目录、回看和重点", as
   await page.getByRole("button", { name: "章节目录", exact: true }).click();
   await page.getByRole("button", { name: "跳转到第 1 章：关键比较" }).click();
   await expect(chapter).toBeFocused();
+  await page.getByRole("button", { name: "再读条件", exact: true }).click();
+  await expect(sections.nth(1)).toBeFocused();
   await chapter.locator(".note-mark-button").nth(1).click();
   expect(state.writes.at(-1)).toMatchObject({ chapter_id: "G-S2-1", heading_index: 2 });
+  await page.getByRole("button", { name: "重点章节", exact: true }).click();
+  await expect(page.locator(".chapter-subheading")).toHaveText(["再读条件"]);
+  await page.getByRole("button", { name: "再读条件", exact: true }).click();
+  await expect(sections.nth(1)).toBeFocused();
   const video = page.locator("video");
   await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
   // 此路由模拟不提供 HTTP Range；观察播放器收到的 seek，实际解码在 note-styles 中验证。
@@ -425,4 +436,65 @@ test("编排后的简洁视频沿展示顺序定位目录、回看和重点", as
   await expect(replay).toHaveAttribute("href", "#video-time-1.25");
   await replay.click();
   await expect(video).toHaveAttribute("data-requested-seek", "1.25");
+  await chapter.getByRole("link", { name: "00:00" }).press("Enter");
+  await expect(video).toHaveAttribute("data-requested-seek", "0.25");
+});
+
+for (const { theme, width, size } of [
+  { theme: "light", width: 1280, size: 17 },
+  { theme: "dark", width: 1280, size: 17 },
+  { theme: "dark", width: 375, size: 24 },
+]) test(`简洁视频阅读页对齐长短标题与右侧操作 [${theme}/${width}]`, async ({ page }, testInfo) => {
+  const long = "基本术语与三要素：逻辑结构、存储结构、运算";
+  await page.setViewportSize({ width, height: 871 });
+  await page.addInitScript(({ theme, size }) => {
+    localStorage.setItem("studybuddy-theme", theme);
+    localStorage.setItem("studybuddy-reader-size", String(size));
+    localStorage.setItem("studybuddy-reader-spacing", "2.2");
+  }, { theme, size });
+  const { result, open, root } = await reader(page, "video", "concise");
+  result.total_segments = result.completed_segments = 2;
+  result.chapters.splice(1);
+  Object.assign(result, { source_anchor_version: 1 });
+  Object.assign(result.chapters[0], { title: "数据结构入门", markdown:
+    "## 读法 [00:01](#video-time-1.25)\n\n**先分清数据和数据元素。**\n\n"
+    + `## ${long} [01:16](#video-time-76.25)\n\n通讯录里，整本通讯录是数据，每个联系人是数据元素。` });
+  await open();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  const chapter = root.locator(".summary-section");
+  const rows = chapter.locator(".note-subheading");
+  await expect(rows.locator("h2")).toHaveText(["读法", long]);
+  await expect(rows.locator("a")).toHaveText(["00:01", "01:16"]);
+  await expect(rows.locator(".note-mark-button")).toHaveCount(2);
+  const geometry = await rows.evaluateAll(elements => elements.map(row => {
+    const title = row.querySelector("h2")!, replay = row.querySelector("a")!, star = row.querySelector("button")!;
+    const bounds = (node: Element) => node.getBoundingClientRect().toJSON();
+    return {
+      row: bounds(row), title: bounds(title), replay: bounds(replay), star: bounds(star),
+      paragraph: bounds(row.nextElementSibling!),
+      lineHeight: parseFloat(getComputedStyle(title).lineHeight),
+      titleSize: parseFloat(getComputedStyle(title).fontSize),
+      rule: getComputedStyle(row).borderTopWidth,
+      stripe: getComputedStyle(title, "::before").content,
+    };
+  }));
+  for (const item of geometry) {
+    expect(item.title.left).toBeCloseTo(item.row.left, 0);
+    expect(item.title.right).toBeLessThanOrEqual(item.replay.left);
+    expect(item.replay.right).toBeLessThanOrEqual(item.star.left);
+    expect(item.star.right).toBeCloseTo(item.row.right, 0);
+    expect(item.paragraph.width).toBeCloseTo(item.row.width, 0);
+    expect(item.titleSize).toBeCloseTo(size * 20 / 17, 1);
+    expect(item.rule).toBe("0px");
+    expect(item.stripe).toBe("none");
+  }
+  expect(geometry[0].star.left).toBeCloseTo(geometry[1].star.left, 0);
+  expect(geometry[0].replay.left).toBeCloseTo(geometry[1].replay.left, 0);
+  if (width === 375) expect(geometry[1].title.height).toBeGreaterThan(geometry[1].lineHeight * 1.9);
+  expect(await chapter.locator(".note-heading > h3").evaluate(h => parseFloat(getComputedStyle(h).fontSize))).toBeCloseTo(size * 26 / 17);
+  const emphasis = chapter.locator("p > strong");
+  await expect(emphasis).toHaveCSS("font-weight", "650");
+  await expect(emphasis).toHaveCSS("background-image", "none");
+  expect(await emphasis.locator("..").evaluate(p => parseFloat(getComputedStyle(p).lineHeight))).toBeCloseTo(size * 2.2);
+  await page.screenshot({ path: testInfo.outputPath(`${theme}-${width}.png`) });
 });

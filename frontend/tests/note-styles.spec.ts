@@ -77,11 +77,13 @@ for (const kind of ["video", "document"] as const) {
         await expect(root).toHaveAttribute("data-note-style", "concise");
         await expect(root.locator(".note-markdown h2")).toHaveCount(3);
         expect(await root.locator(".summary-section > .note-heading > h3").first().evaluate(typography)).toEqual(chapter);
-        expect(await root.locator(".note-markdown h2").first().evaluate(typography)).toEqual(subtopic);
+        expect(await root.locator(".note-markdown h2").first().evaluate(typography)).toEqual(
+          video ? { ...subtopic, size: lowerHeading.size, lineHeight: lowerHeading.lineHeight, marginBottom: "0px" } : subtopic,
+        );
         expect(await root.locator(".note-markdown h3").first().evaluate(typography)).toEqual(lowerHeading);
         expect(await root.locator(".note-title").evaluate(typography)).toEqual(title);
         expect(await root.locator(".note-markdown p").first().evaluate(typography)).toEqual(paragraph);
-        await expect(root.locator(".note-markdown .note-heading").nth(1)).toHaveCSS("border-top-width", "3px");
+        await expect(root.locator(".note-markdown .note-heading").nth(1)).toHaveCSS("border-top-width", video ? "0px" : "3px");
         await expect(root.locator(".overview")).toHaveCount(0);
         await expect(page.locator(".chapter-mark")).toHaveCount(2);
         if (video) await expect(root.locator(".cite-button")).toHaveCount(0);
@@ -259,7 +261,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await expect(page.locator("#video-notes .video-overview")).toHaveCount(0);
   await expect(page.locator("#video-notes .cite-button")).toHaveCount(0);
   await expect(page.locator("#video-notes .evidence-table")).toHaveCount(0);
-  const time = page.locator('#video-notes .note-markdown h2 a[href="#video-time-0"]');
+  const time = page.locator('#video-notes .note-subheading-actions > a[href="#video-time-0"]');
   await expect(time).toHaveText("00:00");
   await expect(page.locator("#video-notes .chapter-meta")).toHaveCount(0);
   await expect(page.locator('#video-notes .note-markdown p a[href^="#video-time-"]')).toHaveCount(0);
@@ -293,7 +295,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
     await route.fulfill({ response, json: value });
   });
   await page.reload();
-  const bodyTimes = page.locator('#video-notes .note-markdown h2 a');
+  const bodyTimes = page.locator('#video-notes .note-subheading-actions > a');
   await expect(bodyTimes).toHaveText(["00:01", "00:00"]);
   await bodyTimes.first().click();
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(1.25, 2);
@@ -303,6 +305,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   const detailed = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { note_style: "detailed", ocr_enabled: false } })).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/tasks/${detailed.task_id}`)).json()).status).toBe("succeeded");
   await page.reload();
+  await expect(page.locator("#video-notes .note-subheading")).toHaveCount(0);
   await expect(page.locator("#video-notes .cite-button")).toHaveText("查看本章依据");
   await page.locator("#video-notes .cite-button").click();
   await expect(page.locator("#video-notes")).toContainText("收起本章依据");
