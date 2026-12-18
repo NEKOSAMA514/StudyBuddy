@@ -10,7 +10,7 @@ from ..analysis.schemas import ConciseNote
 from ..errors import AppError, TaskPaused
 from .schemas import LEGACY_FORMAT_VERSION
 from .versions import CONCISE_PROMPT_VERSION, digest
-from .concise_arrangement import section_catalog, assemble
+from .concise_arrangement import section_catalog, assemble, check_editorial_title
 from .schemas import validate_evidence_timestamps
 from .timestamps import render_timestamps, verify_timestamps
 
@@ -80,7 +80,12 @@ def validate_result(result, evidence, duration):
         raise AppError("invalid_checkpoint", "简洁笔记覆盖进度与字符范围不一致。")
     if "source_chapters" in result:
         try:
-            plan, expected_chapters = assemble(result["arrangement"], section_catalog(originals, evidence))
+            version = result.get("arrangement_version", 1)
+            if version not in (1, 2):
+                raise ValueError("unknown_arrangement_version")
+            legacy = version == 1
+            catalog = section_catalog(originals, evidence, legacy=legacy)
+            plan, expected_chapters = assemble(result["arrangement"], catalog, legacy=legacy)
             if result["title"] != plan["title"] or result["chapters"] != expected_chapters:
                 raise ValueError("display_differs_from_source")
         except (ValueError, KeyError) as exc:
@@ -143,6 +148,7 @@ class ConciseVideoGeneration:
                 value = ConciseNote.model_validate(raw).model_dump()
                 if content_type and value["content_type"] != content_type:
                     raise ValueError("content_type_must_match_planned_video_type")
+                check_editorial_title(value["title"])
                 validate_markdown(value["markdown"])
                 render_timestamps(value["markdown"], time_sources)
                 return value
@@ -187,9 +193,14 @@ class ConciseVideoGeneration:
         self.check()
         emit(self.model, "preparing", operation="concise_arrange", message="分段正文已保存，正在全局整理")
         try:
-            catalog = section_catalog(result["chapters"], {s["id"]: s for s in self.sources})
-            payload = {"video_title": self.title, "content_type": result["content_type"],
-                       "sections": [entry for entry, _, _, _ in catalog.values()]}
+            evidence = {s["id"]: s for s in self.sources}
+            # 预算足够时让编辑看全更多小节；超限则缩短各节预览，不截断编号列表或增加请求。
+            for point_limit in (480, 180):
+                catalog = section_catalog(result["chapters"], evidence, point_limit=point_limit)
+                payload = {"video_title": self.title, "content_type": result["content_type"],
+                           "sections": [entry for entry, _, _, _ in catalog.values()]}
+                if self.model.input_characters("concise_arrange", payload) <= self.limit:
+                    break
             path = self.path("concise-arrange", payload)
             def validate(raw):
                 return assemble(raw, catalog)[0]
@@ -208,4 +219,4 @@ class ConciseVideoGeneration:
         self.check()
         atomic_json(path, plan)
         return {**result, "title": plan["title"], "source_chapters": result["chapters"],
-                "arrangement": plan, "chapters": chapters}
+                "arrangement_version": 2, "arrangement": plan, "chapters": chapters}

@@ -21,9 +21,10 @@ function Subheading({ node, children, ...props }: ComponentPropsWithoutRef<"h2">
 }
 
 // 统一渲染 Markdown、公式和代码，局部锚点隔离，来源链接交给领域回调。
-export default function NoteMarkdown({ children, onTimeJump, onSourceJump, density = "body", headingAction }: {
+export default function NoteMarkdown({ children, onTimeJump, onSourceJump, density = "body", headingOffset = 0, headingAction }: {
   children: string; onTimeJump?: (seconds: number) => void; density?: "body" | "source";
   onSourceJump?: (id: string) => void;
+  headingOffset?: number;
   headingAction?: (index: number) => ReactNode;
 }) {
   const prefix = `markdown-${useId()}-`;
@@ -53,7 +54,7 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
   return <div className="note-markdown" data-density={density}><div className="markdown-content" ref={root}>
     <HeadingAction.Provider value={headingAction}><Markdown
     remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath]}
-    rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction)]}
+    rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction, headingOffset)]}
     skipHtml
     disallowedElements={["img"]}
     components={{

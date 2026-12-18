@@ -386,17 +386,28 @@ test("重点列表按资料种类筛选并直接取消标记，失败保留内�
 test("编排后的简洁视频沿展示顺序定位目录、回看和重点", async ({ page }) => {
   const { state, result, open, root } = await reader(page, "video", "concise");
   result.total_segments = result.completed_segments = 2;
-  Object.assign(result.chapters[0], { chapter_id: "G-S2-1", title: result.title,
+  Object.assign(result.chapters[0], { chapter_id: "G-S2-1", title: "关键比较",
     markdown: "## 先读结论 [00:01](#video-time-1.25)\n\n关键公式 $v=d/t$。\n\n## 再读条件 [00:00](#video-time-0.25)\n\n限制条件。",
     time_ranges: [{ start_seconds: .25, end_seconds: .3 }, { start_seconds: 1.25, end_seconds: 1.5 }] });
+  Object.assign(result, { source_anchor_version: 1 });
   result.chapters.splice(1);
   await open();
   const chapter = root.locator("#note-block-G-S2-1");
-  await expect(chapter.locator("h2")).toHaveText(["先读结论 00:01", "再读条件 00:00"]);
+  await expect(chapter.locator(".chapter-meta")).toHaveCount(0);
+  await expect(chapter.getByRole("heading", { level: 3, name: "关键比较" })).toHaveCount(1);
+  const sections = chapter.locator("h2[aria-level='4']");
+  await expect(sections).toHaveText(["先读结论 00:01", "再读条件 00:00"]);
+  // Playwright 的 getByRole(level) 对原生标题只读标签；直接核对浏览器无障碍树。
+  const cdp = await page.context().newCDPSession(page);
+  const { root: document } = await cdp.send("DOM.getDocument");
+  const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: document.nodeId, selector: "#note-block-G-S2-1 h2" });
+  const { nodes } = await cdp.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+  expect(nodes[0].properties?.find(p => p.name === "level")?.value.value).toBe(4);
+  await cdp.detach();
   await expect(root.getByRole("heading", { name: result.title, exact: true })).toHaveCount(1);
   await expect(chapter.locator(".katex")).toHaveCount(1);
   await page.getByRole("button", { name: "章节目录", exact: true }).click();
-  await page.getByRole("button", { name: "跳转到第 1 章：" + result.title }).click();
+  await page.getByRole("button", { name: "跳转到第 1 章：关键比较" }).click();
   await expect(chapter).toBeFocused();
   await chapter.locator(".note-mark-button").nth(1).click();
   expect(state.writes.at(-1)).toMatchObject({ chapter_id: "G-S2-1", heading_index: 2 });

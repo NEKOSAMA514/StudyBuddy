@@ -9,7 +9,7 @@ from app.videos.model import ModelClient
 from .test_note_styles import concise_calls, settings
 
 
-@pytest.mark.parametrize("case", ["success", "timeout", "budget", "missing", "duplicate", "invented",
+@pytest.mark.parametrize("case", ["success", "selection", "timeout", "budget", "missing", "duplicate", "invented",
                                   "body_failure", "bad_source", "stop"])
 def test_multi_segment_delivery_and_recovery(tmp_path, concise_calls, case):
     async def run():
@@ -21,7 +21,10 @@ def test_multi_segment_delivery_and_recovery(tmp_path, concise_calls, case):
                 if case == "timeout":
                     raise TimeoutError()
                 ids = value["groups"][0]["sections"]
-                if case == "missing":
+                if case == "selection":
+                    value["omitted"] = [s for s in ids if s.endswith(".2")]
+                    ids[:] = [s for s in ids if not s.endswith(".2")]
+                elif case == "missing":
                     ids.pop()
                 elif case == "duplicate":
                     ids.append(ids[0])
@@ -29,6 +32,8 @@ def test_multi_segment_delivery_and_recovery(tmp_path, concise_calls, case):
                     ids[0] = "S99.99"
                 elif case == "stop":
                     stop.set()
+            elif case == "selection":
+                value["markdown"] = "引言。\n\n" + value["markdown"] + "\n\n## 相同演示 [回看](#source-E1)\n\n同类细节。"
             elif case == "budget":
                 value["markdown"] = (value["markdown"] + "\n\n") * 100
             elif case == "body_failure" and drafts:
@@ -57,9 +62,23 @@ def test_multi_segment_delivery_and_recovery(tmp_path, concise_calls, case):
             r = await gen.run()
             assert r["complete"] and r["total_segments"] > 1 and drafts[-1]["complete"] is False
             validate_result(r, {e["id"]: e for e in source}, 800)
-            if case == "success":
+            if case in {"success", "selection"}:
                 assert r["source_chapters"] == drafts[-1]["chapters"] and r["title"] == "全片精读"
                 groups = r["arrangement"]["groups"]
+                if case == "selection":
+                    assert all("同类细节。" in c["markdown"] for c in r["source_chapters"])
+                    assert not any("同类细节。" in c["markdown"] for c in r["chapters"])
+                    assert len(r["arrangement"]["omitted"]) == r["total_segments"]
+                    # 旧协议下引言触发整段参编，旧成品及旧标题仍按当时的协议读取。
+                    from app.videos.concise_arrangement import assemble, section_catalog
+                    old = deepcopy(r)
+                    old.pop("arrangement_version")
+                    ev = {e["id"]: e for e in source}
+                    old_catalog = section_catalog(old["source_chapters"], ev, legacy=True)
+                    old["title"] = "数据结构速通精读摘要阅读顺序"
+                    old["arrangement"] = {"title": old["title"], "groups": [{"title": "原分组", "sections": list(old_catalog)}]}
+                    _, old["chapters"] = assemble(old["arrangement"], old_catalog, legacy=True)
+                    assert validate_result(old, ev, 800) == old["chapters"]
                 assert groups[0]["sections"][0].startswith(f"S{r['total_segments']}.")
                 assert len(concise_calls) == r["total_segments"] + 1
                 assert await gen.run() == r and len(concise_calls) == r["total_segments"] + 1
@@ -69,6 +88,47 @@ def test_multi_segment_delivery_and_recovery(tmp_path, concise_calls, case):
                 if case == "budget":
                     assert len(concise_calls) == r["total_segments"]
     asyncio.run(run())
+
+
+def test_introduction_does_not_collapse_sections_and_omissions_are_explicit():
+    from app.videos.concise_arrangement import assemble, section_catalog
+    evidence, originals = {}, []
+    for seg, count in enumerate([18, 12], 1):
+        parts = ["段首引言。"] if seg == 1 else []
+        anchors = []
+        for idx in range(count):
+            sec = len(evidence)
+            key = f"e{sec}"
+            evidence[key] = {"id": key, "start_seconds": sec, "end_seconds": sec + 0.1, "kind": "speech"}
+            parts.append(f"## 主题{sec} [00:{sec:02}](#video-time-{sec})\n\n要点{sec}。")
+            anchors.append(key)
+        originals.append({"chapter_id": f"S{seg}", "title": f"段{seg}", "evidence_ids": anchors,
+                          "time_anchor_ids": anchors, "markdown": "\n\n".join(parts)})
+    catalog = section_catalog(originals, evidence)
+    assert [sum(k.startswith(f"S{i}.") for k in catalog) for i in (1, 2)] == [18, 12]
+    assert [v[3][0]["id"] for v in catalog.values()] == list(evidence)
+    assert catalog["S1.1"][0]["title"] == "主题0" and "段首引言" in catalog["S1.1"][0]["point"]
+    selected = ["S2.12", "S1.1", "S1.18"]
+    plan = {"title": "主题", "groups": [{"title": "关键结论", "sections": selected}],
+            "omitted": [k for k in catalog if k not in selected]}
+    _, (group,) = assemble(plan, catalog)
+    assert group["markdown"].count("段首引言。") == 1
+    assert "## 主题0 [00:00](#video-time-0)\n\n段首引言。\n\n要点0。" in group["markdown"]
+    assert group["markdown"].count("#video-time-") == 3
+    assert [r["start_seconds"] for r in group["time_ranges"]] == [0, 17, 29]
+    for invalid in [selected + plan["omitted"], plan["omitted"][1:], plan["omitted"] + ["S9.9"]]:
+        with pytest.raises(ValueError):
+            assemble({**plan, "omitted": invalid}, catalog)
+    with pytest.raises(ValueError, match="content_title"):
+        assemble({**plan, "title": "数据结构速通精读摘要阅读顺序"}, catalog)
+    detailed = deepcopy(originals)
+    detailed[1]["markdown"] = detailed[1]["markdown"].replace("要点18。", "解释" * 300 + "，另有重要例外。")
+    with pytest.raises(ValueError, match="incomplete_preview"):
+        assemble(plan, section_catalog(detailed, evidence))
+    legacy = section_catalog(originals, evidence, legacy=True)
+    assert len(legacy) == 13 and legacy["S1.1"][1] == originals[0]["markdown"]
+    old_plan = {"title": "数据结构速通精读摘要阅读顺序", "groups": [{"title": "分组", "sections": list(legacy)}]}
+    assemble(old_plan, legacy, legacy=True)
 
 
 def test_old_body_and_manifest_cache_not_reused(tmp_path, concise_calls, monkeypatch):
@@ -102,7 +162,7 @@ def test_arranged_reader_export_marks_and_search(app, client, video_file, concis
     def response(payload, value):
         if "sections" in payload:
             assert len(seen) > 1
-            groups = [{"title": "归并主题", "sections": [s["id"] for s in reversed(payload["sections"])]}]
+            groups = [{"title": "不同主题的比较", "sections": [s["id"] for s in reversed(payload["sections"])]}]
             return {"title": "归并主题", "groups": groups}
         k = len(seen) + 1
         seen.append(k)
@@ -124,7 +184,10 @@ def test_arranged_reader_export_marks_and_search(app, client, video_file, concis
     md = client.get(base + "/notes?format=md").text
     assert md.count("归并主题") == 1 and "#source-" not in md and "#video-time-" not in md
     assert md.count("$v=d/t$") == chapter["markdown"].count("$v=d/t$") == len(seen)
-    assert [md.index(f"## 小节{k} ") for k in reversed(seen)] == sorted(md.index(f"## 小节{k} ") for k in seen)
+    assert "来源定位：" not in md and result["source_anchor_version"] == 1
+    assert md.splitlines().count("## 不同主题的比较") == 1
+    assert [md.index(f"### 小节{k} ") for k in reversed(seen)] == sorted(md.index(f"### 小节{k} ") for k in seen)
+    assert "来源定位：" not in client.get(base + "/notes?format=txt").text
     r = client.put(f"/api/v1/note-marks/video/{tid}", json={"chapter_id": target, "heading_index": 1, "marked": True})
     assert r.is_success
     mark, = client.get("/api/v1/note-marks").json()["items"]

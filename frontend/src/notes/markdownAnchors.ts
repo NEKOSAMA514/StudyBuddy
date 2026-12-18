@@ -1,7 +1,7 @@
 import type { Element, Root } from "hast";
 
 // 为每份 Markdown 的标题和脚注添加独立作用域，避免锚点相互冲突。
-export function markdownAnchors(prefix: string, numberedHeadings = false) {
+export function markdownAnchors(prefix: string, numberedHeadings = false, headingOffset = 0) {
   return () => (tree: Root) => {
     const elements: Element[] = [];
     function collect(parent: Root | Element) {
@@ -20,6 +20,10 @@ export function markdownAnchors(prefix: string, numberedHeadings = false) {
     for (const element of elements) {
       // 脚注生成的二级标题没有原文位置，仅为正文中的二级标题编号。
       if (numberedHeadings && element.tagName === "h2" && element.position) element.properties.dataNoteHeading = ++headingIndex;
+      if (headingOffset && element.position && /^h[1-6]$/.test(element.tagName)) {
+        // Markdown 仍按原始级别排版和编号，无障碍层级相对笔记标题或分组计算。
+        element.properties.ariaLevel = Math.min(6, Number(element.tagName[1]) + headingOffset);
+      }
       if (/^h[1-6]$/.test(element.tagName) && !element.properties.id) {
         const slug = text(element).trim().toLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu, "").replace(/\s/g, "-");
         const count = slugs.get(slug) || 0;

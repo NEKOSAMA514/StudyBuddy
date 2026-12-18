@@ -44,6 +44,7 @@ class ConciseGroup(Record):
 class ConciseArrangement(Record):
     title: str = Field(min_length=1)
     groups: list[ConciseGroup] = Field(min_length=1)
+    omitted: list[str] = Field(default_factory=list)
 
 
 SCHEMAS = {"concise_arrange": ConciseArrangement, "outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote}

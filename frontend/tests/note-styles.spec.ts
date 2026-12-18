@@ -261,6 +261,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await expect(page.locator("#video-notes .evidence-table")).toHaveCount(0);
   const time = page.locator('#video-notes .note-markdown h2 a[href="#video-time-0"]');
   await expect(time).toHaveText("00:00");
+  await expect(page.locator("#video-notes .chapter-meta")).toHaveCount(0);
   await expect(page.locator('#video-notes .note-markdown p a[href^="#video-time-"]')).toHaveCount(0);
   const player = page.locator("video");
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1);

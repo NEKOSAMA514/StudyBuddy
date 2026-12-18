@@ -1,7 +1,7 @@
 """TXT与Markdown下载读取同一份章节Markdown，不重新生成正文。"""
 import re
 from ..util.time import timestamp
-from ..analysis.markdown import markdown_text
+from ..analysis.markdown import markdown_text, normalize_heading_levels
 from .timestamps import plain_timestamps
 from ..note_marks import clear_marks
 from ..note_versions import note_versions
@@ -93,9 +93,13 @@ def concise_markdown(filename, duration, result):
     lines = [*partial_notice(result), f"# {escape_markdown(result['title'])}", "",
              f"来源视频：{escape_markdown(filename)}", "", f"视频时长：{timestamp(duration)}", ""]
     for chapter in result["chapters"]:
-        if result["total_segments"] > 1 and chapter["title"].strip() != result["title"].strip():
+        grouped = result["total_segments"] > 1 and chapter["title"].strip() != result["title"].strip()
+        if grouped:
             lines.extend([f"## {escape_markdown(chapter['title'])}", ""])
-        lines.extend([plain_timestamps(chapter["markdown"]), "", "来源定位：" + "、".join(_time_ranges(chapter, "–")), ""])
+        body = plain_timestamps(chapter["markdown"])
+        lines.extend([normalize_heading_levels(body, 3 if grouped else 2), ""])
+        if result.get("source_anchor_version") != 1:
+            lines.extend(["来源定位：" + "、".join(_time_ranges(chapter, "–")), ""])
     return "\n".join(lines).rstrip() + "\n"
 
 

@@ -6,7 +6,12 @@ from .schemas import ConciseArrangement, source_time_ranges
 from .timestamps import plain_timestamps, TIME_LINK
 
 
-def section_catalog(chapters, evidence):
+def check_editorial_title(title):
+    if re.search(r"(?:精读摘要|简洁笔记|视频摘要|小节编排)的?(?:阅读顺序|主题分组|小节编号)", title):
+        raise ValueError("use_content_title_not_editorial_instructions")
+
+
+def section_catalog(chapters, evidence, *, legacy=False, point_limit=480):
     catalog = {}
     for chapter in chapters:
         markdown = chapter["markdown"]
@@ -21,29 +26,45 @@ def section_catalog(chapters, evidence):
                 return match.group()
             map_links(text, TIME_LINK, consume)
             return records
-        # 非标准分段作为整体参编，不能丢掉第一个标题之前的正文。
-        if not headings or "".join(lines[:headings[0].map[0]]).strip():
+        # 旧编排曾把有引言的整段当作一个编号；按原协议核验已保存结果。
+        if not headings or (legacy and "".join(lines[:headings[0].map[0]]).strip()):
             key = chapter["chapter_id"] + ".1"
             catalog[key] = ({"id": key, "title": chapter["title"],
-                             "point": markdown_text(plain_timestamps(markdown))[:180]}, markdown, chapter, located(markdown))
+                             "point": markdown_text(plain_timestamps(markdown))[:180], "keep": True}, markdown, chapter, located(markdown))
             continue
         for i, heading in enumerate(headings):
             start, body = heading.map
             end = headings[i + 1].map[0] if i + 1 < len(headings) else len(lines)
-            text = "".join(lines[start:end]).rstrip()
+            prefix = "".join(lines[:start]) if i == 0 and not legacy else ""
+            heading_text = "".join(lines[start:body])
+            body_text = "".join(lines[body:end])
+            text = (prefix + heading_text + body_text).rstrip()
+            records = located(text)  # 按原稿顺序绑定来源，再移动引言。
+            if prefix.strip() and not any(t.type == "heading_open" for t in heading_parser.parse(prefix)):
+                text = "\n\n".join(s.strip("\r\n") for s in (heading_text, prefix, body_text) if s.strip())
             key = f"{chapter['chapter_id']}.{i + 1}"
-            title = markdown_text(plain_timestamps("".join(lines[start:body]))).strip()
-            point = markdown_text("".join(lines[body:end]), include_link_urls=False).strip()[:180]
-            catalog[key] = ({"id": key, "title": title, "point": point}, text, chapter, located(text))
+            title = markdown_text(map_links(heading_text, TIME_LINK, lambda _: "")).strip()
+            point = markdown_text(prefix + body_text, include_link_urls=False).strip()
+            entry = {"id": key, "title": title, "point": point[:point_limit]}
+            if len(point) > point_limit or not point:
+                entry["keep"] = True  # 仅凭截断预览不能判定整节可删。
+            catalog[key] = (entry, text, chapter, records)
     return catalog
 
 
-def assemble(raw, catalog):
+def assemble(raw, catalog, *, legacy=False):
     plan = ConciseArrangement.model_validate(raw).model_dump()
     ids = [key for group in plan["groups"] for key in group["sections"]]
-    if Counter(ids) != Counter(catalog.keys()):
+    omitted = plan["omitted"]
+    if legacy and omitted:
+        raise ValueError("legacy_arrangement_cannot_omit_sections")
+    if Counter(ids + omitted) != Counter(catalog.keys()):
         raise ValueError("each_section_must_appear_exactly_once")
+    if any(catalog[key][0].get("keep") for key in omitted):
+        raise ValueError("keep_sections_with_incomplete_preview")
     for title in [plan["title"], *(group["title"] for group in plan["groups"])]:
+        if not legacy:
+            check_editorial_title(title)
         if len(title.splitlines()) != 1 or re.search(r"(?:#(?:source|video-time)-|(?<![A-Za-z0-9])S[0-9]+\.[0-9]+(?![0-9]))", title):
             raise ValueError("titles_must_not_include_section_ids_or_source_links")
     chapters = []
