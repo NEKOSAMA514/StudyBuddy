@@ -179,10 +179,7 @@ export function useVideoDownload() {
     if (nextUrl) void loadMetadata(nextUrl, mode);
   }
 
-  function changeUrl(value: string) {
-    if (value === url) return;
-    setUrl(value);
-    setBilibiliMode("auto");
+  function clearResult() {
     setMetadata(null);
     setMetadataReady(false);
     setQuality("");
@@ -190,6 +187,13 @@ export function useVideoDownload() {
     setIdentifier(null);
     storedTask(null);
     setPollingError(false);
+  }
+
+  function changeUrl(value: string) {
+    if (value === url) return;
+    clearResult();
+    setUrl(value);
+    setBilibiliMode("auto");
   }
 
   function selectPart(page: number) {
@@ -235,7 +239,7 @@ export function useVideoDownload() {
   return {
     input: { url, metadata, quality, selectedPart, metadataReady, pendingPart, displayedDuration, busy, bilibiliLink,
       parse, selectPart, selectQuality: setQuality, changeUrl, bilibiliMode },
-    download: { task, running, localPath, openingFolder, pollingError, start, openFolder,
+    download: { task, running, localPath, openingFolder, pollingError, start, openFolder, clearResult,
       retry: () => setPollVersion(value => value + 1) },
     login: { session: bilibiliSession, intent: loginIntent, continueAnonymously: () => continueParsing("anonymous"),
       open: () => setLoginIntent({ immediate: true }), close: () => setLoginIntent(null),

@@ -156,6 +156,66 @@ test("链接入口默认360P，各档显示格式、实际估算或未知大小�
   await expect(page.getByLabel("下载画质", { exact: true })).toHaveCount(0);
 });
 
+test("解析结果不撑高入口卡，下载完成后仍保持紧凑", async ({ page }) => {
+  const state = await mockDownloads(page);
+  const size = test.info().project.name === "desktop-887" ? 375 : 1440;
+  state.thumbnail = "/generation-notebook.svg";
+  await page.addInitScript(theme => localStorage.setItem("studybuddy-theme", theme), size > 970 ? "dark" : "light");
+  await page.setViewportSize({ width: size, height: 900 });
+  await page.goto("/#summary");
+  const entry = page.getByRole("region", { name: "视频链接下载", exact: true });
+  const result = page.getByRole("region", { name: "视频下载结果" });
+  await page.getByLabel("视频链接", { exact: true }).fill("https://www.bilibili.com/video/test");
+  await expect(entry.getByRole("button", { name: "使用匿名解析" })).toBeVisible();
+  const original = (await entry.boundingBox())!;
+  await entry.getByRole("button", { name: "解析链接", exact: true }).click();
+  await expect(result.getByLabel("下载画质")).toBeEnabled();
+  const parsed = (await result.boundingBox())!;
+  expect(parsed.y).toBeGreaterThanOrEqual(original.y + original.height - 1);
+  const cover = (await result.getByAltText("视频封面").boundingBox())!;
+  expect(cover.width).toBeGreaterThanOrEqual(size > 970 ? 310 : parsed.width * 0.85);
+  expect(cover.width / cover.height).toBeCloseTo(16 / 9, 1);
+  expect((await entry.boundingBox())!.height).toBeCloseTo(original.height, 0);
+  await page.locator(".note-intake").screenshot({ path: test.info().outputPath("parsed-result.png"), animations: "disabled" });
+  await result.getByRole("button", { name: "下载视频", exact: true }).click();
+  state.done = true;
+  await expect(result.getByRole("button", { name: "生成笔记" })).toBeVisible();
+  await expect(result.getByRole("button", { name: "下载视频", exact: true })).toHaveCount(0);
+  await expect(result.getByRole("combobox")).toHaveCount(0);
+  await expect(result.getByRole("button", { name: "复制下载路径" })).not.toBeVisible();
+  expect((await entry.boundingBox())!.height).toBeCloseTo(original.height, 0);
+  expect(await result.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.locator(".note-intake").screenshot({ path: test.info().outputPath("download-result.png"), animations: "disabled" });
+});
+
+test("可关闭解析或下载结果；重下沿用所选画质，关闭后刷新不恢复也不删除", async ({ page }) => {
+  const state = await mockDownloads(page);
+  const deletes: string[] = [];
+  page.on("request", req => { if (req.method() === "DELETE") deletes.push(req.url()); });
+  const result = page.getByRole("region", { name: "视频下载结果" });
+  await preview(page);
+  await result.getByRole("button", { name: "关闭任务卡片" }).click();
+  await expect(result).toHaveCount(0);
+  await page.getByRole("button", { name: "解析链接" }).click();
+  await result.getByLabel("下载画质").selectOption("720");
+  state.done = true;
+  await result.getByRole("button", { name: "下载视频" }).click();
+  await result.getByRole("button", { name: "更多下载操作" }).click();
+  await expect(result.getByRole("button", { name: "打开文件所在位置" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(result.getByRole("button", { name: "重新下载" })).not.toBeVisible();
+  await result.getByRole("button", { name: "更多下载操作" }).click();
+  await result.getByRole("button", { name: "重新下载" }).click();
+  await expect.poll(() => state.downloads.map(req => req.quality)).toEqual([720, 720]);
+  await expect(result.getByRole("button", { name: "生成笔记" })).toBeEnabled();
+  await result.getByRole("button", { name: "关闭任务卡片" }).click();
+  await page.reload();
+  await expect(page.getByLabel("视频链接", { exact: true })).toBeVisible();
+  await expect(result).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("studybuddy.videoDownloadTaskId"))).toBeNull();
+  expect(deletes).toEqual([]);
+});
+
 test("确认后下载，刷新恢复进度，完成隐藏路径但可复制下载路径", async ({ page }) => {
   const state = await mockDownloads(page);
   await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
@@ -167,9 +227,10 @@ test("确认后下载，刷新恢复进度，完成隐藏路径但可复制下�
   await page.reload();
   await expect(page.getByRole("button", { name: "下载中…", exact: true })).toBeDisabled();
   state.done = true;
-  await expect(page.getByText("下载完成", { exact: true })).toBeVisible();
+  await expect(page.getByText("✓ 已下载", { exact: true })).toBeVisible();
   await expect(page.locator(".video-download output")).toHaveCount(0);
   await expect(page.getByText(/本地路径|数据目录中的位置|仅保存视频文件/)).toHaveCount(0);
+  await page.getByRole("button", { name: "更多下载操作" }).click();
   await page.getByRole("button", { name: "复制下载路径", exact: true }).click();
   expect(await page.evaluate(() => (window as any).copiedDownloadPath)).toBe("E:\\self-learning\\codex\\studybuddy\\data\\downloads\\链接下载测试视频-360P\\链接下载测试视频-360P.webm");
   expect(state.starts).toBe(1);
@@ -219,9 +280,10 @@ test("只有低清晰度时仍展示全部选项，用户可选择144P并下载"
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   expect((await started).postDataJSON().quality).toBe(144);
   state.done = true;
-  await expect(page.getByText("下载完成", { exact: true })).toBeVisible();
+  await expect(page.getByText("✓ 已下载", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("下载画质", { exact: true })).toHaveValue("144");
+  await expect(page.locator(".video-link-preview p")).toContainText("144P");
+  await expect(page.getByLabel("下载画质", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
@@ -232,10 +294,12 @@ test("完成后使用成品的实际格式和大小，刷新仍保持一致", as
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   state.finalExt = "mp4";
   state.done = true;
-  await expect(page.getByText("下载完成", { exact: true })).toBeVisible();
-  await expect(page.getByRole("option", { name: "360P · MP4 · 20.0 MB", exact: true })).toHaveCount(1);
+  await expect(page.getByText("✓ 已下载", { exact: true })).toBeVisible();
+  await expect(page.locator(".video-link-preview p")).toHaveText("B 站 · 2:05 · 360P · 20.0 MB");
+  await expect(page.locator(".video-link-preview p")).toHaveAttribute("title", "360P · MP4 · 20.0 MB");
   await page.reload();
-  await expect(page.getByRole("option", { name: "360P · MP4 · 20.0 MB", exact: true })).toHaveCount(1);
+  await expect(page.locator(".video-link-preview p")).toHaveText("B 站 · 2:05 · 360P · 20.0 MB");
+  await expect(page.locator(".video-link-preview p")).toHaveAttribute("title", "360P · MP4 · 20.0 MB");
 });
 
 test("同样的下载错误每次新任务弹窗，轮询和刷新不重复弹出历史错误", async ({ page }) => {
@@ -277,8 +341,9 @@ for (const firstFailure of [true, false]) test(`打开下载目录${firstFailure
   await expect(page.getByRole("button", { name: "打开文件所在位置" })).toHaveCount(0);
   state.done = true;
   await expect(page.locator(".video-download output")).toHaveCount(0);
+  await page.getByRole("button", { name: "更多下载操作" }).click();
   await expect(page.getByRole("button", { name: "复制下载路径" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "开始生成笔记" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "生成笔记" })).toBeEnabled();
   await expect(page.getByRole("alert")).toHaveCount(0);
   if (!firstFailure) {
     const opened = page.waitForResponse(response => response.url().endsWith("/reveal"));
@@ -286,6 +351,7 @@ for (const firstFailure of [true, false]) test(`打开下载目录${firstFailure
     const response = await opened;
     expect(response.ok()).toBe(true);
     expect((await response.json()).opened).toBe(true);
+    await page.getByRole("button", { name: "更多下载操作" }).click();
     await expect(page.getByRole("alert")).toHaveCount(0);
   }
   fail = true;
@@ -295,8 +361,9 @@ for (const firstFailure of [true, false]) test(`打开下载目录${firstFailure
   expect(requests).toEqual(Array.from({ length: firstFailure ? 1 : 2 }, () => ({
     path: `/api/v1/video-downloads/${"1".padStart(32, "0")}/reveal`, body: null,
   })));
+  await page.getByRole("button", { name: "更多下载操作" }).click();
   await expect(page.getByRole("button", { name: "复制下载路径" })).toBeEnabled();
-  await expect(page.getByRole("button", { name: "开始生成笔记" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "生成笔记" })).toBeEnabled();
   expect(state.starts).toBe(1);
 });
 
@@ -347,7 +414,7 @@ test("状态读取失败保留任务编号，手动重读后恢复原任务", as
   state.failPoll = false;
   state.done = true;
   await page.getByRole("button", { name: "重新读取下载状态" }).click();
-  await expect(page.getByText("下载完成", { exact: true })).toBeVisible();
+  await expect(page.getByText("✓ 已下载", { exact: true })).toBeVisible();
   expect(state.starts).toBe(1);
 });
 
@@ -355,10 +422,10 @@ test("下载完成后选择设置，取消不导入，确认后进入对应笔�
   const state = await mockDownloads(page);
   state.ext = "mp4";
   await preview(page);
-  await expect(page.getByRole("button", { name: "开始生成笔记", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "生成笔记", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   state.done = true;
-  await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
+  await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog).toBeVisible();
   const source = dialog.getByRole("region", { name: "资料信息" });
@@ -374,7 +441,7 @@ test("下载完成后选择设置，取消不导入，确认后进入对应笔�
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   expect(state.posts.filter(path => path.endsWith("/import") || path.endsWith("/analyses"))).toEqual([]);
   await expect(page.getByRole("region", { name: "文件列表", exact: true }).getByRole("status")).toHaveText("0 份");
-  await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
+  await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   await dialog.getByLabel("OCR 模型", { exact: true }).selectOption("rapidocr");
   await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page).toHaveURL(/#summary\/imported-video$/);
@@ -388,7 +455,7 @@ test("下载完成后选择设置，取消不导入，确认后进入对应笔�
   await expect(page.locator("#video-notes.reader-paper .task-panel")).toBeVisible();
   await page.getByRole("button", { name: "返回", exact: true }).click();
   await expect(page.getByRole("region", { name: "文件列表", exact: true }).getByRole("status")).toHaveText("1 份");
-  await expect(page.getByRole("button", { name: "开始生成笔记", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "生成笔记", exact: true })).toBeVisible();
 });
 
 test("导入失败停留设置，重试相同错误也通知，不创建分析任务", async ({ page }) => {
@@ -397,7 +464,7 @@ test("导入失败停留设置，重试相同错误也通知，不创建分析�
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   state.done = true;
   state.failImport = true;
-  await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
+  await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "生成笔记" });
   for (const count of [1, 2]) {
     await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
@@ -409,7 +476,7 @@ test("导入失败停留设置，重试相同错误也通知，不创建分析�
   }
   expect(state.selections).toEqual([]);
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(page.getByText("下载完成", { exact: true })).toBeVisible();
+  await expect(page.getByText("✓ 已下载", { exact: true })).toBeVisible();
 });
 
 test("创建分析失败保留已导入文件，再次确认复用文件且可正常开始", async ({ page }) => {
@@ -419,7 +486,7 @@ test("创建分析失败保留已导入文件，再次确认复用文件且可�
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   state.done = true;
   state.failAnalysis = true;
-  await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
+  await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("所选模型无法使用");
@@ -444,7 +511,7 @@ test("sessionStorage 读写删除失败仍可创建并查看下载任务", async
   await expect(page.getByRole("button", { name: "下载中…", exact: true })).toBeVisible();
   expect(state.starts).toBe(1);
   state.done = true;
-  await expect(page.getByText("下载完成", { exact: true })).toBeVisible();
+  await expect(page.getByText("✓ 已下载", { exact: true })).toBeVisible();
 });
 
 function partMetadata(selected: number, count = 3) {
@@ -473,7 +540,7 @@ test("多 P 默认首 P，切换更新时长画质并下载明确的 P 链接", 
   await expect(page.getByRole("option", { name: "P2 · 第2讲 · 2:00", exact: true })).toHaveCount(1);
   await page.getByLabel("视频分 P").selectOption("2");
   await expect(page.getByRole("heading", { name: "P2 第2讲", exact: true })).toBeVisible();
-  await expect(page.getByText("时长：2:00", { exact: true })).toBeVisible();
+  await expect(page.getByText("B 站 · 2:00", { exact: true })).toBeVisible();
   await expect(page.getByLabel("下载画质", { exact: true })).toHaveValue("480");
   if (test.info().project.name === "desktop-887") {
     await page.setViewportSize({ width: 598, height: 871 });
@@ -580,7 +647,7 @@ test("未登录时说明凭证用途，暂不登录后同链接重试仍匿名",
   await dialog.getByRole("button", { name: "暂不登录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "链接下载测试视频", exact: true })).toBeVisible();
   expect(state.login.ids).toEqual([]);
-  await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toBeVisible();
+  await expect(page.getByText("匿名解析中", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "解析链接", exact: true }).click();
   await expect(page.getByRole("heading", { name: "链接下载测试视频", exact: true })).toBeVisible();
   expect(state.parses.map(input => input.bilibili_mode)).toEqual(["anonymous", "anonymous"]);
@@ -680,13 +747,13 @@ for (const session of ["logged_out", "unknown", "logged_in"]) {
     if (session === "logged_in") {
       await page.goto("/#summary");
       await page.getByLabel("视频链接", { exact: true }).fill(originalUrl);
-      await page.getByRole("button", { name: "匿名解析", exact: true }).click();
+      await page.getByRole("button", { name: "使用匿名解析", exact: true }).click();
     } else {
       await requestBilibiliPreview(page);
       await page.getByRole("button", { name: "暂不登录", exact: true }).click();
     }
     await expect(page.getByLabel("视频分 P")).toHaveValue("1");
-    await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toBeVisible();
+    await expect(page.getByText("匿名解析中", { exact: true })).toBeVisible();
     const statusReads = state.login.statusReads;
     await page.getByLabel("视频分 P").selectOption("2");
     await expect(page.getByRole("heading", { name: "P2 第2讲", exact: true })).toBeVisible();
@@ -707,18 +774,18 @@ test("刷新后重试匿名下载，换链接恢复已登录默认", async ({ pa
   state.fail = true;
   await page.goto("/#summary");
   await page.getByLabel("视频链接", { exact: true }).fill("https://b23.tv/test");
-  await page.getByRole("button", { name: "匿名解析", exact: true }).click();
+  await page.getByRole("button", { name: "使用匿名解析", exact: true }).click();
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   await expect(page.getByText("下载失败", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toBeVisible();
+  await expect(page.getByText("匿名解析中", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   await expect.poll(() => state.downloads.length).toBe(2);
   await expect(page.getByText("下载失败", { exact: true })).toBeVisible();
   expect(state.downloads.map(input => input.bilibili_mode)).toEqual(["anonymous", "anonymous"]);
   const nextUrl = "https://www.bilibili.com/video/BV1UhpK6RErH";
   await page.getByLabel("视频链接", { exact: true }).fill(nextUrl);
-  await expect(page.getByText("本轮使用匿名解析和下载。", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("匿名解析中", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "解析链接", exact: true }).click();
   await expect(page.getByRole("button", { name: "下载视频", exact: true })).toBeEnabled();
   expect(state.parses).toEqual([
@@ -733,10 +800,10 @@ test("已登录时可明确从匿名切回登录解析", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/#summary");
   await page.getByLabel("视频链接", { exact: true }).fill(url);
-  await expect(page.getByText("默认使用已登录的 B 站会话。", { exact: true })).toBeVisible();
+  await expect(page.getByText("B 站已登录", { exact: true })).toBeVisible();
   const mode = page.locator(".bilibili-parse-mode");
   expect(await mode.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.getByRole("button", { name: "匿名解析", exact: true }).click();
+  await page.getByRole("button", { name: "使用匿名解析", exact: true }).click();
   await page.getByRole("button", { name: "使用登录凭证解析", exact: true }).click();
   await expect(page.getByRole("button", { name: "下载视频", exact: true })).toBeEnabled();
   expect(state.parses).toEqual([
@@ -994,7 +1061,7 @@ test("下载任务回执交接详情，列表及首次任务读取失败不丢�
   await page.getByRole("button", { name: "下载视频", exact: true }).click();
   state.done = true;
   await page.clock.runFor(2100);
-  await page.getByRole("button", { name: "开始生成笔记", exact: true }).click();
+  await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   let reads = 0, failList = true;
   await page.route("**/api/v1/videos", route => failList ? route.fulfill({ status: 503, json: { error: { message: "列表暂不可用", error_id: "list" } } }) : route.fallback());
   await page.route("**/api/v1/tasks/imported-task", route => ++reads === 1
@@ -1092,7 +1159,7 @@ test("工作台和资料库共用下载草稿、在途回执和进度", async ({
   await expect(page.getByRole("progressbar", { name: "下载进度" })).toHaveAttribute("value", "50");
   await sidebar.getByRole("button", { name: "工作台" }).click();
   state.done = true;
-  await expect(page.getByText("下载完成", { exact: true })).toBeVisible();
+  await expect(page.getByText("✓ 已下载", { exact: true })).toBeVisible();
   expect(state.starts).toBe(1);
   expect(state.parses).toHaveLength(1);
 });
