@@ -196,7 +196,7 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
     </ReaderAside> : sourcePanel)}
     {setup && (pending ? <DocumentImportDialog file={document} busy={processing} stage={processingStage} error={processingError}
       onClose={() => setSetup(false)} onError={onError} onStart={selection => processDocument(document, selection)} />
-      : <DocumentSetupDialog id={document.id} busy={analysis.busy} onClose={() => setSetup(false)} onError={onError}
+      : <DocumentSetupDialog file={document} regenerating={!!current || inReader} busy={analysis.busy} onClose={() => setSetup(false)} onError={onError}
         onStart={async (profile, style) => {
             const accepted = await analysis.operate("start", profile, style);
             if (accepted) {

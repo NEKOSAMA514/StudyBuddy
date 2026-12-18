@@ -207,12 +207,12 @@ test("文档本次简洁覆盖、短文下载与详尽版本切换", async ({ pa
   const doc = await upload.json();
   await page.goto(`/#summary/${doc.id}`);
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
-  await expect(dialog.getByLabel("笔记风格")).toHaveValue("detailed");
-  await dialog.getByLabel("笔记风格").selectOption("concise");
+  const dialog = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
+  await expect(dialog.getByRole("radio", { name: "详尽笔记" })).toBeChecked();
+  await dialog.getByRole("radio", { name: "简洁笔记" }).check();
   await expect(dialog.getByText(/预计 1 段/)).toBeVisible();
   const created = page.waitForResponse(r => r.url().endsWith(`/documents/${doc.id}/analyses`) && r.request().method() === "POST");
-  await dialog.getByRole("button", { name: "开始生成", exact: true }).click();
+  await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   const { task_id } = await (await created).json();
   await expect(page.locator("#document-notes .note-markdown")).toContainText("主要结论");
   await expect(page.locator("#document-notes").getByRole("heading", { name: "简洁文档重点", exact: true })).toHaveCount(1);
@@ -351,26 +351,25 @@ test("文档来源超出一行才可展开，宽窄屏切换不丢完整来源",
   }
 });
 
-test("文档风格与API选择框的尺寸、边框和主题样式一致", async ({ page, request }) => {
+test("已提取文档共用风格卡与资料卡，五种宽度的亮暗主题均保留操作入口", async ({ page, request }) => {
   const uploaded = await request.post("/api/v1/documents", { multipart: { file: { name: "表单显示.txt",
     mimeType: "text/plain", buffer: Buffer.from(`表单显示 ${test.info().project.name}`) } } });
   const doc = await uploaded.json();
   await page.goto(`/#summary/${doc.id}`);
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
-  await expect(dialog.getByLabel("笔记风格")).toBeVisible();
-  for (const width of [1280, 375]) {
-    await page.setViewportSize({ width, height: 871 });
+  const dialog = page.getByRole("dialog", { name: "生成笔记", exact: true });
+  await expect(dialog.getByRole("radio")).toHaveCount(2);
+  await expect(dialog.getByLabel("OCR 模型")).toHaveCount(0);
+  await expect(dialog.getByRole("region", { name: "资料信息" })).toContainText("表单显示.txt");
+  const start = dialog.getByRole("button", { name: "生成笔记", exact: true });
+  await expect(start).toBeEnabled();
+  for (const width of [320, 375, 598, 887, 1280]) {
+    await page.setViewportSize({ width, height: width < 600 ? 568 : 871 });
     for (const theme of ["light", "dark"]) {
       await page.locator("html").evaluate((el, value) => el.setAttribute("data-theme", value), theme);
-      const styles = await dialog.locator("select").evaluateAll(elements => elements.map(el => {
-        const style = getComputedStyle(el);
-        return ["width", "height", "padding", "border", "border-radius", "background-color", "color", "font-size"].map(key => style.getPropertyValue(key));
-      }));
-      expect(styles).toHaveLength(2);
-      expect(styles[1]).toEqual(styles[0]);
-      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-      await page.screenshot({ path: test.info().outputPath(`document-selects-${width}-${theme}.png`), animations: "disabled" });
+      await expect(start).toBeInViewport({ ratio: 1 });
+      expect(await dialog.locator(".generation-body").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: test.info().outputPath(`document-setup-${width}-${theme}.png`), animations: "disabled" });
     }
   }
   await dialog.getByRole("button", { name: "取消", exact: true }).click();

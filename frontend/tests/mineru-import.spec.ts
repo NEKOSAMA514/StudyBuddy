@@ -111,7 +111,7 @@ test("没有模型密钥时仍可切换本地提取，补齐密钥后生成笔�
 
   expect((await request.put("/api/v1/settings/model", { data: { token: "fake-mineru-notes" } })).ok()).toBe(true);
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-  await page.getByRole("dialog", { name: "生成文档笔记", exact: true }).getByRole("button", { name: "开始生成", exact: true }).click();
+  await page.getByRole("dialog", { name: /^(重新)?生成笔记$/, exact: true }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.locator("#document-notes .note-markdown").first()).toBeVisible();
   await request.delete(`/api/v1/documents/${state.document_id}`);
 });

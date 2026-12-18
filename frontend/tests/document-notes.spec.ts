@@ -45,8 +45,8 @@ test("文档切换 API 按全局预算重新预检，超过八段仍可生成", 
   await expect(page.locator("#document-generation .panel-header .status-pill")).toHaveText("待开始");
   await expect(page.locator("#document-generation").getByRole("progressbar")).toHaveCount(0);
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
-  const start = dialog.getByRole("button", { name: "开始生成", exact: true });
+  const dialog = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
+  const start = dialog.getByRole("button", { name: "生成笔记", exact: true });
   const picker = dialog.getByRole("combobox", { name: "API 配置" });
   await expect(dialog.getByText(/预计 1 段/)).toBeVisible();
   await picker.selectOption(profile);
@@ -114,11 +114,11 @@ for (const extension of ["pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md
     page.on("request", request => { if (new URL(request.url()).pathname === `/api/v1/documents/${doc.id}/sources`) sourceRequests.push(request.url()); });
     await page.goto(`/#summary/${doc.id}`);
     await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
+    const dialog = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
     await expect(dialog.getByText(/预计 \d+ 段/)).toBeVisible();
     await expect(dialog.getByRole("combobox", { name: "API 配置" })).toBeVisible();
     await expect(dialog.getByText("语音识别模型", { exact: true })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "开始生成", exact: true }).click();
+    await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
     const notes = page.locator("#document-notes");
     await expect(notes.getByRole("heading", { name: "文档主题总结", exact: true })).toBeVisible({ timeout: 15000 });
     await expect(notes.locator(".summary-section")).not.toHaveCount(0);
@@ -214,7 +214,7 @@ test("停止、继续和 API 配置快照保持同一任务，关闭设置取消
   const doc = await upload(request, `e2e-document-held-resume-${Date.now()}.txt`, "需要生成的文档原文。");
   await page.goto(`/#summary/${doc.id}`);
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-  await page.getByRole("button", { name: "开始生成", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("处理中");
   const current = (await (await request.get("/api/v1/documents")).json())[0].latest_task.id;
   await page.getByRole("button", { name: "停止处理", exact: true }).click();
@@ -228,12 +228,12 @@ test("停止、继续和 API 配置快照保持同一任务，关闭设置取消
   expect(versions[0].id).toBe(current);
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
-  await page.route(`**/documents/${doc.id}/analysis-preview`, async route => {
+  await page.route(`**/documents/${doc.id}/analysis-preview?*`, async route => {
     await pending;
     await route.fulfill({ status: 500, json: { error: { message: "迟到预检失败" } } }).catch(() => {});
   });
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
-  await page.getByRole("button", { name: "关闭文档生成设置", exact: true }).click();
+  await page.getByRole("button", { name: "关闭确认页", exact: true }).click();
   release();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
@@ -245,7 +245,7 @@ test("超限材料保留预览但禁止生成", async ({ page, request }) => {
   await expect(page.locator(".document-unit").first()).toBeVisible();
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.getByRole("dialog").getByText(/请拆分文件/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "开始生成", exact: true })).toBeDisabled();
+  await expect(page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true })).toBeDisabled();
 });
 
 test("阅读已保存版本时停止继续只作用于新任务，完成后不打断旧笔记", async ({ page, request }) => {
@@ -262,7 +262,7 @@ test("阅读已保存版本时停止继续只作用于新任务，完成后不�
   await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "回到生成" }).click();
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
-  await page.getByRole("button", { name: "开始生成", exact: true }).click();
+  await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("处理中");
   const second = (await (await request.get("/api/v1/documents")).json())[0].latest_task.id;
   expect(second).not.toBe(first);
@@ -348,15 +348,15 @@ for (const theme of ["light", "dark"]) test(`文档章节导航使用原文位�
   await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "回到生成" }).click();
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "生成文档笔记" });
-  const start = dialog.getByRole("button", { name: "开始生成", exact: true });
+  const dialog = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
+  const start = dialog.getByRole("button", { name: "生成笔记", exact: true });
   await expect(start).toBeEnabled();
   const cancelBox = await dialog.getByRole("button", { name: "取消", exact: true }).boundingBox();
   const startBox = await start.boundingBox();
-  const rowBox = await dialog.locator(".settings-actions").boundingBox();
+  const rowBox = await dialog.locator(".generation-actions").boundingBox();
   expect(Math.abs(startBox!.y - cancelBox!.y)).toBeLessThan(1);
   expect(Math.abs(startBox!.height - cancelBox!.height)).toBeLessThan(2);
-  expect(Math.abs(startBox!.x + startBox!.width - rowBox!.x - rowBox!.width)).toBeLessThan(1);
+  expect(Math.abs(startBox!.x + startBox!.width - rowBox!.x - rowBox!.width + await dialog.locator(".generation-actions").evaluate(el => parseFloat(getComputedStyle(el).paddingRight)))).toBeLessThan(1);
   await page.screenshot({ path: testInfo.outputPath(`document-setup-${theme}.png`) });
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
 });
@@ -481,10 +481,10 @@ test("从阅读页重新生成文档，正文和下载自动跟随新版本，�
   const notes = page.locator("#document-notes");
   await expect(notes.locator(".overview h3")).toHaveText("文档主题总结");
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
-  const setup = page.getByRole("dialog", { name: "生成文档笔记" });
-  await setup.getByLabel("笔记风格").selectOption("concise");
+  const setup = page.getByRole("dialog", { name: /^(重新)?生成笔记$/ });
+  await setup.getByRole("radio", { name: "简洁笔记" }).check();
   const submitted = page.waitForResponse(r => r.url().endsWith(endpoint) && r.request().method() === "POST");
-  await setup.getByRole("button", { name: "开始生成" }).click();
+  await setup.getByRole("button", { name: "生成笔记" }).click();
   const second = await (await submitted).json();
   expect(second.task_id).not.toBe(first.task_id);
   await expect(notes.getByRole("heading", { name: "简洁文档重点", exact: true })).toBeVisible();

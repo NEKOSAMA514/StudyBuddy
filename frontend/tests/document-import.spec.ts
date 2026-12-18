@@ -139,9 +139,10 @@ test("提取后生成失败仍保留文档，重新生成不再次上传或 OCR"
   const content = await (await request.get(`/api/v1/documents/${id}/content`)).json();
   expect(content.units[0].text).toBe("导入成功的原文");
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "生成文档笔记" }).getByText(/沿用已有提取内容/)).toBeVisible();
-  await expect(page.getByRole("dialog", { name: "生成文档笔记" }).getByLabel("OCR 模型")).toHaveCount(0);
-  await page.getByRole("dialog", { name: "生成文档笔记" }).getByRole("button", { name: "开始生成", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "材料预估说明" }).click();
+  await expect(page.getByRole("dialog", { name: /^(重新)?生成笔记$/ }).getByText(/沿用已有提取内容/)).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /^(重新)?生成笔记$/ }).getByLabel("OCR 模型")).toHaveCount(0);
+  await page.getByRole("dialog", { name: /^(重新)?生成笔记$/ }).getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect.poll(() => creations).toBe(1);
   expect(uploads).toBe(1);
   await request.delete(`/api/v1/documents/${id}`);
