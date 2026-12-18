@@ -69,6 +69,12 @@ def test_concise_type_guidance_only_sent_when_needed(model_type, selected):
     later = model.messages("concise", later_payload)
     schema = json.loads(later[0]["content"].split("只输出符合Schema的JSON：", 1)[1])
     assert schema["properties"]["content_type"]["enum"] == [selected]
+    if model_type is ModelClient:
+        from app.videos.prompts import VIDEO_STYLES
+        for name in CONTENT_TYPES:
+            assert VIDEO_STYLES[name] in first[0]["content"]
+            assert (VIDEO_STYLES[name] in later[0]["content"]) == (name == selected)
+        assert "铺垫、转折与揭晓" in later[0]["content"]
     sent = "\n".join(m["content"] for m in later)
     assert sent.count(CONTENT_TYPES[selected]) == 1
     assert all(value not in sent for name, value in CONTENT_TYPES.items() if name != selected)

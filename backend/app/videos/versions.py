@@ -20,7 +20,8 @@ PROMPT_VERSION = "video-notes-v17-chapter-modes-" + digest([
     {key: schema.model_json_schema() for key, schema in SCHEMAS.items() if key != "concise"}])
 
 # 既有简洁协议沿用原任务的生成键。其提示词、类型或结构变化后使用新摘要。
-_concise_digest = digest([VIDEO_INSTRUCTIONS["concise"], SCHEMAS["concise"].model_json_schema(), list(CONTENT_TYPES.values())])
+_concise_digest = digest([VIDEO_INSTRUCTIONS["concise"], SCHEMAS["concise"].model_json_schema(), list(CONTENT_TYPES.values()),
+                          {name: VIDEO_STYLES[name] for name in CONTENT_TYPES}])
 CONCISE_PROMPT_VERSION = ("video-notes-v14-styles-characters-6f5c0442aa55" if _concise_digest == "53d8f5ccd29d40df"
                           else "video-concise-" + _concise_digest)
 

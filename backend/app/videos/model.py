@@ -2,6 +2,7 @@
 import json
 from ..analysis.llm import ModelClient as BaseModelClient
 from ..analysis.budgets import video_request_limit
+from ..analysis.content_types import CONTENT_TYPES
 from ..analysis.concise_prompt import concise_messages
 from ..util.json_io import atomic_json
 from .prompts import (VIDEO_STYLES, SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_RULES,
@@ -63,7 +64,11 @@ class ModelClient(BaseModelClient):
             elif operation == "concise":
                 payload = compact(payload)
         if operation == "concise":
-            return concise_messages(payload, self.settings.summary_prompt, CONCISE_VIDEO_RULES,
+            selected = payload.get("content_type", "").split("：", 1)[0]
+            styles = {name: style for name, style in VIDEO_STYLES.items()
+                      if name in CONTENT_TYPES and (not selected or selected == name)}
+            style_rules = "按选定类型表达：" + "\n".join(f"{name}：{style}" for name, style in styles.items())
+            return concise_messages(payload, self.settings.summary_prompt, CONCISE_VIDEO_RULES + "\n" + style_rules,
                                     instruction=CONCISE_VIDEO_INSTRUCTION)
         if operation == "outline":
             # S/F 编号区分语音与画面；候选边界及时间由本地校验。
