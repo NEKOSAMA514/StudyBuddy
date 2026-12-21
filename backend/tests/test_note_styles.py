@@ -33,7 +33,10 @@ def concise_calls(monkeypatch):
         payload = next(json.loads(m["content"]) for m in body["messages"] if m["role"] == "user" and m["content"].startswith("{"))
         calls.append((body, payload))
         value = {"content_type": payload.get("content_type", "课程或教材"), "title": "主要概念与条件", "markdown": "**核心结论**：保留原文条件。"}
-        if "video_title" in payload:
+        if "sections" in payload:
+            value = {"title": "全片精读", "groups": [{"title": "归并主题",
+                     "sections": [s["id"] for s in reversed(payload["sections"])]}]}
+        elif "video_title" in payload:
             value["markdown"] = f"## 核心概念 [回看](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
         else:
             value["markdown"] = f"## 核心概念 [来源](#source-{payload['primary'][0]['id']})\n\n" + value["markdown"]
@@ -69,6 +72,12 @@ def test_concise_type_guidance_only_sent_when_needed(model_type, selected):
     later = model.messages("concise", later_payload)
     schema = json.loads(later[0]["content"].split("只输出符合Schema的JSON：", 1)[1])
     assert schema["properties"]["content_type"]["enum"] == [selected]
+    if model_type is ModelClient:
+        from app.videos.prompts import VIDEO_STYLES
+        for name in CONTENT_TYPES:
+            assert VIDEO_STYLES[name] in first[0]["content"]
+            assert (VIDEO_STYLES[name] in later[0]["content"]) == (name == selected)
+        assert "铺垫、转折与揭晓" in later[0]["content"]
     sent = "\n".join(m["content"] for m in later)
     assert sent.count(CONTENT_TYPES[selected]) == 1
     assert all(value not in sent for name, value in CONTENT_TYPES.items() if name != selected)
@@ -90,14 +99,17 @@ def test_concise_prompt_handles_short_tail_as_part_of_notes(model_type, continua
     assert "只写 primary 的新增内容" in prompt and "不重建整篇结构" in prompt
     assert "不把当前片段未提及的内容说成整份材料没有" in prompt
     assert "不另写点评" in prompt
-    assert "每节是一个具体标题和一段一至两句话的内容介绍" in prompt
-    assert "不展开公式、解题步骤、计算答案或完整代码" in prompt
-    assert "详细写作要求不用于展开本导览" in prompt
     assert "约 2000 字" not in prompt and "必要完整代码" not in prompt
     if model_type is ModelClient:
-        assert "带时间戳的章节大纲" in prompt and "一至两句话" in prompt
+        assert "精读摘要" in prompt and "结论和理由" in prompt
+        assert "一至两句话" not in prompt and "不展开公式" not in prompt
         assert "课件列出的全章目录不代表本段都已讲解" in prompt
+        assert all(term in prompt for term in ("表格", "编号步骤", "可加粗", "公式", "自然段"))
+        assert "重复预告、过场" in prompt and "关键数字、单位、观点归属和操作顺序" in prompt
     else:
+        assert "每节是一个具体标题和一段一至两句话的内容介绍" in prompt
+        assert "不展开公式、解题步骤、计算答案或完整代码" in prompt
+        assert "详细写作要求不用于展开本导览" in prompt
         assert "文档导览编辑" in prompt and "按原文顺序" in prompt
         assert "document_title 仅辅助理解" in prompt
         assert "文档目录不代表本段已包含所有章节的正文" in prompt
@@ -310,14 +322,14 @@ def test_split_same_speech_pause_resume_preserves_manifest_and_cursor(tmp_path, 
             monkeypatch.setattr("app.videos.concise.plan_segments", lambda *a: pytest.fail("must read fixed manifest"))
             result = await make(asyncio.Event(), drafts.append).run()
             assert result["complete"] and result["covered_until_seconds"] == 600
-            assert result["chapters"][0] == first["chapters"][0]
+            assert result["source_chapters"][0] == first["chapters"][0]
             assert next(tmp_path.glob("*concise-manifest*.json")).read_bytes() == before
-            assert len(concise_calls) == result["total_segments"]
+            assert len(concise_calls) == result["total_segments"] + 1
             assert all(p["content_type"] == CONTENT_TYPES["课程或教材"] for _, p in concise_calls[1:])
             assert all(message_characters(body["messages"]) <= 5500 for body, _ in concise_calls)
             validate_result(result, {e["id"]: e for e in evidence}, 600)
             damaged = deepcopy(result)
-            damaged["chapters"][1]["evidence_spans"][0]["start_offset"] -= 1
+            damaged["source_chapters"][1]["evidence_spans"][0]["start_offset"] -= 1
             with pytest.raises(AppError):
                 validate_result(damaged, {e["id"]: e for e in evidence}, 600)
             assert evidence == original
@@ -469,10 +481,10 @@ def test_concise_continuation_type_change_repairs_only_current_segment(tmp_path,
                 lambda: None, lambda _: None, lambda _: None, "材料")
             result = await gen.run()
             assert changed and result["total_segments"] == 2 and result["content_type"] == CONTENT_TYPES["课程或教材"]
-            assert len(concise_calls) == result["total_segments"] + 1
+            assert len(concise_calls) == result["total_segments"] + 2
             assert concise_calls[1][1] == concise_calls[2][1]
             assert "content_type_must_match_planned_video_type" in concise_calls[2][0]["messages"][-1]["content"]
-            assert all(body["max_tokens"] == model.settings.llm_output_tokens["chapters"] for body, _ in concise_calls)
+            assert all(body["max_tokens"] == model.settings.llm_output_tokens["chapters"] for body, _ in concise_calls[:-1])
     asyncio.run(run())
 
 

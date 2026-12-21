@@ -58,6 +58,7 @@ class NotesPublic(PublicRecord):
     title: str
     tags: list[str]
     overview_paragraphs: list[str]
+    source_anchor_version: int | None = None
     chapters: list[dict]
     source_issues: list[dict]
     evidence_ids: list[str]

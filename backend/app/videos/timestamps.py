@@ -7,7 +7,7 @@ SOURCE_LINK = r"(?<!\\)\[[^\]\n]*\]\(#source-(?P<source>E[1-9]\d*)\)"
 TIME_LINK = r"(?<!\\)\[(?P<label>\d{2,}:\d{2})\]\(#video-time-\d+(?:\.\d+)?\)"
 
 
-def render_timestamps(markdown, sources):
+def render_timestamps(markdown, sources, *, anchors=None):
     expected = 0
     in_heading = False
     for token in parser.parse(markdown):
@@ -38,6 +38,8 @@ def render_timestamps(markdown, sources):
         seconds = float(sources[match.group("source")])
         if not math.isfinite(seconds) or seconds < 0:
             raise ValueError("video_time_source_invalid")
+        if anchors is not None:
+            anchors.append(match.group("source"))
         replaced += 1
         target = f"{seconds:.6f}".rstrip("0").rstrip(".")
         return f"[{timestamp(seconds)}](#video-time-{target})"
@@ -45,6 +47,19 @@ def render_timestamps(markdown, sources):
     if replaced != expected:
         raise ValueError("video_time_link_format_must_be_[回看](#source-E1)")
     return result
+
+
+def verify_timestamps(markdown, anchors, evidence):
+    """用已存原始记录重新渲染每个标题链接；校验其位置、文字和精确秒数。"""
+    sources = {f"E{i}": evidence[key]["start_seconds"] for i, key in enumerate(anchors, 1)}
+    seen = 0
+    def source_link(match):
+        nonlocal seen
+        seen += 1
+        return f"[回看](#source-E{seen})"
+    template = map_links(markdown, TIME_LINK, source_link)
+    if seen != len(anchors) or render_timestamps(template, sources) != markdown:
+        raise ValueError("timestamp_no_longer_matches_source")
 
 
 def plain_timestamps(markdown):

@@ -1,7 +1,7 @@
 """TXT与Markdown下载读取同一份章节Markdown，不重新生成正文。"""
 import re
 from ..util.time import timestamp
-from ..analysis.markdown import markdown_text
+from ..analysis.markdown import markdown_text, normalize_heading_levels
 from .timestamps import plain_timestamps
 from ..note_marks import clear_marks
 from ..note_versions import note_versions
@@ -11,9 +11,8 @@ def partial_notice(result):
     if result.get("complete", True):
         return []
     if result.get("note_style") == "concise":
-        cursor = result["source_cursor"]
         return [f"未完成笔记：已完成 {result['completed_segments']}/{result['total_segments']} 段，"
-                f"处理至原记录 {cursor['evidence_id']} 的第 {cursor['offset']} 字符。", ""]
+                f"覆盖至 {timestamp(result['covered_until_seconds'])}。", ""]
     if result.get("format_version") == 5:
         return [f"未完成笔记：可读 {result['published_chapters']}/{result['total_chapters']} 章，"
                 f"已完成 {result['completed_chapters']}/{result['total_chapters']} 章。", ""]
@@ -94,9 +93,13 @@ def concise_markdown(filename, duration, result):
     lines = [*partial_notice(result), f"# {escape_markdown(result['title'])}", "",
              f"来源视频：{escape_markdown(filename)}", "", f"视频时长：{timestamp(duration)}", ""]
     for chapter in result["chapters"]:
-        if result["total_segments"] > 1:
+        grouped = result["total_segments"] > 1 and chapter["title"].strip() != result["title"].strip()
+        if grouped:
             lines.extend([f"## {escape_markdown(chapter['title'])}", ""])
-        lines.extend([plain_timestamps(chapter["markdown"]), "", f"来源定位：{timestamp(chapter['start_seconds'])}–{timestamp(chapter['end_seconds'])}", ""])
+        body = plain_timestamps(chapter["markdown"])
+        lines.extend([normalize_heading_levels(body, 3 if grouped else 2), ""])
+        if result.get("source_anchor_version") != 1:
+            lines.extend(["来源定位：" + "、".join(_time_ranges(chapter, "–")), ""])
     return "\n".join(lines).rstrip() + "\n"
 
 

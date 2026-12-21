@@ -35,11 +35,12 @@ function headingLabel(node: HTMLElement) {
 }
 
 // 使用已经渲染的 Markdown 标题，避免对公式、代码块和链接再做一次文本解析。
-export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anchorPrefix = "note-block" }: {
+export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anchorPrefix = "note-block", hideTimeRanges = false }: {
   noteTitle?: string;
   chapters: NavigableChapter[];
   notesRef: RefObject<HTMLElement | null>;
   anchorPrefix?: string;
+  hideTimeRanges?: boolean;
   mapAction?: { label: string; disabled?: boolean; onSelect: () => void };
 }) {
   const { rail, toolbar, closeSidebar, file } = useContext(ReaderContext);
@@ -146,7 +147,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
       <nav className="compact-chapters" ref={compact} aria-label="章节速览">
         {chapters.map((chapter, index) => (
           <button key={chapter.chapter_id} type="button" aria-current={index === active ? "location" : undefined}
-            title={chapter.title + " " + chapterLocation(chapter)} aria-label={`第 ${index + 1} 章：${chapter.title}`}
+            title={hideTimeRanges ? chapter.title : chapter.title + " " + chapterLocation(chapter)} aria-label={`第 ${index + 1} 章：${chapter.title}`}
             onClick={() => go(entries[index]?.section)}>
             {String(index + 1).padStart(2, "0")}
             {entries[index]?.marked && <span aria-label="重点" />}
@@ -181,7 +182,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
         {chapters.map((chapter, index) => {
           const entry = entries[index];
           if (focus && !entry?.marked) return null;
-          const location = chapterLocation(chapter);
+          const location = hideTimeRanges ? "" : chapterLocation(chapter);
           return <div key={chapter.chapter_id}>
             <button className="chapter-mark" data-chapter={chapter.chapter_id} aria-current={index === active ? "location" : undefined}
               aria-label={"跳转到第 " + (index + 1) + " 章：" + chapter.title}
