@@ -48,6 +48,7 @@ export function transcriptLabel(source?: TranscriptSource) {
 }
 // 视频笔记正文契约保留来源、版本及部分覆盖信息，供阅读与导出共用。
 export type Result = {
+  source_anchor_version?: number;
   note_style?: NoteStyle;
   writing_strategy?: string;
   source_cursor?: { evidence_id: string; offset: number } | null;

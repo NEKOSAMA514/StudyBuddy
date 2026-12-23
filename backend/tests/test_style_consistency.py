@@ -5,7 +5,6 @@ import json
 import pytest
 
 from app.analysis.budgets import message_characters
-from app.analysis.concise_prompt import concise_messages
 from app.analysis.content_types import CONTENT_TYPES
 from app.config import Settings
 from app.documents.detailed import DetailedDocumentGeneration
@@ -37,7 +36,10 @@ def test_document_concise_compacts_only_sending_copy_and_preserves_formula_rules
     assert payload == original
     video_payload = {"primary": [{"id": "E1", "kind": "speech", "text": "讲解"}], "context": []}
     from app.videos.prompts import CONCISE_VIDEO_RULES, CONCISE_VIDEO_INSTRUCTION
-    assert ModelClient(Settings()).messages("concise", video_payload) == concise_messages(video_payload, Settings().summary_prompt, CONCISE_VIDEO_RULES, instruction=CONCISE_VIDEO_INSTRUCTION)
+    video = ModelClient(Settings()).messages("concise", video_payload)
+    assert video[0]["content"].startswith(CONCISE_VIDEO_INSTRUCTION)
+    assert CONCISE_VIDEO_RULES in video[0]["content"] and "#source-E1" in video[0]["content"]
+    assert "按选定类型表达" in video[0]["content"] and json.loads(video[-1]["content"]) == video_payload
 
 
 @pytest.mark.parametrize("outline", [{}, {"title": "标题", "core_question": "问题", "topics": ["要点"]},

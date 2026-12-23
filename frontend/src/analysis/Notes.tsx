@@ -106,7 +106,7 @@ export function Notes({
   return (
     <NotesPanel reader={reader} noteTitle={noteTitle} id="video-notes" title="视频笔记" notesRef={notesRef} style={result?.note_style}
       navigation={headings.length > 0 || reader?.generation ? <ChapterNavigator
-        noteTitle={noteTitle}
+        noteTitle={noteTitle} hideTimeRanges={concise && result?.source_anchor_version === 1}
         mapAction={mindMap.unavailable ? undefined : mindMap.actions[0]} chapters={headings} notesRef={notesRef} /> : undefined}
       downloads={result && task ? { txt: notesUrl(task.id), md: notesUrl(task.id, "md") } : undefined}
       versions={{ ...versionReading, visible: hasVersions, selectedId: task?.id, latestId: latestVersionId,
@@ -137,7 +137,7 @@ export function Notes({
       {marks.notice}
       {result ? (
         <>
-          {concise && <h3 className="note-title">{result.title}</h3>}
+          {concise && <h2 className="note-title">{result.title}</h2>}
           {!overview.length && mindMapView}
           {!concise && <div className="section-label">
             按章节梳理 <span>{headings.length} 章</span>
@@ -147,6 +147,8 @@ export function Notes({
               const guide = guides.get(heading.chapter_id);
               const anchor = `note-block-${heading.chapter_id}`;
               const ranges = noteTimeRanges(heading);
+              const grouped = (result.total_segments || 1) > 1 && heading.title.trim() !== result.title.trim();
+              const inlineTimes = concise && result.source_anchor_version === 1;
               return (
                 <Fragment key={heading.chapter_id}>
                 {guide && (
@@ -160,18 +162,18 @@ export function Notes({
                   id={anchor}
                   tabIndex={-1}
                 >
-                  <div className="chapter-meta">
+                  {!inlineTimes && <div className="chapter-meta">
                     {!concise && <span className="chapter-number">第 {index + 1} 章</span>}
                   {ranges.length
                     ? <TimeRangeButtons ranges={ranges} onJump={seconds => jump(seconds, anchor)} />
                     : <span className="timestamp-basis">暂无语音定位</span>}
                     {!concise && <NoteMarkButton state={marks} chapter={heading.chapter_id} />}
                     {!concise && !reader && citation(heading)}
-                  </div>
-                  {(!concise || (result.total_segments || 1) > 1) && <div className="note-heading"><h3>{heading.title}</h3></div>}
+                  </div>}
+                  {(!concise || grouped) && <div className="note-heading"><h3>{heading.title}</h3></div>}
                   <div className="note-subsection">
                     <Suspense fallback={<p className="note-markdown-loading" role="status">正在显示正文…</p>}>
-                        <NoteMarkdown onTimeJump={concise ? seconds => jump(seconds, anchor) : undefined}
+                        <NoteMarkdown separateHeadingTime={concise && !!reader} headingOffset={concise ? (grouped ? 2 : 1) : 0} onTimeJump={concise ? seconds => jump(seconds, anchor) : undefined}
                           headingAction={concise && marks.enabled ? index => <NoteMarkButton state={marks} chapter={heading.chapter_id} heading={index} /> : undefined}>
                           {heading.markdown}
                         </NoteMarkdown>

@@ -16,13 +16,13 @@ def digest(value):
 # 版本由实际提示词、预算和输出结构计算，纯说明注释不改变任务兼容身份。
 PROMPT_VERSION = "video-notes-v17-chapter-modes-" + digest([
     SYSTEM_SUMMARY_PROMPT, VIDEO_STYLES, CHAPTER_RANGE_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, NOTE_OUTPUT_TOKENS,
-    {key: instruction for key, instruction in VIDEO_INSTRUCTIONS.items() if key != "concise"},
-    {key: schema.model_json_schema() for key, schema in SCHEMAS.items() if key != "concise"}])
+    {key: instruction for key, instruction in VIDEO_INSTRUCTIONS.items() if key not in {"concise", "concise_arrange"}},
+    {key: schema.model_json_schema() for key, schema in SCHEMAS.items() if key not in {"concise", "concise_arrange"}}])
 
-# 既有简洁协议沿用原任务的生成键。其提示词、类型或结构变化后使用新摘要。
-_concise_digest = digest([VIDEO_INSTRUCTIONS["concise"], SCHEMAS["concise"].model_json_schema(), list(CONTENT_TYPES.values())])
-CONCISE_PROMPT_VERSION = ("video-notes-v14-styles-characters-6f5c0442aa55" if _concise_digest == "53d8f5ccd29d40df"
-                          else "video-concise-" + _concise_digest)
+CONCISE_PROMPT_VERSION = "video-concise-arranged-" + digest([
+    "verified-section-anchors-v1", VIDEO_INSTRUCTIONS["concise"], VIDEO_INSTRUCTIONS["concise_arrange"],
+    SCHEMAS["concise"].model_json_schema(), SCHEMAS["concise_arrange"].model_json_schema(),
+    list(CONTENT_TYPES.values()), {name: VIDEO_STYLES[name] for name in CONTENT_TYPES}])
 
 
 def generation_identity(note_style):

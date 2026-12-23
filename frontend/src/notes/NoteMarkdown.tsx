@@ -23,8 +23,7 @@ function splitHeadingTimes(children: ReactNode, times: { seconds: number; label:
     const match = typeof href === "string" && videoTimeLink.exec(href);
     if (match && Number.isFinite(Number(match[1]))) {
       times.push({ seconds: Number(match[1]), label: inner });
-      // 目录从标题 textContent 取词，仍可用时间区分同名小节。
-      return <span hidden>{inner}</span>;
+      return null;
     }
     return inner == null ? child : cloneElement(child, {}, splitHeadingTimes(inner, times));
   });
@@ -38,21 +37,23 @@ function MarkdownHeading({ node, children, ...props }: ComponentPropsWithoutRef<
   const times: { seconds: number; label: ReactNode }[] = [];
   const label = jump && node?.position ? splitHeadingTimes(children, times) : children;
   const heading = <Tag {...props}>{label}</Tag>;
-  if (jump && (times.length || action)) return <div className={Tag === "h2" ? "note-heading video-heading-row" : "video-heading-row"}>
+  if (jump && (times.length || action || (Tag === "h2" && node?.position))) return <div className={Tag === "h2" ? "note-heading note-subheading video-heading-row" : "video-heading-row"}>
     {heading}
-    <div className="chapter-meta">
+    {(times.length > 0 || action) && <div className="chapter-meta">
       {!!times.length && <div className="note-time-ranges">{times.map(({ seconds, label }, i) =>
         <button key={i} type="button" className="time-button" onClick={() => jump(seconds)}>{label}</button>)}</div>}
       {action}
-    </div>
+    </div>}
   </div>;
   return action ? <div className="note-heading">{heading}{action}</div> : heading;
 }
 
 // 统一渲染 Markdown、公式和代码，局部锚点隔离，来源链接交给领域回调。
-export default function NoteMarkdown({ children, onTimeJump, onSourceJump, density = "body", headingAction }: {
+export default function NoteMarkdown({ children, onTimeJump, onSourceJump, density = "body", headingOffset = 0, headingAction, separateHeadingTime = false }: {
   children: string; onTimeJump?: (seconds: number) => void; density?: "body" | "source";
   onSourceJump?: (id: string) => void;
+  headingOffset?: number;
+  separateHeadingTime?: boolean;
   headingAction?: (index: number) => ReactNode;
 }) {
   const prefix = `markdown-${useId()}-`;
@@ -80,9 +81,9 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
     target.focus({ preventScroll: true });
   }
   return <div className="note-markdown" data-density={density}><div className="markdown-content" ref={root}>
-    <HeadingToolsContext.Provider value={{ mark: headingAction, jump: onTimeJump }}><Markdown
+    <HeadingToolsContext.Provider value={{ mark: headingAction, jump: separateHeadingTime ? onTimeJump : undefined }}><Markdown
     remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath]}
-    rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction)]}
+    rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction, headingOffset)]}
     skipHtml
     disallowedElements={["img"]}
     components={{

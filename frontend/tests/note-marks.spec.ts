@@ -92,7 +92,11 @@ for (const kind of ["video", "document"] as const) for (const style of ["concise
     await expect(controls.first()).toBeEnabled();
     if (style === "concise") {
       await expect(root.locator(".note-heading h2")).toHaveCount(5);
-      await expect(root.locator(".note-heading h2")).toHaveText(["相同标题 00:05", "相同标题 00:10", "Setext小标题", "引用小标题", /动力学/]);
+      await expect(root.locator(".note-heading h2")).toHaveText([
+        ...(kind === "video" ? ["相同标题", "相同标题"] : ["相同标题 00:05", "相同标题 00:10"]),
+        "Setext小标题", "引用小标题", /动力学/,
+      ]);
+      if (kind === "video") await expect(root.locator(".summary-section > .chapter-meta .time-button")).toHaveCount(2);
       await expect(root.locator("[data-footnotes] .note-mark-button")).toHaveCount(0);
       await expect(root.locator(".note-title .note-mark-button, h1 .note-mark-button, h3 .note-mark-button")).toHaveCount(0);
       for (let index = 0; index < 5; index++) {
@@ -381,4 +385,136 @@ test("重点列表按资料种类筛选并直接取消标记，失败保留内�
   await expect(old).toHaveCount(0);
   expect(state.writes).toEqual(Array(2).fill({ id: "previous", chapter_id: "C1", heading_index: 2, marked: false }));
   expect(state.marks.latest).toHaveLength(1);
+});
+
+test("duplicate titles keep their replay labels in the directory, not in the heading", async ({ page }) => {
+  const { result, open, root } = await reader(page, "video", "concise");
+  result.chapters.splice(1);
+  result.chapters[0].markdown = "## Topic **[00:05](#video-time-5)**\n\nFirst.\n\n## Topic [00:10](#video-time-10)\n\nSecond.\n\n### Third [source](https://example.invalid) [00:15](#video-time-15)";
+  await open();
+  const rows = root.locator(".video-heading-row");
+  await expect(rows.locator("h2")).toHaveText(["Topic", "Topic"]);
+  await expect(rows.locator(".time-button")).toHaveText(["00:05", "00:10", "00:15"]);
+  await expect(rows.locator("h3").getByRole("link", { name: "source" })).toHaveAttribute("href", "https://example.invalid");
+  await page.getByRole("button", { name: "章节目录", exact: true }).click();
+  await page.getByRole("button", { name: "Topic 00:10", exact: true }).click();
+  await expect(rows.locator("h2").nth(1)).toBeFocused();
+  await expect(page.getByRole("button", { name: "Third source", exact: true })).toBeVisible();
+});
+
+test("编排后的简洁视频沿展示顺序定位目录、回看和重点", async ({ page }) => {
+  const { state, result, open, root } = await reader(page, "video", "concise");
+  result.total_segments = result.completed_segments = 2;
+  Object.assign(result.chapters[0], { chapter_id: "G-S2-1", title: "关键比较",
+    markdown: "## 先读结论 [00:01](#video-time-1.25)\n\n关键公式 $v=d/t$。\n\n## 再读条件 [00:00](#video-time-0.25)\n\n限制条件。",
+    time_ranges: [{ start_seconds: .25, end_seconds: .3 }, { start_seconds: 1.25, end_seconds: 1.5 }] });
+  Object.assign(result, { source_anchor_version: 1 });
+  result.chapters.splice(1);
+  await open();
+  const chapter = root.locator("#note-block-G-S2-1");
+  await expect(chapter.locator(":scope > .chapter-meta")).toHaveCount(0);
+  await expect(chapter.getByRole("heading", { level: 3, name: "关键比较" })).toHaveCount(1);
+  const sections = chapter.locator("h2[aria-level='4']");
+  await expect(sections).toHaveText(["先读结论", "再读条件"]);
+  await expect(chapter.locator(".video-heading-row .time-button")).toHaveText(["00:01", "00:00"]);
+  // Playwright 的 getByRole(level) 对原生标题只读标签；直接核对浏览器无障碍树。
+  const cdp = await page.context().newCDPSession(page);
+  const { root: document } = await cdp.send("DOM.getDocument");
+  const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: document.nodeId, selector: "#note-block-G-S2-1 h2" });
+  const { nodes } = await cdp.send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+  expect(nodes[0].properties?.find(p => p.name === "level")?.value.value).toBe(4);
+  await cdp.detach();
+  await expect(root.getByRole("heading", { name: result.title, exact: true })).toHaveCount(1);
+  await expect(chapter.locator(".katex")).toHaveCount(1);
+  await page.getByRole("button", { name: "章节目录", exact: true }).click();
+  await page.getByRole("button", { name: "跳转到第 1 章：关键比较" }).click();
+  await expect(chapter).toBeFocused();
+  await page.getByRole("button", { name: "再读条件", exact: true }).click();
+  await expect(sections.nth(1)).toBeFocused();
+  await chapter.locator(".note-mark-button").nth(1).click();
+  expect(state.writes.at(-1)).toMatchObject({ chapter_id: "G-S2-1", heading_index: 2 });
+  await page.getByRole("button", { name: "重点章节", exact: true }).click();
+  await expect(page.locator(".chapter-subheading")).toHaveText(["再读条件"]);
+  await page.getByRole("button", { name: "再读条件", exact: true }).click();
+  await expect(sections.nth(1)).toBeFocused();
+  const video = page.locator("video");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(1);
+  // 此路由模拟不提供 HTTP Range；观察播放器收到的 seek，实际解码在 note-styles 中验证。
+  await video.evaluate((v: HTMLVideoElement) => {
+    const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")!;
+    Object.defineProperty(v, "currentTime", {
+      configurable: true, get: () => original.get!.call(v),
+      set: value => { v.dataset.requestedSeek = String(value); original.set!.call(v, value); },
+    });
+  });
+  const replay = chapter.getByRole("button", { name: "00:01" });
+  await expect(replay).toHaveAttribute("type", "button");
+  await replay.click();
+  await expect(video).toHaveAttribute("data-requested-seek", "1.25");
+  await chapter.getByRole("button", { name: "00:00" }).press("Enter");
+  await expect(video).toHaveAttribute("data-requested-seek", "0.25");
+});
+
+for (const { theme, width, size } of [
+  { theme: "light", width: 1280, size: 17 },
+  { theme: "dark", width: 1280, size: 17 },
+  { theme: "dark", width: 375, size: 24 },
+]) test(`简洁视频阅读页对齐长短标题与右侧操作 [${theme}/${width}]`, async ({ page }, testInfo) => {
+  const long = "基本术语与三要素：逻辑结构、存储结构、运算";
+  await page.setViewportSize({ width, height: 871 });
+  await page.addInitScript(({ theme, size }) => {
+    localStorage.setItem("studybuddy-theme", theme);
+    localStorage.setItem("studybuddy-reader-size", String(size));
+    localStorage.setItem("studybuddy-reader-spacing", "2.2");
+  }, { theme, size });
+  const { result, open, root } = await reader(page, "video", "concise");
+  result.total_segments = result.completed_segments = 2;
+  result.chapters.splice(1);
+  Object.assign(result, { source_anchor_version: 1 });
+  Object.assign(result.chapters[0], { title: "数据结构入门", markdown:
+    "## 读法 [00:01](#video-time-1.25)\n\n**先分清数据和数据元素。**\n\n"
+    + `## ${long} [01:16](#video-time-76.25)\n\n通讯录里，整本通讯录是数据，每个联系人是数据元素。` });
+  await open();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  const chapter = root.locator(".summary-section");
+  const rows = chapter.locator(".note-subheading");
+  await expect(rows.locator("h2")).toHaveText(["读法", long]);
+  await expect(rows.locator(".time-button")).toHaveText(["00:01", "01:16"]);
+  await expect(rows.locator(".note-mark-button")).toHaveCount(2);
+  const geometry = await rows.evaluateAll(elements => elements.map(row => {
+    const title = row.querySelector("h2")!, replay = row.querySelector(".time-button")!, star = row.querySelector(".note-mark-button")!;
+    const bounds = (node: Element) => node.getBoundingClientRect().toJSON();
+    return {
+      row: bounds(row), title: bounds(title), replay: bounds(replay), star: bounds(star),
+      paragraph: bounds(row.nextElementSibling!),
+      lineHeight: parseFloat(getComputedStyle(title).lineHeight),
+      titleSize: parseFloat(getComputedStyle(title).fontSize),
+      rule: getComputedStyle(row).borderTopWidth,
+      stripe: getComputedStyle(title, "::before").content,
+    };
+  }));
+  for (const item of geometry) {
+    expect(item.title.left).toBeCloseTo(item.row.left, 0);
+    if (width > 980) expect(item.title.right).toBeLessThanOrEqual(item.replay.left);
+    else expect(item.replay.top).toBeGreaterThanOrEqual(item.title.bottom - 1);
+    expect(item.replay.right).toBeLessThanOrEqual(item.star.left);
+    if (width > 980) expect(item.star.right).toBeCloseTo(item.row.right, 0);
+    else {
+      expect(item.replay.left).toBeCloseTo(item.row.left, 0);
+      expect(item.star.left - item.replay.right).toBeLessThan(12);
+    }
+    expect(item.paragraph.width).toBeCloseTo(item.row.width, 0);
+    expect(item.titleSize).toBeCloseTo(size * 20 / 17, 1);
+    expect(item.rule).toBe("0px");
+    expect(item.stripe).toBe("none");
+  }
+  expect(geometry[0].star.left).toBeCloseTo(geometry[1].star.left, 0);
+  expect(geometry[0].replay.left).toBeCloseTo(geometry[1].replay.left, 0);
+  if (width === 375) expect(geometry[1].title.height).toBeGreaterThan(geometry[1].lineHeight * 1.9);
+  expect(await chapter.locator(".note-heading > h3").evaluate(h => parseFloat(getComputedStyle(h).fontSize))).toBeCloseTo(size * 26 / 17);
+  const emphasis = chapter.locator("p > strong");
+  await expect(emphasis).toHaveCSS("font-weight", "650");
+  await expect(emphasis).toHaveCSS("background-image", "none");
+  expect(await emphasis.locator("..").evaluate(p => parseFloat(getComputedStyle(p).lineHeight))).toBeCloseTo(size * 2.2);
+  await page.screenshot({ path: testInfo.outputPath(`${theme}-${width}.png`) });
 });

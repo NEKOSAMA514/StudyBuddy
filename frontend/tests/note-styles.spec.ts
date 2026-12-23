@@ -69,6 +69,8 @@ for (const kind of ["video", "document"] as const) {
         await page.getByRole("button", { name: "最新笔记", exact: true }).click();
         await expect(root).toHaveAttribute("data-note-style", "detailed");
         await expect(root.locator(".note-markdown h2").first()).toBeVisible();
+        // Compare resting controls, not the button underneath the version popover when it closes.
+        await page.mouse.move(0, 0);
         const detailControls = video ? await root.locator(".summary-section > .chapter-meta").first().evaluate(controlStyles) : null;
         const chapter = await root.locator(".summary-section > .note-heading > h3").first().evaluate(typography);
         const subtopic = await root.locator(".note-markdown h2").first().evaluate(typography);
@@ -84,17 +86,20 @@ for (const kind of ["video", "document"] as const) {
         await expect(root).toHaveAttribute("data-note-style", "concise");
         await expect(root.locator(".note-markdown h2")).toHaveCount(3);
         expect(await root.locator(".summary-section > .note-heading > h3").first().evaluate(typography)).toEqual(chapter);
-        expect(await root.locator(".note-markdown h2").first().evaluate(typography)).toEqual(subtopic);
+        expect(await root.locator(".note-markdown h2").first().evaluate(typography)).toEqual(
+          video ? { ...subtopic, size: lowerHeading.size, lineHeight: lowerHeading.lineHeight, marginBottom: "0px" } : subtopic,
+        );
         expect(await root.locator(".note-markdown h3").first().evaluate(typography)).toEqual(lowerHeading);
         expect(await root.locator(".note-title").evaluate(typography)).toEqual(title);
         expect(await root.locator(".note-markdown p").first().evaluate(typography)).toEqual(paragraph);
-        await expect(root.locator(".note-markdown .note-heading").nth(1)).toHaveCSS("border-top-width", "3px");
+        await expect(root.locator(".note-markdown .note-heading").nth(1)).toHaveCSS("border-top-width", video ? "0px" : "3px");
         await expect(root.locator(".overview")).toHaveCount(0);
         await expect(page.locator(".chapter-mark")).toHaveCount(2);
         if (video) {
           await expect(root.locator(".cite-button")).toHaveCount(0);
           const row = root.locator(".video-heading-row").first();
-          expect(await row.evaluate(controlStyles)).toEqual(detailControls);
+          await page.mouse.move(0, 0);
+          await expect.poll(() => row.evaluate(controlStyles)).toEqual(detailControls);
           const bounds = await row.evaluate(el => {
             const heading = el.querySelector("h2")!.getBoundingClientRect();
             const time = el.querySelector(".time-button")!.getBoundingClientRect();
@@ -288,6 +293,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await expect(page.locator("#video-notes .evidence-table")).toHaveCount(0);
   const time = page.locator("#video-notes .video-heading-row").getByRole("button", { name: "00:00", exact: true });
   await expect(time).toHaveText("00:00");
+  await expect(page.locator("#video-notes .summary-section > .chapter-meta")).toHaveCount(0);
   await expect(page.locator('#video-notes .note-markdown p a[href^="#video-time-"]')).toHaveCount(0);
   const player = page.locator("video");
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(1);
@@ -329,6 +335,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   const detailed = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { note_style: "detailed", ocr_enabled: false } })).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/tasks/${detailed.task_id}`)).json()).status).toBe("succeeded");
   await page.reload();
+  await expect(page.locator("#video-notes .note-subheading")).toHaveCount(0);
   await expect(page.locator("#video-notes .cite-button")).toHaveText("查看本章依据");
   await page.locator("#video-notes .cite-button").click();
   await expect(page.locator("#video-notes")).toContainText("收起本章依据");

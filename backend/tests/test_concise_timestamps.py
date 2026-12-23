@@ -74,6 +74,8 @@ def test_video_timestamp_repair_and_resume_keep_compact_input_and_exports(tmp_pa
                 assert label in text and "#video-time-" not in text and "#source-" not in text
             from app.videos.concise import validate_result
             old = deepcopy(result)
+            old.pop("source_anchor_version")  # 既有版本没有逐标题来源记录。
+            old["chapters"][0].pop("time_anchor_ids")
             old["chapters"][0]["markdown"] = "已有简洁笔记正文。"
             validate_result(old, {e["id"]: e for e in evidence}, 10)
             assert "已有简洁笔记正文。" in notes_markdown("课程.mp4", 10, old)

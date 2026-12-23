@@ -34,12 +34,28 @@ function headingLabel(node: HTMLElement) {
   return copy.textContent || "";
 }
 
+// Keep unique titles uncluttered; include their time buttons only to disambiguate duplicates.
+function readHeadings(section: HTMLElement, marked: string): Entry["headings"] {
+  const headings = Array.from(section.querySelectorAll<HTMLElement>(".note-markdown :is(h2,h3,h4,h5,h6):not(.sr-only)"),
+    node => ({ node, label: headingLabel(node).trim(), marked: !!node.closest(".note-heading")?.querySelector(marked) }));
+  const counts = new Map<string, number>();
+  for (const { label } of headings) counts.set(label, (counts.get(label) || 0) + 1);
+  for (const entry of headings) {
+    if ((counts.get(entry.label) || 0) < 2) continue;
+    const buttons = entry.node.parentElement?.matches(".video-heading-row")
+      ? entry.node.parentElement.querySelectorAll(".time-button") : [];
+    for (const button of buttons) entry.label += " " + button.textContent?.trim();
+  }
+  return headings;
+}
+
 // 使用已经渲染的 Markdown 标题，避免对公式、代码块和链接再做一次文本解析。
-export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anchorPrefix = "note-block" }: {
+export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anchorPrefix = "note-block", hideTimeRanges = false }: {
   noteTitle?: string;
   chapters: NavigableChapter[];
   notesRef: RefObject<HTMLElement | null>;
   anchorPrefix?: string;
+  hideTimeRanges?: boolean;
   mapAction?: { label: string; disabled?: boolean; onSelect: () => void };
 }) {
   const { rail, toolbar, closeSidebar, file } = useContext(ReaderContext);
@@ -88,8 +104,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
     const collect = () => {
       items = Array.from(root.querySelectorAll<HTMLElement>(".summary-section"), section => ({
         section, marked: !!section.querySelector(marked),
-        headings: Array.from(section.querySelectorAll<HTMLElement>(".note-markdown :is(h2,h3,h4,h5,h6):not(.sr-only)"),
-          node => ({ node, label: headingLabel(node), marked: !!node.closest(".note-heading")?.querySelector(marked) })),
+        headings: readHeadings(section, marked),
       }));
       setEntries(items);
       schedule();
@@ -146,7 +161,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
       <nav className="compact-chapters" ref={compact} aria-label="章节速览">
         {chapters.map((chapter, index) => (
           <button key={chapter.chapter_id} type="button" aria-current={index === active ? "location" : undefined}
-            title={chapter.title + " " + chapterLocation(chapter)} aria-label={`第 ${index + 1} 章：${chapter.title}`}
+            title={hideTimeRanges ? chapter.title : chapter.title + " " + chapterLocation(chapter)} aria-label={`第 ${index + 1} 章：${chapter.title}`}
             onClick={() => go(entries[index]?.section)}>
             {String(index + 1).padStart(2, "0")}
             {entries[index]?.marked && <span aria-label="重点" />}
@@ -181,7 +196,7 @@ export function ChapterNavigator({ chapters, notesRef, noteTitle, mapAction, anc
         {chapters.map((chapter, index) => {
           const entry = entries[index];
           if (focus && !entry?.marked) return null;
-          const location = chapterLocation(chapter);
+          const location = hideTimeRanges ? "" : chapterLocation(chapter);
           return <div key={chapter.chapter_id}>
             <button className="chapter-mark" data-chapter={chapter.chapter_id} aria-current={index === active ? "location" : undefined}
               aria-label={"跳转到第 " + (index + 1) + " 章：" + chapter.title}
