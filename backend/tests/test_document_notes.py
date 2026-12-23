@@ -723,18 +723,19 @@ def test_content_guidance_survives_extraction_writing_and_overview(client, app, 
     assert all(item["title"] == guide for item in overview["summaries"])
     for request, _ in document_models:
         prompt = json.loads(request.content)["messages"][0]["content"]
-        assert "可自行判断何处需要补充概念解释、知识联系、推导或解题步骤" in prompt
+        assert "事实取自本章材料" in prompt
         assert "不把本段未出现的内容说成整份资料缺失" in prompt
-        assert "只写材料支持的信息" not in prompt and "不补充外部事实" not in prompt
+        assert "不引入材料之外的新场景、参数、替代方案或延伸知识" in prompt
     writing = next(json.loads(request.content)["messages"][0]["content"]
                    for request, payload in document_models if "chapters" in payload)
     assert "必要代码保持完整" in writing and "<!-- chapter:C1 -->" in writing
     assert "<!-- summary:本章摘要 -->" in writing and "连续逐字原文" in writing
     overview_prompt = next(json.loads(request.content)["messages"][0]["content"]
                            for request, payload in document_models if "summaries" in payload)
-    assert "合计2–4句话" in overview_prompt and "本阶段只写材料导览" in overview_prompt
+    assert "短材料一句就够" in overview_prompt and "本阶段只写材料导览" in overview_prompt
     assert "不罗列公式、推导、代码、例题过程或技术细节" in overview_prompt
-    assert "直接回答资料的核心问题" not in overview_prompt
+    assert "独立问题并列点明，不虚构统一主旨" in overview_prompt
+    assert "短材料不扩成教程" in writing and "选一种最清楚的表示" in writing
 
 
 def test_detailed_document_saves_explanation_and_corrected_code_without_quote_repair(client, app, document_models):

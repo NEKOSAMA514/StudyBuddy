@@ -29,9 +29,9 @@ def test_document_concise_compacts_only_sending_copy_and_preserves_formula_rules
     sent = json.loads(messages[-1]["content"])
     assert sent == {**payload, "primary": [{"id": "D1", "text": "=B2*2"}], "context": [{"id": "D1", "text": "前文"}]}
     assert "不自行计算表格公式" in messages[0]["content"] and "不推算统计结论" in messages[0]["content"]
-    assert "每节是一个具体标题和一段一至两句话的内容介绍" in messages[0]["content"]
-    assert "只概括原公式和表格的主题或用途" in messages[0]["content"]
-    assert "不展开公式、解题步骤、计算答案或完整代码" in messages[0]["content"]
+    assert "把决定它的条件、理由或关键一步紧跟结论" in messages[0]["content"]
+    assert "只摘录支撑结论的原公式、数值及口径" in messages[0]["content"]
+    assert "不补充外部知识" in messages[0]["content"] and "精读摘要编辑" in messages[0]["content"]
     assert model.input_characters("concise", payload) == message_characters(messages)
     assert payload == original
     video_payload = {"primary": [{"id": "E1", "kind": "speech", "text": "讲解"}], "context": []}

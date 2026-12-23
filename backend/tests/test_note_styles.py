@@ -107,10 +107,10 @@ def test_concise_prompt_handles_short_tail_as_part_of_notes(model_type, continua
         assert all(term in prompt for term in ("表格", "编号步骤", "可加粗", "公式", "自然段"))
         assert "重复预告、过场" in prompt and "关键数字、单位、观点归属和操作顺序" in prompt
     else:
-        assert "每节是一个具体标题和一段一至两句话的内容介绍" in prompt
-        assert "不展开公式、解题步骤、计算答案或完整代码" in prompt
-        assert "详细写作要求不用于展开本导览" in prompt
-        assert "文档导览编辑" in prompt and "按原文顺序" in prompt
+        assert "直接写读者从 primary 能得出的结论" in prompt
+        assert "只保留会改变理解的公式、步骤或代表性例子" in prompt
+        assert "不为类型补齐固定栏目" in prompt
+        assert "文档精读摘要编辑" in prompt and "按原文顺序" in prompt
         assert "document_title 仅辅助理解" in prompt
         assert "文档目录不代表本段已包含所有章节的正文" in prompt
         assert "单处来源用[来源](#source-D1)" in prompt and "[来源](#source-D1-D3)" in prompt
