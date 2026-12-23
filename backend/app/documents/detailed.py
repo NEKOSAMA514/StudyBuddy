@@ -10,6 +10,7 @@ from ..util.json_io import atomic_json
 from ..analysis.activity import emit
 from ..analysis.markdown import validate_markdown
 from ..analysis.schemas import SourceIssue
+from ..analysis.inline_visuals import checked_visuals
 from .material import digest, preceding, detailed_segments, compact_outline
 from .schemas import DOCUMENT_SCHEMAS
 from .versions import FORMAT_VERSION, CHECKPOINT_VERSION
@@ -318,6 +319,9 @@ class DetailedDocumentGeneration:
                     body.append({"chapter_id": chapter["chapter_id"], "title": chapter["title"], "summary": draft["summary"],
                                  "markdown": draft["markdown"], "source_ids": list(dict.fromkeys(self.sources[i]["unit_id"] for i in ids)),
                                  "source_spans": self.spans(ids), "source_labels": list(dict.fromkeys(self.sources[i]["label"] for i in ids))})
+                    if visuals := checked_visuals(draft.get("visuals"), draft["markdown"],
+                                                  (self.sources[i]["text"] for i in ids)):
+                        body[-1]["visuals"] = visuals
                     issues.extend(await self.issues(chapter, draft))
             finally:
                 self.timings["summarizing"] = self.timings.get("summarizing", 0) + time.monotonic() - tick

@@ -2,6 +2,7 @@
 from collections import Counter
 import re
 from ..analysis.markdown import heading_parser, markdown_text, map_links
+from ..analysis.inline_visuals import checked_visuals
 from .schemas import ConciseArrangement, source_time_ranges
 from .timestamps import plain_timestamps, TIME_LINK
 
@@ -15,6 +16,15 @@ def section_catalog(chapters, evidence, *, legacy=False, point_limit=480):
     catalog = {}
     for chapter in chapters:
         markdown = chapter["markdown"]
+        if "visuals" in chapter:
+            # Revalidate against the exact original input slices before reusing
+            # any saved figure in a differently arranged display group.
+            if "evidence_spans" in chapter:
+                source_texts = [evidence[span["evidence_id"]]["text"][span["start_offset"]:span["end_offset"]]
+                                for span in chapter["evidence_spans"]]
+            else:
+                source_texts = [evidence[i].get("text", "") for i in chapter["evidence_ids"]]
+            chapter = {**chapter, "visuals": checked_visuals(chapter["visuals"], markdown, source_texts)}
         lines = markdown.splitlines(keepends=True)
         headings = [t for t in heading_parser.parse(markdown)
                     if t.type == "heading_open" and t.level == 0 and t.tag == "h2"]
@@ -78,4 +88,22 @@ def assemble(raw, catalog, *, legacy=False):
             "time_ranges": intervals, "start_seconds": min(r["start_seconds"] for r in intervals),
             "end_seconds": max(r["end_seconds"] for r in intervals),
             "timestamp_basis": "speech" if any(r["timestamp_basis"] == "speech" for r in intervals) else "frame"})
+        # Visuals were grounded in their original segment. Retain them only in the
+        # selected subsection, then check anchor uniqueness in the new group.
+        candidates = []
+        for _, text, source, _ in members:
+            for visual in source.get("visuals", []):
+                if (visual.get("anchor") in text and visual not in candidates):
+                    candidates.append(visual)
+        # The catalog has already checked shape and original evidence; arrangement
+        # only needs to confirm the current anchor is still unambiguous.
+        visuals = []
+        for visual in candidates:
+            if (chapters[-1]["markdown"].count(visual["anchor"]) == 1 and
+                    not any(v["anchor"] == visual["anchor"] for v in visuals)):
+                visuals.append(visual)
+                if len(visuals) == 2:
+                    break
+        if visuals:
+            chapters[-1]["visuals"] = visuals
     return plan, chapters

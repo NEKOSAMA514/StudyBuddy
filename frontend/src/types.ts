@@ -1,3 +1,4 @@
+import type { InlineVisualSpec } from "./notes/InlineVisual";
 import type { ErrorReference } from "./api";
 import type { TaskStatus } from "./shared/taskStatus";
 export type NoteStyle = "concise" | "detailed";
@@ -31,6 +32,7 @@ export type NoteChapter = NoteTimeLocation & {
   chapter_id: string;
   title: string;
   markdown: string;
+  visuals?: InlineVisualSpec[];
   evidence_ids: string[];
 };
 export type SourceIssue = NoteTimeLocation & {
@@ -217,6 +219,7 @@ export type DocumentChapter = {
   title: string;
   summary: string;
   markdown: string;
+  visuals?: InlineVisualSpec[];
   source_ids: string[];
   source_labels: string[];
   source_spans: { unit_id: string; start_offset: number; end_offset: number }[];

@@ -52,3 +52,21 @@ export function markdownAnchors(prefix: string, numberedHeadings = false, headin
     }
   };
 }
+
+/** Place each figure after its source block, without splitting the Markdown or renumbering headings. */
+export function inlineVisualAnchors(markdown: string, visuals: { anchor: string }[]) {
+  const anchors = visuals.map(({ anchor }, index) => {
+    const start = anchor ? markdown.indexOf(anchor) : -1;
+    return start >= 0 && markdown.lastIndexOf(anchor) === start ? { start, end: start + anchor.length, index } : null;
+  });
+  return () => (tree: Root) => {
+    tree.children = tree.children.flatMap(child => {
+      if (child.type !== "element" || !["p", "ul", "ol", "table", "blockquote", "pre"].includes(child.tagName)) return [child];
+      const { start, end } = child.position || {};
+      const figures: Element[] = [];
+      for (const a of anchors) if (a && start?.offset != null && end?.offset != null && start.offset <= a.start && a.end <= end.offset)
+        figures.push({ type: "element", tagName: "figure", properties: { dataInlineVisual: a.index }, children: [] });
+      return [child, ...figures];
+    });
+  };
+}

@@ -1,6 +1,6 @@
 """共用模型输出契约，不包含特定来源的位置字段。"""
-from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Annotated, Any, Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 from .content_types import CONTENT_TYPES, complete_content_type
 
 
@@ -8,7 +8,20 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class ConciseNote(Record):
+class VisualDraft(Record):
+    # Optional model suggestions never make the text response invalid. They are
+    # grounded against the actual chapter markdown and original text at assembly.
+    visuals: Any = None
+
+    @model_serializer(mode="wrap")
+    def omit_missing_visuals(self, handler):
+        value = handler(self)
+        if value.get("visuals") is None:
+            value.pop("visuals", None)
+        return value
+
+
+class ConciseNote(VisualDraft):
     content_type: str = Field(json_schema_extra={"enum": list(CONTENT_TYPES)})
     title: str = Field(min_length=1)
     markdown: str = Field(min_length=1)
@@ -43,7 +56,7 @@ class Extracted(Record):
     issues: list[dict] = Field(default_factory=list)
 
 
-class ChapterDraft(Record):
+class ChapterDraft(VisualDraft):
     chapter_id: str = Field(min_length=1)
     summary: str = Field(min_length=1)
     markdown: str = Field(min_length=1)

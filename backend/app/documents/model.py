@@ -1,6 +1,7 @@
 import json
 from ..analysis.llm import ModelClient
 from ..analysis.concise_prompt import concise_messages
+from ..analysis.inline_visuals import VISUAL_GUIDANCE
 from .prompts import SYSTEM_DOCUMENT_PROMPT, DOCUMENT_INSTRUCTIONS, CONCISE_DOCUMENT_RULES
 from .schemas import DOCUMENT_SCHEMAS
 
@@ -20,4 +21,11 @@ class DocumentModelClient(ModelClient):
         if self.settings.summary_prompt:
             messages.append({"role": "user", "content": "用户笔记补充要求：\n" + self.settings.summary_prompt})
         messages.append({"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))})
+        if operation == "chapters" and any(c.get("primary") or c.get("facts") or c.get("material_ranges")
+                                           for c in payload.get("chapters", [])):
+            visual_rule = "\n" + VISUAL_GUIDANCE + "\n如配图，在对应章正文后另起一行输出 <!-- visuals:[...] -->，数组用有效 JSON，不加代码围栏；无图省略整行。"
+            # Leave minimum room for the body request if its configured budget is small.
+            # Base this on the system prompt, not the material length, so batching stays predictable.
+            if len(messages[0]["content"]) + len(visual_rule) + self.repair_input_reserve + 256 <= self.input_limit(operation, payload):
+                messages[0]["content"] += visual_rule
         return messages

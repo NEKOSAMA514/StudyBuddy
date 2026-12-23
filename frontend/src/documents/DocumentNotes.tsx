@@ -57,6 +57,7 @@ export function DocumentNotes({ reader, result, reading, versionReading, task, v
       <Suspense fallback={<p className="note-markdown-loading" role="status">正在显示正文…</p>}><Markdown
         onSourceJump={concise ? id => { if (chapter.source_ids.includes(id)) jump(id); } : undefined}
         headingAction={concise && marks.enabled ? index => <NoteMarkButton state={marks} chapter={chapter.chapter_id} heading={index} /> : undefined}
+        visuals={chapter.visuals}
       >{chapter.markdown}</Markdown></Suspense>
     </article>)}</div>
     {!!result?.source_issues.length && <details className="note-source-issues"><summary>存疑部分</summary>

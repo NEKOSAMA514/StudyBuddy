@@ -1,0 +1,233 @@
+import { useId, useState } from "react";
+import type { KeyboardEvent } from "react";
+import "../styles/inline-visual.css";
+
+type VisualOperation = { source: number; ref: number; mode: "point" | "copy"; label: string };
+
+export type InlineVisualSpec =
+  | {
+      kind: "compare";
+      anchor: string;
+      question: string;
+      evidence?: string;
+      cases: { label: string; subject: string; target: string; relation: string }[];
+    }
+  | {
+      kind: "steps";
+      anchor: string;
+      question: string;
+      evidence?: string;
+      nodes: string[];
+      initial: (number | null)[];
+      tracks: { label: string; operations: VisualOperation[] }[];
+    };
+
+type StepsSpec = Extract<InlineVisualSpec, { kind: "steps" }>;
+
+function stateAt(initial: StepsSpec["initial"], operations: VisualOperation[], step: number) {
+  const state = [...initial];
+  for (const op of operations.slice(0, step)) {
+    state[op.source] = op.mode === "copy" ? state[op.ref] : op.ref;
+  }
+  return state;
+}
+
+function initialStep(visual: StepsSpec, count: number) {
+  for (let step = 1; step <= count; step++) {
+    const states = visual.tracks.map((track) =>
+      stateAt(visual.initial, track.operations, step).join(","),
+    );
+    if (new Set(states).size > 1) return step;
+  }
+  return 0;
+}
+
+function ArrowDiagram({
+  nodes,
+  refs,
+  active,
+  lanes,
+}: {
+  nodes: string[];
+  refs: (number | null)[];
+  active?: number;
+  lanes?: { top: number; bottom: number };
+}) {
+  const id = useId();
+  const marker = id + "-arrow";
+  const highlight = id + "-highlight";
+  const longest = Math.max(1, ...nodes.map((name) => Array.from(name).length));
+  const nodeWidth = Math.max(64, Math.min(150, longest * 13 + 20));
+  const nodeHeight = Math.max(44, 18 * Math.ceil(longest / Math.max(1, Math.floor((nodeWidth - 16) / 14))) + 16);
+  const gap = 40;
+  const width = Math.max(232, nodes.length * nodeWidth + (nodes.length - 1) * gap + 32);
+  const left = (width - (nodes.length * nodeWidth + (nodes.length - 1) * gap)) / 2;
+  const x = (index: number) => left + index * (nodeWidth + gap) + nodeWidth / 2;
+
+  let topLanes = 0;
+  let bottomLanes = 0;
+  const edges = refs.flatMap((target, source) => {
+    if (target === null || target < 0 || target >= nodes.length) return [];
+    let lane = 0;
+    if (target > source + 1) lane = ++topLanes;
+    if (target < source) lane = ++bottomLanes;
+    return [{ source, target, lane }];
+  });
+  const top = 40 + (lanes?.top ?? topLanes) * 16;
+  const bottom = top + nodeHeight;
+  const height = bottom + 16 + (lanes?.bottom ?? bottomLanes) * 16;
+  const path = ({ source, target, lane }: (typeof edges)[number]) => {
+    const from = x(source);
+    const to = x(target);
+    if (source === target) {
+      return `M ${from + 12} ${top} C ${from + 36} ${top - 36}, ${from - 36} ${top - 36}, ${from - 12} ${top - 3}`;
+    }
+    if (target === source + 1) {
+      return `M ${from + nodeWidth / 2} ${top + nodeHeight / 2} H ${to - nodeWidth / 2 - 3}`;
+    }
+    // Separate above/below routes so opposite arrows remain distinguishable.
+    const reverse = target < source;
+    const y = reverse ? bottom : top;
+    const routeY = reverse ? bottom + lane * 16 : top - 30 - lane * 16;
+    const start = from + (reverse ? -12 : 0);
+    const end = to + 12;
+    return `M ${start} ${y} V ${routeY} H ${end} V ${y + (reverse ? 3 : -3)}`;
+  };
+
+  return (
+    <div className="inline-visual-drawing" tabIndex={width > 300 ? 0 : undefined} aria-label={width > 300 ? "关系图，可横向滚动" : undefined}>
+      <svg
+        className="inline-visual-svg"
+        viewBox={`0 0 ${width} ${height}`}
+        style={{ width, minWidth: width }}
+        aria-hidden="true"
+        focusable="false"
+      >
+        <defs>
+          {[marker, highlight].map((markerId, index) => (
+            <marker key={markerId} id={markerId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path className={index ? "inline-visual-arrowhead is-active" : "inline-visual-arrowhead"} d="M 0 0 L 10 5 L 0 10 Z" />
+            </marker>
+          ))}
+        </defs>
+        {/* Draw highlighted edge last so the current operation is easy to follow. */}
+        {[...edges].sort((a, b) => Number(a.source === active) - Number(b.source === active)).map((edge) => (
+          <path
+            key={edge.source}
+            data-edge={`${edge.source}-${edge.target}`}
+            className={edge.source === active ? "inline-visual-edge is-active" : "inline-visual-edge"}
+            d={path(edge)}
+            markerEnd={`url(#${edge.source === active ? highlight : marker})`}
+          />
+        ))}
+        {nodes.map((name, index) => (
+          <g key={index} className={index === active ? "inline-visual-node is-active" : "inline-visual-node"}>
+            <rect x={x(index) - nodeWidth / 2} y={top} width={nodeWidth} height={nodeHeight} rx={9} />
+            <foreignObject x={x(index) - nodeWidth / 2 + 6} y={top + 4} width={nodeWidth - 12} height={nodeHeight - 8}>
+              <div className="inline-visual-node-label">{name}</div>
+            </foreignObject>
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function Comparison({ visual }: { visual: Extract<InlineVisualSpec, { kind: "compare" }> }) {
+  return (
+    <div className="inline-visual-panels">
+      {visual.cases.map((item, index) => {
+        const self = item.subject === item.target;
+        return (
+          <div className="inline-visual-panel" key={index}>
+            <div className="inline-visual-panel-title">{item.label}</div>
+            <ArrowDiagram nodes={self ? [item.subject] : [item.subject, item.target]} refs={self ? [0] : [1, null]} />
+            <div className="inline-visual-relation">
+              {item.subject} → {item.target}{self ? "（自指）" : ""}
+            </div>
+            <div className="inline-visual-detail">{item.relation}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function StepPlayer({ visual }: { visual: StepsSpec }) {
+  const count = Math.max(0, ...visual.tracks.map((track) => track.operations.length));
+  const [step, setStep] = useState(() => initialStep(visual, count));
+  // Reserve the greatest routing space used by either track at any step, so
+  // nodes stay in exactly the same locations while comparing the operations.
+  const lanes = { top: 0, bottom: 0 };
+  for (const track of visual.tracks) {
+    for (let index = 0; index <= count; index++) {
+      const refs = stateAt(visual.initial, track.operations, index);
+      lanes.top = Math.max(lanes.top, refs.filter((target, source) => target !== null && target > source + 1).length);
+      lanes.bottom = Math.max(lanes.bottom, refs.filter((target, source) => target !== null && target < source).length);
+    }
+  }
+  function handleKeys(event: KeyboardEvent<HTMLButtonElement>, current: number) {
+    let next: number;
+    if (event.key === "ArrowLeft") next = Math.max(0, current - 1);
+    else if (event.key === "ArrowRight") next = Math.min(count, current + 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = count;
+    else return;
+    event.preventDefault();
+    setStep(next);
+    event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
+  }
+
+  return (
+    <>
+      <div className="inline-visual-controls" role="group" aria-label="选择共同演示步骤">
+        {Array.from({ length: count + 1 }, (_, index) => (
+          <button type="button" key={index} aria-pressed={step === index} onClick={() => setStep(index)} onKeyDown={(event) => handleKeys(event, index)}>
+            {index === 0 ? "初始状态" : `第 ${index} 步`}
+          </button>
+        ))}
+      </div>
+      <div className="inline-visual-panels" aria-live="polite" aria-atomic="true">
+        {visual.tracks.map((track, index) => {
+          const operation = step > 0 ? track.operations[step - 1] : undefined;
+          const refs = stateAt(visual.initial, track.operations, step);
+          return (
+            <div className="inline-visual-panel" key={index}>
+              <div className="inline-visual-panel-title">{track.label}</div>
+              <div className="inline-visual-operation">{operation ? operation.label : step === 0 ? "尚未执行" : "已完成，保持当前状态"}</div>
+              <ArrowDiagram nodes={visual.nodes} refs={refs} active={operation?.source} lanes={lanes} />
+              <div className="inline-visual-state">
+                {visual.nodes.map((name, nodeIndex) => {
+                  const target = refs[nodeIndex];
+                  return (
+                    <span key={nodeIndex} className={operation?.source === nodeIndex ? "is-active" : undefined}>
+                      {name} → {target === null ? "未指向" : visual.nodes[target]}{target === nodeIndex ? "（自指）" : ""}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
+  return (
+    <figure className="inline-visual" aria-label={visual.question}>
+      <figcaption className="inline-visual-caption">
+        <div className="inline-visual-kicker">{visual.kind === "steps" ? "逐步图解" : "对照图解"}</div>
+        <div className="inline-visual-question">{visual.question}</div>
+      </figcaption>
+      {visual.kind === "steps" ? <StepPlayer key={JSON.stringify(visual)} visual={visual} /> : <Comparison visual={visual} />}
+      {visual.evidence && (
+        <details className="inline-visual-evidence">
+          <summary>查看材料原句</summary>
+          <div>{visual.evidence}</div>
+        </details>
+      )}
+    </figure>
+  );
+}

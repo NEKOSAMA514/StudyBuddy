@@ -254,7 +254,7 @@ def parse_chapters(content):
     for token in parser.parse(content):
         if token.type != "html_block" or token.level != 0:
             continue
-        marker = re.fullmatch(r"<!--\s*(chapter|summary|issue)\s*:(.*?)\s*-->",
+        marker = re.fullmatch(r"<!--\s*(chapter|summary|issue|visuals)\s*:(.*?)\s*-->",
                               token.content.strip(), re.S)
         if marker is None:
             continue
@@ -270,6 +270,14 @@ def parse_chapters(content):
                 current["protocol_error"] = "markdown_summary_must_precede_body_once"
             else:
                 current["summary"] = value
+        elif kind == "visuals":
+            try:
+                suggestions = json.loads(value)
+                if isinstance(suggestions, list):
+                    candidates = current.setdefault("visuals", [])
+                    candidates.extend(suggestions[:2 - len(candidates)])
+            except (ValueError, RecursionError):
+                pass
         else:
             try:
                 issue = json.loads(value)

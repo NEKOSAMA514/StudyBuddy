@@ -18,6 +18,7 @@ from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
 from ..analysis.budgets import NOTE_OUTPUT_TOKENS, note_output_tokens, video_body_limit, video_request_limit
 from ..analysis.markdown import normalize_heading_levels, validate_markdown
+from ..analysis.inline_visuals import checked_visuals
 from .model_input import (chapter_material_groups, find_source_quote, outline_source_aliases, pack_chapter_material,
                           quote_source_text, split_chapter_context)
 from .segments import FLOW_VERSION, SegmentPlan, preceding_context, outline_overhead
@@ -813,6 +814,11 @@ class DetailedVideoGeneration:
                    "evidence_ids": [self.original[i["id"]]["id"] for i in chapter["primary"]],
                    "time_ranges": chapter["time_ranges"]}
                   for chapter, draft in zip(chapters, drafts)]
+        for chapter, draft, record in zip(chapters, drafts, result):
+            source_ids = self.original_ids(item["id"] for item in chapter["primary"])
+            if visuals := checked_visuals(draft.get("visuals"), record["markdown"],
+                                          (self.original[i]["text"] for i in source_ids)):
+                record["visuals"] = visuals
         return self.ground_result(result, issues, chapters)
 
     def ground_result(self, result, issues, chapters):

@@ -1,6 +1,7 @@
 import json
 from .content_types import CONTENT_TYPES
 from .schemas import ConciseNote
+from .inline_visuals import VISUAL_GUIDANCE
 
 CONCISE_INSTRUCTION = """你是文档导览编辑。根据 primary 生成章节大纲，让读者快速了解文档每一部分讲了什么，再阅读原文对应部分。
 按原文顺序，用 ## 划分主题，每节是一个具体标题和一段一至两句话的内容介绍。概括本节主题、讨论的问题或比较关系，不完整复述知识讲解，不把一句话拆成一节。章节数量随实际主题变化，不固定总字数，不扩写凑长度。
@@ -17,7 +18,7 @@ def concise_messages(payload, summary_prompt, source_rules="", *, instruction=CO
     selected = payload.get("content_type")
     if selected:
         schema["properties"]["content_type"]["enum"] = [selected.split("：", 1)[0]]
-    prompt = instruction
+    prompt = instruction + "\n" + VISUAL_GUIDANCE + "\nOptional JSON field visuals is an array; omit it when unnecessary."
     if source_rules:
         prompt += "\n" + source_rules
     if not selected:

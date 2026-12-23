@@ -1,0 +1,79 @@
+{
+  "content_type": "课程或教材",
+  "title": "从原句到图解",
+  "markdown": "## 同一个地址，两台设备 [来源](#source-D1)\n\n在电脑和手机上使用 localhost，访问的都是正在发起请求的那台设备。\n\n## 第一次赋值就是分歧点 [来源](#source-D1)\n\n要在 p 后插入 s，必须先保存 p 的原后继，再改写 p 的指向。图中的 r 表示原后继。\n\n原文并没有说结点被释放；丢失的是这条链上的访问路径。",
+  "visuals": [
+    {
+      "kind": "compare",
+      "anchor": "在电脑和手机上使用 localhost，访问的都是正在发起请求的那台设备。",
+      "evidence": "在电脑上访问 localhost 指向电脑自己，在手机上访问 localhost 指向手机自己。",
+      "question": "同样输入 localhost，手机会连到电脑吗？",
+      "cases": [
+        {
+          "label": "在电脑上访问",
+          "subject": "电脑",
+          "target": "电脑",
+          "relation": "localhost = 此电脑"
+        },
+        {
+          "label": "在手机上访问",
+          "subject": "手机",
+          "target": "手机",
+          "relation": "localhost = 此手机"
+        }
+      ]
+    },
+    {
+      "kind": "steps",
+      "anchor": "要在 p 后插入 s，必须先保存 p 的原后继，再改写 p 的指向。",
+      "evidence": "已知 p 的后继是 r，新结点 s 尚无后继；先执行 s.next=p.next，再执行 p.next=s。如果颠倒次序且没有另存 r，最后 s 会指向自己。",
+      "question": "同样两行指针赋值，为什么不能交换顺序？",
+      "nodes": [
+        "p",
+        "s",
+        "r"
+      ],
+      "initial": [
+        2,
+        null,
+        null
+      ],
+      "tracks": [
+        {
+          "label": "先保留原后继",
+          "operations": [
+            {
+              "source": 1,
+              "ref": 0,
+              "mode": "copy",
+              "label": "s.next = p.next"
+            },
+            {
+              "source": 0,
+              "ref": 1,
+              "mode": "point",
+              "label": "p.next = s"
+            }
+          ]
+        },
+        {
+          "label": "先改写 p",
+          "operations": [
+            {
+              "source": 0,
+              "ref": 1,
+              "mode": "point",
+              "label": "p.next = s"
+            },
+            {
+              "source": 1,
+              "ref": 0,
+              "mode": "copy",
+              "label": "s.next = p.next"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

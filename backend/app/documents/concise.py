@@ -8,6 +8,7 @@ from ..analysis.concise_material import plan_segments, trailing_context, validat
 from ..analysis.content_types import complete_content_type
 from ..analysis.markdown import validate_markdown
 from ..analysis.schemas import ConciseNote
+from ..analysis.inline_visuals import checked_visuals
 from ..errors import AppError
 from .material import digest, verify_snapshot
 from ..errors import DocumentStopped
@@ -111,6 +112,8 @@ class ConciseDocumentGeneration:
                     "source_ids": list(dict.fromkeys(i["id"] for i in items)),
                     "source_spans": [{"unit_id": i["id"], "start_offset": i["start_offset"], "end_offset": i["end_offset"]} for i in items],
                     "source_labels": list(dict.fromkeys(i["label"] for i in items))})
+                if visuals := checked_visuals(value.get("visuals"), chapters[-1]["markdown"], (item["text"] for item in items)):
+                    chapters[-1]["visuals"] = visuals
                 result = {"format_version": FORMAT_VERSION, "kind": "document", "note_style": "concise", "content_type": content_type,
                     "title": value["title"] if len(segments) == 1 else self.config["document_title"],
                     "tags": [], "overview_paragraphs": [], "source_issues": [], "segment_guides": [], "chapters": list(chapters),

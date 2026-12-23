@@ -9,7 +9,8 @@ import "katex/contrib/mhchem";
 import "katex/dist/katex.min.css";
 import "../styles/markdown.css";
 import { CodeBlock } from "./CodeBlock";
-import { markdownAnchors } from "./markdownAnchors";
+import { InlineVisual, type InlineVisualSpec } from "./InlineVisual";
+import { inlineVisualAnchors, markdownAnchors } from "./markdownAnchors";
 
 type HeadingTools = { mark?: (index: number) => ReactNode; jump?: (seconds: number) => void };
 const HeadingToolsContext = createContext<HeadingTools>({});
@@ -49,9 +50,10 @@ function MarkdownHeading({ node, children, ...props }: ComponentPropsWithoutRef<
 }
 
 // 统一渲染 Markdown、公式和代码，局部锚点隔离，来源链接交给领域回调。
-export default function NoteMarkdown({ children, onTimeJump, onSourceJump, density = "body", headingOffset = 0, headingAction, separateHeadingTime = false }: {
+export default function NoteMarkdown({ children, onTimeJump, onSourceJump, density = "body", headingOffset = 0, headingAction, separateHeadingTime = false, visuals }: {
   children: string; onTimeJump?: (seconds: number) => void; density?: "body" | "source";
   onSourceJump?: (id: string) => void;
+  visuals?: InlineVisualSpec[];
   headingOffset?: number;
   separateHeadingTime?: boolean;
   headingAction?: (index: number) => ReactNode;
@@ -83,12 +85,16 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
   return <div className="note-markdown" data-density={density}><div className="markdown-content" ref={root}>
     <HeadingToolsContext.Provider value={{ mark: headingAction, jump: separateHeadingTime ? onTimeJump : undefined }}><Markdown
     remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath]}
-    rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction, headingOffset)]}
+    rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction, headingOffset), ...(visuals?.length ? [inlineVisualAnchors(children, visuals)] : [])]}
     skipHtml
     disallowedElements={["img"]}
     components={{
       h1: MarkdownHeading, h2: MarkdownHeading, h3: MarkdownHeading,
       h4: MarkdownHeading, h5: MarkdownHeading, h6: MarkdownHeading,
+      figure: ({ node }) => {
+        const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
+        return visual && (visual.kind === "steps" || visual.kind === "compare") ? <InlineVisual visual={visual} /> : null;
+      },
       pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
       table: ({ children }) => <div className="markdown-table"><table>{children}</table></div>,
       input: ({ checked }) => <input type="checkbox" checked={!!checked} disabled aria-label={checked ? "已完成" : "未完成"} />,

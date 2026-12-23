@@ -75,6 +75,8 @@ def factory():
                 source = start if start == end else f"{start}-{end}"
                 value = {"content_type": payload.get("content_type", "课程或教材"), "title": "简洁文档重点",
                          "markdown": f"**主要结论**：概念需要满足材料给出的条件。\n\n## 关键条件 [来源](#source-{source})\n\n- 保留适用范围。\n- 依据原文理解。"}
+                if payload.get("document_title", "").startswith("e2e-inline-visual"):
+                    value = json.loads((Path(__file__).parent / "fixtures/inline-visual-note.json").read_text("utf-8"))
             elif operation == "outline":
                 title = payload.get("document_title", "")
                 if title.startswith("e2e-document-held"):
