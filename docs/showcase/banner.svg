@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="416" viewBox="0 0 1280 416" role="img" aria-labelledby="title desc">
+  <title id="title">StudyBuddy · 把一堂课读成可回看的笔记</title>
+  <desc id="desc">暖纸与墨绿的横幅：左侧是项目名，右侧是项目自己的笔记本与铅笔图案。视频时间轴在 00:42 连到笔记页。</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#98ad91" stroke-width="0.8" opacity=".42"/></pattern>
+    <clipPath id="edge"><rect width="1280" height="416" rx="22"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)" font-family="'Segoe UI','Microsoft YaHei','PingFang SC',sans-serif">
+    <rect width="1280" height="416" fill="#f6efda"/>
+    <path d="M724 0h556v416H671q53-164 29-249Q681 75 724 0" fill="#e3e8d6"/>
+    <path d="M724 0h556v416H671q53-164 29-249Q681 75 724 0" fill="url(#grid)"/>
+    <g transform="translate(62 48)">
+      <rect width="34" height="34" rx="10" fill="#285840"/><path d="M20 10c-6-5-14 1-7 5l5 2c6 3 1 10-6 8" fill="none" stroke="#fff8e5" stroke-width="2.9" stroke-linecap="round"/><path d="m25 2 1.4 4.3L31 8l-4.6 1.5L25 14l-1.3-4.5L19 8l4.7-1.6Z" fill="#ffd182"/>
+      <text x="50" y="23" font-size="15" font-weight="700" letter-spacing="3.4" fill="#426450">STUDY TOOLS</text>
+    </g>
+    <text x="57" y="179" font-family="Georgia,'Times New Roman',serif" letter-spacing="-5" font-size="107" font-weight="bold" fill="#244c39">StudyBuddy</text>
+    <text x="64" y="251" font-size="42" font-weight="700" fill="#263e31">把一堂课读成可回看的笔记。</text>
+    <path d="M65 285h526" stroke="#d0c7ae"/>
+    <text x="66" y="328" font-size="22" fill="#495c4c">听讲解，读板书，点时间戳回到原片。</text>
+    <g transform="translate(759 35) rotate(-5 110 62)">
+      <rect x="5" y="6" width="254" height="132" rx="10" fill="#a9b5a0"/>
+      <rect width="254" height="132" rx="10" fill="#2b5340" stroke="#274734" stroke-width="2.5"/>
+      <text x="20" y="30" fill="#e0ead3" font-family="Consolas,monospace" font-size="14" letter-spacing="2">VIDEO / 01</text>
+      <rect x="20" y="48" width="52" height="30" rx="5" fill="#b9cbb4"/><rect x="80" y="48" width="52" height="30" rx="5" fill="#f1c579"/><rect x="140" y="48" width="52" height="30" rx="5" fill="#b9cbb4"/>
+      <path d="m22 98 9 6-9 6Z" fill="#fff7dd"/><path d="M42 104h187" stroke="#90a792" stroke-width="3"/><path d="M42 104h97" stroke="#f3cc80" stroke-width="3"/><circle cx="139" cy="104" r="4" fill="#ffe1a6"/>
+    </g>
+    <path d="M909 157v37q0 10 12 10h73" stroke="#63836a" stroke-width="2.2" stroke-dasharray="4 5" fill="none"/>
+    <rect x="813" y="178" width="83" height="30" rx="15" fill="#fff8e4" stroke="#bac7ac"/><text x="855" y="199" text-anchor="middle" font-size="17" font-family="Consolas,monospace" fill="#35573f">00:42</text>
+    <g transform="translate(897 99) scale(2.78)"><ellipse cx="59" cy="74" rx="49" ry="5" fill="#719d85" opacity=".18"/><g stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><g transform="rotate(-12 53 43)"><rect x="26" y="14" width="54" height="57" rx="5" fill="#f8e6bc" stroke="#a7703e"/><path d="M35 23h24m-24 6h16" fill="none" stroke="#c49251"/></g><g transform="rotate(7 62 49)"><path d="M23 27q15-6 33 0 14-9 36-5l2 42q-23-2-38 5-16-7-32-3Z" fill="#79a48d" stroke="#285f49"/><path d="M25 21q17-3 31 4 15-10 31-9l2 42q-17 0-33 9-15-7-30-7Z" fill="#fff8e8" stroke="#39684f"/><path d="M56 27v36M31 34q9-1 17 3m-17 4q9 0 17 3m-17 4q7 0 12 2m19-17 15-5m-15 12 13-5" fill="none" stroke="#9fb5a2"/><path d="m65 22 6-2v12l-3-1-3 4Z" fill="#dcac56" stroke="#a4824b" stroke-width="1"/></g><g transform="rotate(36 91 36)"><path d="M87 13q0-3 3-3h4q3 0 3 3v34l-5 12-5-12Z" fill="#e6ad58" stroke="#885e37"/><path d="M87 16h10m-9 30 8 1-4 11Z" fill="#fbe7c2" stroke="#946a40"/><path d="m90 54 2 5 2-5" fill="#533c31" stroke="#533c31"/></g></g><g fill="#dfac55"><path d="M15 7q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8m88 44q1 5 6 6-5 1-6 6-1-5-6-6 5-1 6-6"/></g></g>
+    <path d="M798 361h381" stroke="#a2b296"/>
+    <text x="798" y="387" font-size="15" fill="#456348" letter-spacing="1.6">01 / 讲解与画面</text><text x="1179" y="387" text-anchor="end" font-size="15" fill="#456348" letter-spacing="1.6">02 / 笔记与来源</text>
+  </g>
+</svg>

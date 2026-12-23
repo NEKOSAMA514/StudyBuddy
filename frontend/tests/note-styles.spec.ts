@@ -55,6 +55,12 @@ for (const kind of ["video", "document"] as const) {
       return { size: style.fontSize, weight: style.fontWeight, lineHeight: style.lineHeight,
         marginBottom: style.marginBottom, color: style.color };
     };
+    const controlStyles = (el: Element) => [".time-button", ".note-mark-button"].map(selector => {
+      const button = el.querySelector(selector)!;
+      const css = getComputedStyle(button);
+      return [css.fontSize, css.fontWeight, css.color, css.backgroundColor, css.borderRadius, css.padding,
+        getComputedStyle(button, "::before").borderLeftWidth];
+    });
     for (const width of [1280, 375]) {
       await page.setViewportSize({ width, height: 871 });
       for (const theme of ["light", "dark"]) {
@@ -63,6 +69,7 @@ for (const kind of ["video", "document"] as const) {
         await page.getByRole("button", { name: "最新笔记", exact: true }).click();
         await expect(root).toHaveAttribute("data-note-style", "detailed");
         await expect(root.locator(".note-markdown h2").first()).toBeVisible();
+        const detailControls = video ? await root.locator(".summary-section > .chapter-meta").first().evaluate(controlStyles) : null;
         const chapter = await root.locator(".summary-section > .note-heading > h3").first().evaluate(typography);
         const subtopic = await root.locator(".note-markdown h2").first().evaluate(typography);
         const lowerHeading = await root.locator(".note-markdown h3").first().evaluate(typography);
@@ -84,7 +91,27 @@ for (const kind of ["video", "document"] as const) {
         await expect(root.locator(".note-markdown .note-heading").nth(1)).toHaveCSS("border-top-width", "3px");
         await expect(root.locator(".overview")).toHaveCount(0);
         await expect(page.locator(".chapter-mark")).toHaveCount(2);
-        if (video) await expect(root.locator(".cite-button")).toHaveCount(0);
+        if (video) {
+          await expect(root.locator(".cite-button")).toHaveCount(0);
+          const row = root.locator(".video-heading-row").first();
+          expect(await row.evaluate(controlStyles)).toEqual(detailControls);
+          const bounds = await row.evaluate(el => {
+            const heading = el.querySelector("h2")!.getBoundingClientRect();
+            const time = el.querySelector(".time-button")!.getBoundingClientRect();
+            const star = el.querySelector(".note-mark-button")!.getBoundingClientRect();
+            return { beside: time.left >= heading.right - 1, below: time.top >= heading.bottom - 1,
+              group: star.left >= time.right - 1 && Math.abs(star.y + star.height / 2 - time.y - time.height / 2) < 2,
+              rightGap: el.getBoundingClientRect().right - star.right };
+          });
+          expect(bounds.group).toBe(true);
+          if (width > 980) {
+            expect(bounds.beside).toBe(true);
+            expect(Math.abs(bounds.rightGap)).toBeLessThan(2);
+            const lower = root.locator(".video-heading-row").filter({ has: page.locator("h3") }).first();
+            expect(await lower.evaluate(el => Math.abs(el.querySelector("h3")!.getBoundingClientRect().top
+              - el.querySelector(".time-button")!.getBoundingClientRect().top))).toBeLessThan(2);
+          } else expect(bounds.below).toBe(true);
+        }
         await expect(root.locator(".note-markdown code")).toContainText("while ready:");
         await expect(root.locator(".note-code-block pre")).toHaveCSS("font-size", "16px");
         await expect(root.locator(".note-code-toolbar")).toHaveCSS("font-size", "14px");
@@ -249,6 +276,8 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   const dialog = page.getByRole("dialog", { name: "生成笔记" });
   await expect(dialog.getByRole("radio", { name: "详尽笔记" })).toBeChecked();
   await dialog.getByRole("radio", { name: "简洁笔记" }).check();
+  // 时间跳转只需语音定位，不必等 120 帧带人工延时的模拟 OCR。
+  await dialog.getByRole("checkbox", { name: "识别画面文字（OCR）" }).uncheck();
   const created = page.waitForResponse(r => r.url().endsWith(`/videos/${video.id}/analyses`) && r.request().method() === "POST");
   await dialog.getByRole("button", { name: "生成笔记", exact: true }).click();
   const { task_id } = await (await created).json();
@@ -257,7 +286,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await expect(page.locator("#video-notes .video-overview")).toHaveCount(0);
   await expect(page.locator("#video-notes .cite-button")).toHaveCount(0);
   await expect(page.locator("#video-notes .evidence-table")).toHaveCount(0);
-  const time = page.locator('#video-notes .note-markdown h2 a[href="#video-time-0"]');
+  const time = page.locator("#video-notes .video-heading-row").getByRole("button", { name: "00:00", exact: true });
   await expect(time).toHaveText("00:00");
   await expect(page.locator('#video-notes .note-markdown p a[href^="#video-time-"]')).toHaveCount(0);
   const player = page.locator("video");
@@ -290,14 +319,14 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
     await route.fulfill({ response, json: value });
   });
   await page.reload();
-  const bodyTimes = page.locator('#video-notes .note-markdown h2 a');
+  const bodyTimes = page.locator("#video-notes .video-heading-row .time-button");
   await expect(bodyTimes).toHaveText(["00:01", "00:00"]);
   await bodyTimes.first().click();
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(1.25, 2);
   await bodyTimes.nth(1).click();
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(0.25, 2);
   await page.unroute(`**/api/v1/analyses/${task_id}`);
-  const detailed = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { note_style: "detailed" } })).json();
+  const detailed = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { note_style: "detailed", ocr_enabled: false } })).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/tasks/${detailed.task_id}`)).json()).status).toBe("succeeded");
   await page.reload();
   await expect(page.locator("#video-notes .cite-button")).toHaveText("查看本章依据");
@@ -306,7 +335,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "上一份笔记", exact: true }).click();
   await expect(page.locator("#video-notes .cite-button")).toHaveCount(0);
-  await expect(page.locator('#video-notes .note-markdown a[href="#video-time-0"]')).toHaveCount(1);
+  await expect(page.locator("#video-notes .note-markdown").getByRole("button", { name: "00:00", exact: true })).toHaveCount(1);
 });
 
 test("文档来源超出一行才可展开，宽窄屏切换不丢完整来源", async ({ page, request }) => {

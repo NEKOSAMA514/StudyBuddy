@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type MouseEvent } from "react";
+import { Children, cloneElement, createContext, isValidElement, useContext, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type MouseEvent } from "react";
 import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -11,13 +11,42 @@ import "../styles/markdown.css";
 import { CodeBlock } from "./CodeBlock";
 import { markdownAnchors } from "./markdownAnchors";
 
-const HeadingAction = createContext<((index: number) => ReactNode) | undefined>(undefined);
-// 只为已编号的正文二级标题附加重点操作，脚注生成标题保持原样。
-function Subheading({ node, children, ...props }: ComponentPropsWithoutRef<"h2"> & ExtraProps) {
-  const action = useContext(HeadingAction);
-  const heading = <h2 {...props}>{children}</h2>;
+type HeadingTools = { mark?: (index: number) => ReactNode; jump?: (seconds: number) => void };
+const HeadingToolsContext = createContext<HeadingTools>({});
+const videoTimeLink = /^#video-time-(\d+(?:\.\d+)?)$/;
+
+// 标题中的回看链接也可能被加粗等行内元素包住。仅移出视频时间，保留其他 Markdown。
+function splitHeadingTimes(children: ReactNode, times: { seconds: number; label: ReactNode }[]): ReactNode {
+  return Children.map(children, child => {
+    if (!isValidElement<{ href?: string; children?: ReactNode }>(child)) return child;
+    const { href, children: inner } = child.props;
+    const match = typeof href === "string" && videoTimeLink.exec(href);
+    if (match && Number.isFinite(Number(match[1]))) {
+      times.push({ seconds: Number(match[1]), label: inner });
+      // 目录从标题 textContent 取词，仍可用时间区分同名小节。
+      return <span hidden>{inner}</span>;
+    }
+    return inner == null ? child : cloneElement(child, {}, splitHeadingTimes(inner, times));
+  });
+}
+
+function MarkdownHeading({ node, children, ...props }: ComponentPropsWithoutRef<"h2"> & ExtraProps) {
+  const { mark, jump } = useContext(HeadingToolsContext);
+  const Tag = node!.tagName as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
   const index = Number(node?.properties.dataNoteHeading);
-  return action && index > 0 ? <div className="note-heading">{heading}{action(index)}</div> : heading;
+  const action = index > 0 ? mark?.(index) : undefined;
+  const times: { seconds: number; label: ReactNode }[] = [];
+  const label = jump && node?.position ? splitHeadingTimes(children, times) : children;
+  const heading = <Tag {...props}>{label}</Tag>;
+  if (jump && (times.length || action)) return <div className={Tag === "h2" ? "note-heading video-heading-row" : "video-heading-row"}>
+    {heading}
+    <div className="chapter-meta">
+      {!!times.length && <div className="note-time-ranges">{times.map(({ seconds, label }, i) =>
+        <button key={i} type="button" className="time-button" onClick={() => jump(seconds)}>{label}</button>)}</div>}
+      {action}
+    </div>
+  </div>;
+  return action ? <div className="note-heading">{heading}{action}</div> : heading;
 }
 
 // 统一渲染 Markdown、公式和代码，局部锚点隔离，来源链接交给领域回调。
@@ -31,7 +60,7 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
   function navigate(event: MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
     const fragment = event.currentTarget.getAttribute("href")!.slice(1);
-    const time = /^video-time-(\d+(?:\.\d+)?)$/.exec(fragment);
+    const time = videoTimeLink.exec("#" + fragment);
     if (onTimeJump && time && Number.isFinite(Number(time[1]))) {
       onTimeJump(Number(time[1]));
       return;
@@ -51,13 +80,14 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
     target.focus({ preventScroll: true });
   }
   return <div className="note-markdown" data-density={density}><div className="markdown-content" ref={root}>
-    <HeadingAction.Provider value={headingAction}><Markdown
+    <HeadingToolsContext.Provider value={{ mark: headingAction, jump: onTimeJump }}><Markdown
     remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath]}
     rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction)]}
     skipHtml
     disallowedElements={["img"]}
     components={{
-      h2: Subheading,
+      h1: MarkdownHeading, h2: MarkdownHeading, h3: MarkdownHeading,
+      h4: MarkdownHeading, h5: MarkdownHeading, h6: MarkdownHeading,
       pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
       table: ({ children }) => <div className="markdown-table"><table>{children}</table></div>,
       input: ({ checked }) => <input type="checkbox" checked={!!checked} disabled aria-label={checked ? "已完成" : "未完成"} />,
@@ -65,5 +95,5 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
         ? <a {...props} href={href} className={onSourceJump && href.startsWith("#document-unit-") ? "note-source-link" : props.className} onClick={navigate}>{children}</a>
         : <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
     }}
-  >{children}</Markdown></HeadingAction.Provider></div></div>;
+  >{children}</Markdown></HeadingToolsContext.Provider></div></div>;
 }

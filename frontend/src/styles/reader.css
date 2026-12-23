@@ -439,13 +439,18 @@
 .reader-paper .section-label { padding-bottom: 14px; border-bottom: 1px solid var(--reading-line); }
 .reader-paper .summary-section { margin-bottom: 50px; padding-bottom: 0; border: 0; }
 /* 章节先读标题。来源和标星靠右，正文始终占满行宽，引用入口单独留在文末。 */
+.reader-paper .video-heading-row,
 .reader-paper:not([data-note-style="concise"]) .summary-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(46%);
   column-gap: 12px;
   align-items: start;
 }
+.reader-paper .video-heading-row:not(.note-heading):not(:first-child) { margin-top: 1.65em; }
+.reader-paper .video-heading-row > :is(h1,h3,h4,h5,h6) { margin-top: 0; }
+.reader-paper .video-heading-row > :is(h1,h2,h3,h4,h5,h6),
 .reader-paper:not([data-note-style="concise"]) .summary-section > .note-heading { grid-area: 1 / 1; }
+.reader-paper .video-heading-row > .chapter-meta,
 .reader-paper:not([data-note-style="concise"]) .chapter-meta { grid-area: 1 / 2; min-width: 0; }
 .reader-paper .summary-section > :is(.note-subsection, .note-markdown, .note-markdown-loading, .cite-button) {
   grid-column: 1 / -1;
@@ -665,7 +670,9 @@
 }
 
 @media (max-width: 980px) {
+  .reader-paper .video-heading-row,
   .reader-paper:not([data-note-style="concise"]) .summary-section { grid-template-columns: minmax(0, 1fr); }
+  .reader-paper .video-heading-row > .chapter-meta,
   .reader-paper:not([data-note-style="concise"]) .chapter-meta { grid-area: 2 / 1; margin-bottom: 12px; }
   .reader-paper .summary-section { margin-bottom: 36px; }
   .topbar:has(.reader-toolbar), .reader-tools-slot:has(.reader-toolbar) { gap: 3px; }
