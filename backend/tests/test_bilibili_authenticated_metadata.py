@@ -196,8 +196,9 @@ def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
         assert_no_secrets(report)
 
 
+@pytest.mark.parametrize("reason", [None, "format_unavailable"])
 def test_signed_media_url_never_appears_in_download_error_or_task_logs(
-        client, app, private_session, monkeypatch):
+        client, app, private_session, monkeypatch, reason):
     def extract(*args, **kwargs):
         return json.dumps({"info": worker_info()})
 
@@ -207,7 +208,7 @@ def test_signed_media_url_never_appears_in_download_error_or_task_logs(
         assert input_text and SIGNATURE in input_text
         assert_no_secrets(input_text, allow_signature=True)
         calls.append(args)
-        raise AppError("video_download_failed", f"HTTP Error 412: {MEDIA}")
+        raise AppError("video_download_failed", f"HTTP Error 412: {MEDIA}", reason=reason)
 
     monkeypatch.setattr(metadata, "run_process", extract)
     monkeypatch.setattr(download, "run_process", reject)
@@ -217,6 +218,9 @@ def test_signed_media_url_never_appears_in_download_error_or_task_logs(
     response = client.get(f'{DOWNLOADS}/{started.json()["id"]}')
     assert response.status_code == 200 and response.json()["status"] == "failed"
     assert len(calls) == 1
+    if reason:
+        error = response.json()["error"]
+        assert error["reason"] == reason and "画质不可用" in error["message"]
     assert_no_secrets(response.text)
     for log in app.state.diagnostics.directory.glob("*.log"):
         assert_no_secrets(log.read_text(encoding="utf-8"))
