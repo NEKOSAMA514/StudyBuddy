@@ -558,18 +558,26 @@
 }
 .reader-paper .markdown-content > p { margin-block: .8em; }
 .reader-paper .markdown-content :is(p, li) > strong { color: var(--reading-title); background: linear-gradient(transparent 68%, var(--reading-wash) 68%); }
-.reader-paper#video-notes[data-note-style="concise"] .note-markdown > .markdown-content > .note-subheading:not(:first-child) {
-  border: 0;
-  padding: 0;
-  margin-top: 1.65em;
+/* In concise video notes, leave the largest pauses between chapters and keep each heading with its text. */
+.reader-paper#video-notes[data-note-style="concise"] {
+  & > .note-mind-map { margin-bottom: 2em; }
+  & .summary-section:not(:last-child) { margin-bottom: 3em; }
+  & .summary-section > .note-heading { margin-bottom: .5em; }
+  & .note-markdown > .markdown-content > .note-subheading:not(:first-child) {
+    border: 0;
+    padding: 0;
+    margin-top: 1.5em;
+  }
+  & .note-subheading > h2 {
+    font-size: calc(var(--reader-size) * 20 / 17);
+    margin: 0;
+    padding-left: 0;
+  }
+  & .note-subheading > h2::before { content: none; }
+  & .note-subheading > .chapter-meta { margin-bottom: 0; }
+  & .markdown-content > .note-subheading + :is(p, ul, ol) { margin-top: .4em; }
+  & .markdown-content :is(p, li) > strong { background: none; }
 }
-.reader-paper#video-notes[data-note-style="concise"] .note-subheading > h2 {
-  font-size: calc(var(--reader-size) * 20 / 17);
-  margin: 0;
-  padding-left: 0;
-}
-.reader-paper#video-notes[data-note-style="concise"] .note-subheading > h2::before { content: none; }
-.reader-paper#video-notes[data-note-style="concise"] .markdown-content :is(p, li) > strong { background: none; }
 .reader-paper .markdown-content li::marker { color: var(--reading-link); font-weight: 600; }
 .reader-paper .markdown-content > ol:not([start]) { list-style: none; padding-left: 0; counter-reset: point; }
 .reader-paper .markdown-content > ol:not([start]) > li { position: relative; padding-left: 2.1em; counter-increment: point; }

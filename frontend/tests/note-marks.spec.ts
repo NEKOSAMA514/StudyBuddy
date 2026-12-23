@@ -469,14 +469,14 @@ for (const { theme, width, size } of [
   }, { theme, size });
   const { result, open, root } = await reader(page, "video", "concise");
   result.total_segments = result.completed_segments = 2;
-  result.chapters.splice(1);
   Object.assign(result, { source_anchor_version: 1 });
   Object.assign(result.chapters[0], { title: "数据结构入门", markdown:
     "## 读法 [00:01](#video-time-1.25)\n\n**先分清数据和数据元素。**\n\n"
     + `## ${long} [01:16](#video-time-76.25)\n\n通讯录里，整本通讯录是数据，每个联系人是数据元素。` });
   await open();
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-  const chapter = root.locator(".summary-section");
+  const chapters = root.locator(".summary-section");
+  const chapter = chapters.first();
   const rows = chapter.locator(".note-subheading");
   await expect(rows.locator("h2")).toHaveText(["读法", long]);
   await expect(rows.locator(".time-button")).toHaveText(["00:01", "01:16"]);
@@ -507,6 +507,22 @@ for (const { theme, width, size } of [
     expect(item.titleSize).toBeCloseTo(size * 20 / 17, 1);
     expect(item.rule).toBe("0px");
     expect(item.stripe).toBe("none");
+  }
+  const map = (await root.locator(":scope > .note-mind-map").boundingBox())!;
+  const chapterTitle = (await chapter.locator(":scope > .note-heading > h3").boundingBox())!;
+  const nextTitle = (await chapters.nth(1).locator(":scope > .note-heading > h3").boundingBox())!;
+  const mapToChapter = chapterTitle.y - (map.y + map.height);
+  const chapterToSubheading = geometry[0].row.top - (chapterTitle.y + chapterTitle.height);
+  const betweenSubheadings = geometry[1].row.top - geometry[0].paragraph.bottom;
+  const betweenChapters = nextTitle.y - geometry[1].paragraph.bottom;
+  // Measure visible gaps, including the controls that stack below the heading on narrow screens.
+  expect(mapToChapter).toBeGreaterThan(chapterToSubheading + size * .5);
+  expect(betweenChapters).toBeGreaterThan(betweenSubheadings + size * .5);
+  for (const item of geometry) {
+    const toBody = item.paragraph.top - Math.max(item.title.bottom, item.replay.bottom, item.star.bottom);
+    expect(toBody).toBeGreaterThanOrEqual(0);
+    expect(toBody).toBeLessThan(chapterToSubheading);
+    expect(toBody).toBeLessThan(size * .75);
   }
   expect(geometry[0].star.left).toBeCloseTo(geometry[1].star.left, 0);
   expect(geometry[0].replay.left).toBeCloseTo(geometry[1].replay.left, 0);
