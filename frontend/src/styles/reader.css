@@ -439,14 +439,18 @@
 .reader-paper .section-label { padding-bottom: 14px; border-bottom: 1px solid var(--reading-line); }
 .reader-paper .summary-section { margin-bottom: 50px; padding-bottom: 0; border: 0; }
 /* 章节先读标题。来源和标星靠右，正文始终占满行宽，引用入口单独留在文末。 */
-.reader-paper:not([data-note-style="concise"]) .summary-section,
-.reader-paper .note-subheading {
+.reader-paper .video-heading-row,
+.reader-paper:not([data-note-style="concise"]) .summary-section {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(46%);
   column-gap: 12px;
   align-items: start;
 }
+.reader-paper .video-heading-row:not(.note-heading):not(:first-child) { margin-top: 1.65em; }
+.reader-paper .video-heading-row > :is(h1,h3,h4,h5,h6) { margin-top: 0; }
+.reader-paper .video-heading-row > :is(h1,h2,h3,h4,h5,h6),
 .reader-paper:not([data-note-style="concise"]) .summary-section > .note-heading { grid-area: 1 / 1; }
+.reader-paper .video-heading-row > .chapter-meta,
 .reader-paper:not([data-note-style="concise"]) .chapter-meta { grid-area: 1 / 2; min-width: 0; }
 .reader-paper .summary-section > :is(.note-subsection, .note-markdown, .note-markdown-loading, .cite-button) {
   grid-column: 1 / -1;
@@ -491,36 +495,19 @@
   margin: 0;
 }
 .chapter-meta .note-mark-button[aria-pressed="true"] { color: var(--warning); background: var(--warning-bg); }
-.reader-paper .chapter-meta .time-button, .reader-paper .document-source-jump, .reader-paper .note-subheading-actions > a {
+.reader-paper .chapter-meta .time-button, .reader-paper .document-source-jump {
   padding: 5px 10px;
   color: var(--primary);
   background: var(--primary-soft);
   border-radius: 8px;
 }
-.reader-paper :is(.chapter-meta .time-button, .note-subheading-actions > a)::before {
+.reader-paper .chapter-meta .time-button::before {
   content: "";
   display: inline-block;
   margin-right: 6px;
   border-block: 4px solid transparent;
   border-left: 6px solid currentColor;
 }
-.reader-paper .note-subheading-actions {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-.reader-paper .note-subheading-actions > a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  font-size: 13px;
-  line-height: 1.7;
-  font-variant-numeric: tabular-nums;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.reader-paper .note-subheading-actions > a:hover { color: var(--reading-link); }
-.reader-paper .note-subheading-actions .note-mark-control { display: grid; justify-items: end; max-width: 8rem; }
 .reader-paper .note-mark-button {
   background: transparent;
   color: var(--text-secondary);
@@ -695,7 +682,9 @@
 }
 
 @media (max-width: 980px) {
+  .reader-paper .video-heading-row,
   .reader-paper:not([data-note-style="concise"]) .summary-section { grid-template-columns: minmax(0, 1fr); }
+  .reader-paper .video-heading-row > .chapter-meta,
   .reader-paper:not([data-note-style="concise"]) .chapter-meta { grid-area: 2 / 1; margin-bottom: 12px; }
   .reader-paper .summary-section { margin-bottom: 36px; }
   .topbar:has(.reader-toolbar), .reader-tools-slot:has(.reader-toolbar) { gap: 3px; }
