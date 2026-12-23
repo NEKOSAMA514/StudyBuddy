@@ -42,15 +42,21 @@ function initialStep(visual: StepsSpec, count: number) {
   return 0;
 }
 
+function isDetached(baseline: (number | null)[], refs: (number | null)[], index: number) {
+  return (baseline[index] != null || baseline.includes(index)) && refs[index] == null && !refs.includes(index);
+}
+
 function ArrowDiagram({
   nodes,
   refs,
   active,
+  baseline,
   lanes,
 }: {
   nodes: string[];
   refs: (number | null)[];
   active?: number;
+  baseline?: (number | null)[];
   lanes?: { top: number; bottom: number };
 }) {
   const id = useId();
@@ -59,8 +65,8 @@ function ArrowDiagram({
   const longest = Math.max(1, ...nodes.map((name) => Array.from(name).length));
   const nodeWidth = Math.max(64, Math.min(150, longest * 13 + 20));
   const nodeHeight = Math.max(44, 18 * Math.ceil(longest / Math.max(1, Math.floor((nodeWidth - 16) / 14))) + 16);
-  const gap = 40;
-  const width = Math.max(232, nodes.length * nodeWidth + (nodes.length - 1) * gap + 32);
+  const gap = 32;
+  const width = Math.max(232, nodes.length * nodeWidth + (nodes.length - 1) * gap + 16);
   const left = (width - (nodes.length * nodeWidth + (nodes.length - 1) * gap)) / 2;
   const x = (index: number) => left + index * (nodeWidth + gap) + nodeWidth / 2;
 
@@ -95,11 +101,11 @@ function ArrowDiagram({
   };
 
   return (
-    <div className="inline-visual-drawing" tabIndex={width > 300 ? 0 : undefined} aria-label={width > 300 ? "关系图，可横向滚动" : undefined}>
+    <div className="inline-visual-drawing" tabIndex={width > 280 ? 0 : undefined} aria-label={width > 280 ? "关系图，可横向滚动" : undefined}>
       <svg
         className="inline-visual-svg"
         viewBox={`0 0 ${width} ${height}`}
-        style={{ width, minWidth: width }}
+        style={{ width, minWidth: Math.ceil(width * .85) }}
         aria-hidden="true"
         focusable="false"
       >
@@ -120,14 +126,18 @@ function ArrowDiagram({
             markerEnd={`url(#${edge.source === active ? highlight : marker})`}
           />
         ))}
-        {nodes.map((name, index) => (
-          <g key={index} className={index === active ? "inline-visual-node is-active" : "inline-visual-node"}>
-            <rect x={x(index) - nodeWidth / 2} y={top} width={nodeWidth} height={nodeHeight} rx={9} />
-            <foreignObject x={x(index) - nodeWidth / 2 + 6} y={top + 4} width={nodeWidth - 12} height={nodeHeight - 8}>
-              <div className="inline-visual-node-label">{name}</div>
-            </foreignObject>
-          </g>
-        ))}
+        {nodes.map((name, index) => {
+          const detached = baseline && isDetached(baseline, refs, index);
+          const changed = index === active || (active !== undefined && index === refs[active]);
+          return (
+            <g key={index} data-node={index} className={`inline-visual-node${changed ? " is-active" : ""}${detached ? " is-detached" : ""}`}>
+              <rect x={x(index) - nodeWidth / 2} y={top} width={nodeWidth} height={nodeHeight} rx={9} />
+              <foreignObject x={x(index) - nodeWidth / 2 + 6} y={top + 4} width={nodeWidth - 12} height={nodeHeight - 8}>
+                <div className="inline-visual-node-label">{name}</div>
+              </foreignObject>
+            </g>
+          );
+        })}
       </svg>
     </div>
   );
@@ -166,6 +176,8 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
       lanes.bottom = Math.max(lanes.bottom, refs.filter((target, source) => target !== null && target < source).length);
     }
   }
+  const states = visual.tracks.map((track) => stateAt(visual.initial, track.operations, step));
+  const differences = visual.nodes.filter((_, index) => new Set(states.map((state) => state[index])).size > 1);
   function handleKeys(event: KeyboardEvent<HTMLButtonElement>, current: number) {
     let next: number;
     if (event.key === "ArrowLeft") next = Math.max(0, current - 1);
@@ -190,18 +202,18 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
       <div className="inline-visual-panels" aria-live="polite" aria-atomic="true">
         {visual.tracks.map((track, index) => {
           const operation = step > 0 ? track.operations[step - 1] : undefined;
-          const refs = stateAt(visual.initial, track.operations, step);
+          const refs = states[index];
           return (
-            <div className="inline-visual-panel" key={index}>
-              <div className="inline-visual-panel-title">{track.label}</div>
+            <div className="inline-visual-panel" key={index} data-track={index + 1}>
+              <div className="inline-visual-panel-title"><span className="inline-visual-track-index" aria-hidden="true">{index + 1}</span>{track.label}</div>
               <div className="inline-visual-operation">{operation ? operation.label : step === 0 ? "尚未执行" : "已完成，保持当前状态"}</div>
-              <ArrowDiagram nodes={visual.nodes} refs={refs} active={operation?.source} lanes={lanes} />
+              <ArrowDiagram nodes={visual.nodes} refs={refs} active={operation?.source} baseline={step > 0 ? visual.initial : undefined} lanes={lanes} />
               <div className="inline-visual-state">
                 {visual.nodes.map((name, nodeIndex) => {
                   const target = refs[nodeIndex];
                   return (
                     <span key={nodeIndex} className={operation?.source === nodeIndex ? "is-active" : undefined}>
-                      {name} → {target === null ? "未指向" : visual.nodes[target]}{target === nodeIndex ? "（自指）" : ""}
+                      {name} → {target === null ? "未指向" : visual.nodes[target]}{isDetached(visual.initial, refs, nodeIndex) ? "（图中已无连接）" : ""}{target === nodeIndex ? "（自指）" : ""}
                     </span>
                   );
                 })}
@@ -210,6 +222,12 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
           );
         })}
       </div>
+      {visual.tracks.length > 1 && (
+        <div className="inline-visual-takeaway" aria-live="polite">
+          <strong>状态对照</strong>
+          <span>{differences.length ? `当前指向不同的节点：${differences.join("、")}` : "当前各组的指向一致。"}</span>
+        </div>
+      )}
     </>
   );
 }

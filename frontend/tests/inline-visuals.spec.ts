@@ -26,7 +26,12 @@ test("文档导入、生成及阅读：解释图锚定原段，比较与分步�
   const post: string[] = [];
   page.on("request", req => { if (req.method() === "POST") post.push(req.url()); });
   await expect(steps.getByRole("button", { name: "第 1 步" })).toHaveAttribute("aria-pressed", "true");
+  await expect(steps.locator(".inline-visual-takeaway")).toContainText("p、s");
+  await expect(steps.locator('[data-track="2"] [data-node="2"].is-detached')).toHaveCount(1);
+  await expect(steps.locator('[data-track="1"] [data-node="2"].is-detached')).toHaveCount(0);
   await steps.getByRole("button", { name: "初始状态" }).click();
+  await expect(steps.locator(".inline-visual-node.is-detached")).toHaveCount(0);
+  await expect(steps.locator(".inline-visual-takeaway")).toContainText("当前各组的指向一致");
   await expect(steps.locator("[data-edge='0-2']")).toHaveCount(2);
   await steps.getByRole("button", { name: "初始状态" }).press("End");
   await expect(steps.getByRole("button", { name: "第 2 步" })).toBeFocused();
@@ -37,10 +42,20 @@ test("文档导入、生成及阅读：解释图锚定原段，比较与分步�
   await steps.getByRole("button", { name: "第 1 步" }).click();
   await steps.locator("summary").click();
   await steps.screenshot({path: test.info().outputPath("reader-steps.png")});
-  await figures.first().screenshot({path: test.info().outputPath("reader-compare.png")});
+  await figures.first().evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await figures.first().screenshot({path: test.info().outputPath("reader-compare.png"), animations: "disabled"});
   await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.locator(".sidebar")).toBeHidden();
   await expect(steps.getByRole("button", { name: "初始状态" })).toBeVisible();
   expect(await steps.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  for (const drawing of await steps.locator(".inline-visual-drawing").all()) {
+    expect(await drawing.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+  // A taller screenshot captures both stacked panels without the sticky reader toolbar obscuring the card.
+  await page.setViewportSize({ width: 375, height: 1050 });
+  await steps.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await steps.screenshot({path: test.info().outputPath("reader-steps-mobile.png"), animations: "disabled"});
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.reload();
   await expect(figures).toHaveCount(2);
   expect(post).toEqual([]);
