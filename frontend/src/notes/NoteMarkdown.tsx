@@ -12,8 +12,8 @@ import { CodeBlock } from "./CodeBlock";
 import { InlineVisual, type InlineVisualSpec } from "./InlineVisual";
 import { inlineVisualAnchors, markdownAnchors } from "./markdownAnchors";
 
-type HeadingTools = { mark?: (index: number) => ReactNode; jump?: (seconds: number) => void };
-const HeadingToolsContext = createContext<HeadingTools>({});
+type MarkdownTools = { mark?: (index: number) => ReactNode; jump?: (seconds: number) => void; visuals?: InlineVisualSpec[] };
+const MarkdownToolsContext = createContext<MarkdownTools>({});
 const videoTimeLink = /^#video-time-(\d+(?:\.\d+)?)$/;
 
 // 标题中的回看链接也可能被加粗等行内元素包住。仅移出视频时间，保留其他 Markdown。
@@ -30,8 +30,15 @@ function splitHeadingTimes(children: ReactNode, times: { seconds: number; label:
   });
 }
 
+// Keep the figure component type stable when the library polls or the reader re-renders.
+function MarkdownFigure({ node }: ExtraProps) {
+  const { visuals } = useContext(MarkdownToolsContext);
+  const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
+  return visual && (visual.kind === "steps" || visual.kind === "compare") ? <InlineVisual visual={visual} /> : null;
+}
+
 function MarkdownHeading({ node, children, ...props }: ComponentPropsWithoutRef<"h2"> & ExtraProps) {
-  const { mark, jump } = useContext(HeadingToolsContext);
+  const { mark, jump } = useContext(MarkdownToolsContext);
   const Tag = node!.tagName as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
   const index = Number(node?.properties.dataNoteHeading);
   const action = index > 0 ? mark?.(index) : undefined;
@@ -83,7 +90,7 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
     target.focus({ preventScroll: true });
   }
   return <div className="note-markdown" data-density={density}><div className="markdown-content" ref={root}>
-    <HeadingToolsContext.Provider value={{ mark: headingAction, jump: separateHeadingTime ? onTimeJump : undefined }}><Markdown
+    <MarkdownToolsContext.Provider value={{ visuals, mark: headingAction, jump: separateHeadingTime ? onTimeJump : undefined }}><Markdown
     remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkCjkFriendly, remarkMath]}
     rehypePlugins={[[rehypeKatex, { trust: false, maxSize: 10 }], [rehypeHighlight, { detect: false }], markdownAnchors(prefix, !!headingAction, headingOffset), ...(visuals?.length ? [inlineVisualAnchors(children, visuals)] : [])]}
     skipHtml
@@ -91,10 +98,7 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
     components={{
       h1: MarkdownHeading, h2: MarkdownHeading, h3: MarkdownHeading,
       h4: MarkdownHeading, h5: MarkdownHeading, h6: MarkdownHeading,
-      figure: ({ node }) => {
-        const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
-        return visual && (visual.kind === "steps" || visual.kind === "compare") ? <InlineVisual visual={visual} /> : null;
-      },
+      figure: MarkdownFigure,
       pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
       table: ({ children }) => <div className="markdown-table"><table>{children}</table></div>,
       input: ({ checked }) => <input type="checkbox" checked={!!checked} disabled aria-label={checked ? "已完成" : "未完成"} />,
@@ -102,5 +106,5 @@ export default function NoteMarkdown({ children, onTimeJump, onSourceJump, densi
         ? <a {...props} href={href} className={onSourceJump && href.startsWith("#document-unit-") ? "note-source-link" : props.className} onClick={navigate}>{children}</a>
         : <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
     }}
-  >{children}</Markdown></HeadingToolsContext.Provider></div></div>;
+  >{children}</Markdown></MarkdownToolsContext.Provider></div></div>;
 }

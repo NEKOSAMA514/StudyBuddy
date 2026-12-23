@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { DocumentFile } from "../src/types";
 
 test("文档导入、生成及阅读：解释图锚定原段，比较与分步本地切换", async ({ page, request }) => {
   expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
@@ -57,8 +58,32 @@ test("文档导入、生成及阅读：解释图锚定原段，比较与分步�
   await steps.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await steps.screenshot({path: test.info().outputPath("reader-steps-mobile.png"), animations: "disabled"});
   await page.setViewportSize({ width: 375, height: 812 });
+  // Another running file causes the real library poll to re-render this open note.
+  let backgroundTitle = "后台任务";
+  const backgroundId = randomUUID();
+  const noteFileId = new URL(page.url()).hash.split("/")[1];
+  await page.route("**/api/v1/documents", async route => {
+    const response = await route.fetch();
+    const documents: DocumentFile[] = await response.json();
+    const current = documents.find(file => file.id === noteFileId)!;
+    await route.fulfill({ response, json: [...documents, {
+      ...current, id: backgroundId, note_title: backgroundTitle,
+      latest_task: { ...current.latest_task, id: backgroundId, document_id: backgroundId, status: "running" },
+    }] });
+  });
   await page.reload();
   await expect(figures).toHaveCount(2);
+  const second = steps.getByRole("button", { name: "第 2 步" });
+  await second.click();
+  await steps.locator("summary").click();
+  backgroundTitle = "后台任务已更新";
+  // Wait for a post-click poll to be committed to the DOM, not an arbitrary sleep.
+  await expect(page.locator(".sidebar")).toContainText(backgroundTitle);
+  await expect(second).toHaveAttribute("aria-pressed", "true");
+  await expect(steps.locator('[data-track="1"] [data-edge="1-2"]')).toHaveCount(1);
+  await expect(steps.locator('[data-track="2"] [data-edge="1-1"]')).toHaveCount(1);
+  await expect(steps.locator("details[open]")).toContainText(fixture.visuals[1].evidence);
+  await page.unroute("**/api/v1/documents");
   expect(post).toEqual([]);
 
   // Reproduce model-generated asymmetric titles and reciprocal endpoints,

@@ -263,12 +263,12 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
 
 export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
   return (
-    <figure className="inline-visual" aria-label={visual.question}>
+    <figure key={JSON.stringify(visual)} className="inline-visual" aria-label={visual.question}>
       <figcaption className="inline-visual-caption">
         <div className="inline-visual-kicker">{visual.kind === "steps" ? "逐步图解" : "对照图解"}</div>
         <div className="inline-visual-question">{visual.question}</div>
       </figcaption>
-      {visual.kind === "steps" ? <StepPlayer key={JSON.stringify(visual)} visual={visual} /> : <Comparison visual={visual} />}
+      {visual.kind === "steps" ? <StepPlayer visual={visual} /> : <Comparison visual={visual} />}
       {visual.evidence && (
         <details className="inline-visual-evidence">
           <summary>查看材料原句</summary>
