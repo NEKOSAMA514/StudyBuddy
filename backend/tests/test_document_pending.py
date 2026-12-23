@@ -265,6 +265,22 @@ def test_invalid_document_and_submit_failure_keep_original_codes(client, app, mo
     assert error["message"] == "请先填写 API 配置。"
 
 
+def test_changing_parser_after_extraction_reports_existing_material(client, app, monkeypatch):
+    from app.errors import AppError
+
+    def fail_submit(*args, **kwargs):
+        raise AppError("model_not_configured", "请先填写 API 配置。")
+
+    monkeypatch.setattr(app.state.document_imports.analyses, "create", fail_submit)
+    pending = import_file(client, "pdf")
+    state = finish(client, app, pending["id"])
+    assert state["status"] == "failed" and state["document_id"]
+    response = client.post(f"/api/v1/documents/{pending['id']}/extract", json={"parser": "mineru_agent"})
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert error["code"] == "document_already_prepared" and "重新导入" in error["message"]
+
+
 def test_cloud_import_keeps_http_status_but_not_signed_url_or_response(client, app, monkeypatch):
     imports = app.state.document_imports
     pending = import_file(client, "pdf")

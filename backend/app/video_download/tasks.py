@@ -10,6 +10,7 @@ import time
 import uuid
 from ..errors import AppError
 from ..util.json_io import atomic_json
+from ..util.media_process_errors import write_failure
 from .metadata import parse_video, source_and_thumbnail
 from .download import download_video
 from .urls import video_url
@@ -144,13 +145,27 @@ class VideoDownloads:
             if self.thread and self.thread.is_alive():
                 raise AppError("download_busy", "已有视频正在下载，请等待完成后再下载。", 409)
             identifier = uuid.uuid4().hex
-            (self.directory / identifier).mkdir()
-            self.locations[identifier] = self.directory / identifier
-            self.current = {"id": identifier, "url": url, "quality": quality, "metadata": None,
-                            "bilibili_mode": bilibili_mode,
-                            "status": "running", "stage": "parsing", "progress": None, "error": None,
-                            "path": None, "relative_path": None, "created_at": datetime.now(timezone.utc).isoformat()}
-            self._save(self.current)
+            directory = self.directory / identifier
+            initial = {"id": identifier, "url": url, "quality": quality, "metadata": None,
+                       "bilibili_mode": bilibili_mode,
+                       "status": "running", "stage": "parsing", "progress": None, "error": None,
+                       "path": None, "relative_path": None, "created_at": datetime.now(timezone.utc).isoformat()}
+            try:
+                directory.mkdir()
+            except OSError as exc:
+                raise write_failure(exc, "task_state") from None
+            try:
+                atomic_json(directory / "task.json", initial)
+            except OSError as exc:
+                # 只清理本次刚建立的目录和状态临时文件；不发布未启动的任务。
+                try:
+                    (directory / "task.tmp").unlink(missing_ok=True)
+                    directory.rmdir()
+                except OSError:
+                    pass
+                raise write_failure(exc, "task_state") from None
+            self.locations[identifier] = directory
+            self.current = initial
             result = deepcopy(self.current)
             self.thread = threading.Thread(target=self._run, args=(effective_proxy(self.get_settings()),), daemon=True, name="video-download")
             self.thread.start()
@@ -161,6 +176,7 @@ class VideoDownloads:
         identifier = self.current["id"]
         directory = self.directory / identifier
         last_saved = 0
+        failure_stage = None
 
         def update(changes):
             nonlocal last_saved
@@ -168,7 +184,12 @@ class VideoDownloads:
                 stage_changed = changes.get("stage", self.current["stage"]) != self.current["stage"]
                 self.current.update(changes)
                 if stage_changed or "status" in changes or time.monotonic() - last_saved >= 1:
-                    self._save(self.current)
+                    try:
+                        self._save(self.current)
+                    except OSError as exc:
+                        if changes.get("status") not in {"failed", "interrupted"}:
+                            raise write_failure(exc, "task_state") from None
+                        # 最终错误状态已在内存更新，即使无法持久化也应可查询。
                     last_saved = time.monotonic()
 
         try:
@@ -182,6 +203,7 @@ class VideoDownloads:
                                       proxy=proxy, source_info=private_source.pop())
             else:
                 path = download_video(metadata["url"], self.current["quality"], directory, update, self.stop, source_path, proxy)
+            failure_stage = "finalize"
             source_path.unlink(missing_ok=True)
             if self.stop.is_set():
                 raise AppError("download_interrupted", "下载已中断，请重新下载。")
@@ -203,22 +225,23 @@ class VideoDownloads:
             update({"status": "succeeded", "stage": "completed", "progress": 100, "path": str(path),
                     "relative_path": f"downloads/{directory.name}/{path.name}"})
         except Exception as exc:
-            stage = {"parsing": "stream_metadata", "merging": "merge", "checking": "ffprobe"}.get(
+            stage = failure_stage or {"parsing": "stream_metadata", "merging": "merge", "checking": "ffprobe"}.get(
                 self.current["stage"], "download")
-            error = exc if isinstance(exc, AppError) else AppError(
-                "internal_error", "处理视频时遇到内部错误，请查看错误报告。", 500,
-                stage=stage, reason="unexpected")
+            if isinstance(exc, AppError):
+                error = exc
+            elif stage == "finalize" and isinstance(exc, OSError):
+                error = write_failure(exc, stage)
+            else:
+                error = AppError("internal_error", "处理视频时遇到内部错误，请查看错误报告。", 500,
+                                 stage=stage, reason="unexpected")
             reference = self.diagnostics.record(error.code, error.message, error, task_id=identifier, stage=stage)
             try:
                 self._clean(directory)
             except OSError as cleanup:
                 self.diagnostics.record("video_download_failed", "未完成文件清理失败。", cleanup, task_id=identifier)
-            try:
-                update({"status": "interrupted" if self.stop.is_set() else "failed",
-                        "stage": "interrupted" if self.stop.is_set() else "failed",
-                        "progress": None, "path": None, "relative_path": None, "error": reference})
-            except OSError:
-                pass  # 状态已在内存更新；错误报告仍提供日志写入失败信息。
+            update({"status": "interrupted" if self.stop.is_set() else "failed",
+                    "stage": "interrupted" if self.stop.is_set() else "failed",
+                    "progress": None, "path": None, "relative_path": None, "error": reference})
 
     def close(self):
         self.stop.set()

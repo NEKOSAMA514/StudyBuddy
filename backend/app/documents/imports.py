@@ -99,7 +99,7 @@ class DocumentImports:
             if value.parser is None and previous is None and extension == "pdf":
                 mode = "mineru_vlm" if current.mineru_token else "mineru_agent"
             if previous and previous.get("document_id") and previous["parser"] != mode:
-                raise AppError("document_not_prepared", "材料已经提取，请重新导入原文件以更换解析方式。", 409)
+                raise AppError("document_already_prepared", "材料已经提取，请重新导入原文件以更换解析方式。", 409)
             if extension not in CLOUD_FORMATS and mode != "local":
                 raise invalid_input("parser_unsupported")
             if mode == "mineru_vlm" and not current.mineru_token:

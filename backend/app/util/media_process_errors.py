@@ -1,4 +1,5 @@
 """下载子进程的公开错误映射；仅消费安全的枚举与数字。"""
+import errno
 import re
 from ..errors import AppError
 
@@ -21,6 +22,7 @@ _REASON = {
     "extractor_failed": ("下载器未能提取视频信息，请检查下载器更新。", 502),
     "download_incomplete": ("视频数据未下载完整，请重新下载。", 502),
     "write_denied": ("无法写入下载文件，请检查下载目录权限及文件是否被占用。", 500),
+    "file_io": ("无法保存下载文件，请检查下载目录后重试。", 500),
     "disk_full": ("磁盘空间不足，请清理空间后重试。", 500),
     "merge_failed": ("音视频合并失败，请检查 FFmpeg 是否正常可用。", 500),
     "probe_failed": ("无法读取下载成品，请检查文件完整性和 FFprobe 安装。", 500),
@@ -140,6 +142,14 @@ def process_failure(reason, status, stage):
         return AppError("video_download_failed", message + "，请查看错误报告。", 500,
                         stage=stage, reason=reason)
     error = stream_failure({"reason": reason, "status": status}, stage)
-    if stage in {"download", "merge", "ffprobe"}:
+    if stage in {"download", "merge", "ffprobe", "task_state", "finalize"}:
         return AppError("video_download_failed", error.message, error.status, **error.details)
     return error
+
+
+def write_failure(exc, stage):
+    winerror = getattr(exc, "winerror", None)
+    reason = ("disk_full" if exc.errno == errno.ENOSPC or winerror in {39, 112}
+              else "write_denied" if isinstance(exc, PermissionError) or winerror in {5, 32, 33}
+              else "file_io")
+    return process_failure(reason, None, stage)

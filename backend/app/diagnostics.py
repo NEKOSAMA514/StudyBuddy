@@ -43,9 +43,6 @@ def exception_chain(exc):
             pending.append(following)
 
 
-ASR_FALLBACK = "语音识别未完成，继续使用画面文字。"
-
-
 def certificate_failure(causes):
     return any(isinstance(cause, ssl.SSLCertVerificationError) or
                isinstance(cause, httpx.TransportError) and "CERTIFICATE_VERIFY_FAILED" in str(cause) for cause in causes)
@@ -70,6 +67,11 @@ def error_summary(code, message, causes, *, reason=None):
         return "文档无法解析，可能已损坏、加密或与扩展名不符。"
     if code == "model_output_validation":
         return VALIDATION_ACTIONS.get(reason, "模型输出的结构或引用校验未通过。")
+    # 媒体工具已识别出具体阶段；保留处理方法，不换成底层异常的通用摘要。
+    for cause in causes:
+        if (isinstance(cause, AppError) and cause.details.get("stage") in {"ffprobe", "ffmpeg"}
+                and cause.code in {"tool_missing", "media_timeout", "invalid_media"}):
+            return cause.message
     if certificate_failure(causes):
         return "SSL/TLS 证书校验失败，请查看错误报告。"
     if any(isinstance(cause, ssl.SSLError) or
@@ -119,7 +121,7 @@ def error_summary(code, message, causes, *, reason=None):
     if code in KNOWN_ERRORS:
         return message
     return {
-        "asr_failed": ASR_FALLBACK,
+        "asr_failed": message,
         "ocr_failed": "画面文字识别未能完成。",
         "stopped_operation_failed": "停止前的当前操作未能完成，继续时会重做。",
         "document_generation_failed": "文档笔记生成失败，已保留成功检查点。",
@@ -197,10 +199,11 @@ class Diagnostics:
                     break
         details = public_details(context)
         signed_source = details.get("stage") in {"document_cloud", "platform_subtitles", "model_download"}
-        summary = self.redact(error_summary(code, message, causes, reason=details.get("reason")), secrets)
-        if code == "asr_failed" and summary != ASR_FALLBACK:
-            # 保留可操作的根因，而不是让它覆盖本次降级的说明。
-            summary = ASR_FALLBACK + summary
+        summary = error_summary(code, message, causes, reason=details.get("reason"))
+        if code == "asr_failed" and summary != message:
+            # 调用方知道本次是终止还是继续 OCR；两种情况都保留已识别的根因。
+            summary = message + summary
+        summary = self.redact(summary, secrets)
         reference = {"code": code, "message": summary, "error_id": error_id, **details}
         if summary != message and not signed_source:
             context = {"operation": message, **context}

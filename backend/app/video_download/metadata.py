@@ -1,6 +1,5 @@
 from .urls import video_url
 from copy import deepcopy
-import errno
 import json
 import math
 import re
@@ -13,7 +12,7 @@ from .process import downloader_args, format_selector, run_process
 from .bilibili import is_bilibili, read_parts
 from .subtitles import youtube_source
 from .bilibili_streams import is_usable_private_format, sanitize_info
-from ..util.media_process_errors import stream_failure
+from ..util.media_process_errors import stream_failure, write_failure
 
 
 # 只复用解析得到的公开静态图。签名、凭据和其他站点地址不随资料保存。
@@ -122,6 +121,7 @@ def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=
     formats = info.get("formats", [])
     if not isinstance(formats, list) or any(not isinstance(item, dict) for item in formats):
         raise stream_failure({"reason": "upstream_invalid_schema"}, "stream_metadata")
+    reported_formats = formats
     if authenticated:
         formats = info["formats"] = [item for item in formats if is_usable_private_format(item)]
     heights = sorted({int(item["height"]) for item in formats
@@ -129,6 +129,10 @@ def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=
                       and item["height"] > 0 and item.get("vcodec") not in {None, "none"}
                       and not item.get("has_drm")})
     if not heights:
+        # 不把纯音频计入；未知标记、被过滤的普通流或无流都不能证明只有受保护视频。
+        video = [item for item in reported_formats if item.get("vcodec") != "none"]
+        if video and all(item.get("vcodec") and item.get("has_drm") is True for item in video):
+            raise stream_failure({"reason": "drm_protected"}, "stream_metadata")
         raise AppError("video_parse_failed", "没有找到可下载的视频画质，当前链接可能需要登录或暂不受支持。",
                        stage="stream_metadata", reason="no_formats")
     if parts:
@@ -145,13 +149,7 @@ def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=
         try:
             Path(source_path).write_text(payload, encoding="utf-8")
         except OSError as error:
-            if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in {39, 112}:
-                reason = "disk_full"
-            elif isinstance(error, PermissionError) or getattr(error, "winerror", None) in {5, 32, 33}:
-                reason = "write_denied"
-            else:
-                raise
-            raise stream_failure({"reason": reason}, "stream_metadata") from None
+            raise write_failure(error, "stream_metadata") from None
     duration = info.get("duration")
     duration = duration if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0 else None
     thumbnail = info.get("thumbnail")
