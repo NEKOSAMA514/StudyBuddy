@@ -517,6 +517,30 @@ def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
     assert_no_secrets(response.text)
 
 
+def test_authenticated_page_explicit_login_is_not_http_403(client, private_session, monkeypatch, capsys):
+    class Pool:
+        def request(self, method, url, **options):
+            target = assert_scoped_get(method, url, options)
+            assert target.hostname == "www.bilibili.com"
+            html = '<script>window.__INITIAL_STATE__={"error":{"trueCode":-403}};</script>'
+            return fixture_reply(html.encode(), 200, {"Content-Type": "text/html"}, url)
+
+    def worker(args, timeout, *, input_text, **kwargs):
+        with monkeypatch.context() as scoped:
+            out, stderr = run_real_worker_with_fake_pool(scoped, capsys, args[2], json.loads(input_text)["cid"], Pool())
+        assert_no_secrets(out + stderr)
+        return out
+
+    monkeypatch.setattr(metadata, "run_process", worker)
+    response = client.post(f"{DOWNLOADS}/parse", json={"url": VIDEO})
+    assert response.status_code == 502
+    error = response.json()["error"]
+    assert error["stage"] == "stream_metadata" and error["reason"] == "login_required"
+    assert {"upstream_status", "provider_code"}.isdisjoint(error)
+    assert_no_secrets(response.text)
+    assert private_session.state == "logged_in"
+
+
 def test_media_ids_are_scoped_to_private_cdn_transfer_and_never_allow_session_values():
     from app.video_download.bilibili_streams import sanitize_info
 

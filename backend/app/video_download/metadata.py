@@ -1,5 +1,6 @@
 from .urls import video_url
 from copy import deepcopy
+import errno
 import json
 import math
 import re
@@ -141,7 +142,16 @@ def parse_video(url, stop=None, source_path=None, proxy="", *, bilibili_cookies=
             capture_authenticated_info(json.dumps(info, ensure_ascii=False))
     elif source_path is not None:
         payload = json.dumps(info, ensure_ascii=False) if bilibili else raw
-        Path(source_path).write_text(payload, encoding="utf-8")
+        try:
+            Path(source_path).write_text(payload, encoding="utf-8")
+        except OSError as error:
+            if error.errno == errno.ENOSPC or getattr(error, "winerror", None) in {39, 112}:
+                reason = "disk_full"
+            elif isinstance(error, PermissionError) or getattr(error, "winerror", None) in {5, 32, 33}:
+                reason = "write_denied"
+            else:
+                raise
+            raise stream_failure({"reason": reason}, "stream_metadata") from None
     duration = info.get("duration")
     duration = duration if isinstance(duration, (int, float)) and math.isfinite(duration) and duration > 0 else None
     thumbnail = info.get("thumbnail")

@@ -186,6 +186,14 @@ def test_parse_and_download_use_same_proxy_and_keep_structured_error(tmp_path, m
     ("HTTP Error 404: Not Found", "resource_missing", 502),
     ("Connection refused", "transport_failed", 502),
     ("lossless audio conversion failed", "process_failed", 500),
+    ("YouTube is requiring a captcha challenge before playback", "bot_verification", 502),
+    ("This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour.", "rate_limited", 503),
+    ("You have exceeded the rate limit. Try again later", "rate_limited", 503),
+    ("This video is only available for registered users", "login_required", 502),
+    ("Please sign in. Use --cookies for the authentication.", "login_required", 502),
+    ("This video is not available from your location due to geo restriction", "geo_restricted", 502),
+    ("This video is DRM protected", "drm_protected", 502),
+    ("This video may be deleted or geo-restricted. You might want to try a VPN or a proxy server (with --proxy)", "video_unavailable", 502),
     ("[youtube] id: Sign in to confirm you’re not a bot. Use --cookies", "bot_verification", 502),
     ("Unsupported URL: https://example.invalid/", "unsupported_url", 400),
     ("[youtube] id: Requested format is not available", "format_unavailable", 502),
@@ -200,6 +208,10 @@ def test_api_error_and_report_only_keep_safe_diagnostics(client, app, monkeypatc
     assert response.status_code == status
     error = response.json()["error"]
     assert error["reason"] == reason and error["stage"] == "stream_metadata"
+    if message.startswith("HTTP Error"):
+        assert error["upstream_status"] == int(message.split()[2].rstrip(":"))
+    else:
+        assert "upstream_status" not in error
     assert sentinel not in response.text and "分流规则" not in error["message"]
     report = (app.state.pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
     assert sentinel not in report and error["error_id"] in report and reason in report
@@ -234,6 +246,11 @@ def test_terminal_download_error_wins_over_earlier_warning(message, reason):
     ("merge", "No space left on device", "disk_full"),
     ("ffprobe", "Invalid data found when processing input", "probe_failed"),
     ("download", "[WinError 112] secret_fixture", "disk_full"),
+    ("download", "You have requested merging of multiple formats but ffmpeg is not installed. Aborting due to --abort-on-error", "tool_missing"),
+    ("download", "fragment 7 not found, unable to continue", "download_incomplete"),
+    ("download", "content too short (expected 1000 bytes and served 512)", "download_incomplete"),
+    ("download", "unable to write data: [Errno 13] Permission denied", "write_denied"),
+    ("download", "unable to write data: [WinError 32] file in use", "write_denied"),
 ])
 def test_local_media_diagnostics(stage, message, reason):
     script = f"import sys; print({message!r}, file=sys.stderr); sys.exit(1)"
