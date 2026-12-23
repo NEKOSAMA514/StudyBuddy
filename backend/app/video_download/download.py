@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 from ..errors import AppError
+from ..util.media_process_errors import process_failure
 from .partner_device_download import partner_device_targets
 from .process import downloader_args, format_selector, network_error_hint, run_process
 
@@ -75,11 +76,9 @@ def download_video(url, quality, directory, on_progress=None, stop=None, source_
         except AppError as error:
             if error.code in {"download_interrupted", "video_download_timeout"}:
                 raise
-            status = getattr(error, "details", {}).get("upstream_status")
-            hint = f"（HTTP {status}）" if type(status) is int and 300 <= status <= 599 else ""
-            raise AppError("video_download_failed", f"未能下载或合并 B 站视频{hint}，请查看错误报告。",
-                           error.status, stage=phase, reason=getattr(error, "details", {}).get("reason") or "process_failed",
-                           upstream_status=status) from None
+            # 仅用白名单原因和状态码重建提示，避免把媒体签名带入任务记录。
+            raise process_failure(error.details.get("reason", "process_failed"),
+                                  error.details.get("upstream_status"), phase) from None
         except (TypeError, ValueError, OSError):
             raise AppError("video_download_failed", "未能下载或合并 B 站视频，请查看错误报告。", 500, stage=phase, reason="internal_error") from None
     else:

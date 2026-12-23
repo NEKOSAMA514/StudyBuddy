@@ -1,4 +1,5 @@
 """Public video error contract, using synthetic worker messages only."""
+import errno
 import importlib
 import json
 from pathlib import Path
@@ -66,6 +67,30 @@ def test_upstream_http_and_platform_codes_remain_distinct_in_api_and_task(
     assert task.status_code == 200 and task.json()["status"] == "failed"
     check(task.json()["error"])
     assert len(calls) == 2
+
+@pytest.mark.parametrize(("errnum", "reason"), [(errno.ENOSPC, "disk_full"), (errno.EACCES, "write_denied")])
+def test_snapshot_write_failure_reaches_public_task_without_private_path(client, app, monkeypatch, errnum, reason):
+    original = Path.write_text
+
+    def write(path, *args, **kwargs):
+        if path.name == "source.info.json":
+            raise OSError(errnum, SECRET, str(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", write)
+    info = {"id": "fixture", "formats": [{"height": 360, "vcodec": "h264"}]}
+    monkeypatch.setattr(metadata, "run_process", lambda *a, **kw: json.dumps(info))
+    start = client.post(ROOT, json={"url": "https://www.youtube.com/watch?v=BaW_jenozKc", "quality": 360})
+    assert start.status_code == 202
+    app.state.video_downloads.thread.join(10)
+    item = client.get(f'{ROOT}/{start.json()["id"]}').json()
+    assert item["status"] == "failed"
+    error = item["error"]
+    assert error["stage"] == "stream_metadata" and error["reason"] == reason
+    assert SECRET not in json.dumps(error)
+    report = app.state.diagnostics.directory / Path(error["log_file"]).name
+    assert SECRET not in report.read_text(encoding="utf-8")
+
 
 def _valid_worker_parts():
     return bilibili.parts_from_info({"bvid": "BV1UhpK6RErH", "pages": [

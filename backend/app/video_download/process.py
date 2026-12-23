@@ -10,16 +10,19 @@ import threading
 import time
 from urllib.parse import urlsplit
 from ..errors import AppError
-from ..util.media_process_errors import NETWORK_REASONS, cli_failure, stream_failure
+from ..util.media_process_errors import cli_failure, process_failure
 
 logger = logging.getLogger("studybuddy")
 
 
 def downloader_args(proxy="", url=""):
-    args = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--proxy", proxy, "--no-warnings", "--no-playlist",
+    args = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--proxy", proxy, "--no-playlist",
             "--playlist-items", "1", "--no-cache-dir", "--encoding", "utf-8", "--socket-timeout", "30",
             "--retries", "3", "--fragment-retries", "3", "--extractor-retries", "3"]
     host = (urlsplit(url).hostname or "").lower()
+    # YouTube 只通过 stderr 警告缺少 JS 运行环境。其他调用保留原有静默输出。
+    if host not in {"youtube.com", "youtu.be"} and not host.endswith(".youtube.com"):
+        args.append("--no-warnings")
     if host == "bilibili.com" or host.endswith(".bilibili.com") or host in {"b23.tv", "www.b23.tv"}:
         # 部分随机 Chrome 版本会让 B 站返回成功但无视频流；解析和下载使用同一已验证标识。
         args += ["--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -169,14 +172,9 @@ def run_process(args, timeout, on_line=None, stop=None, input_text=None, *, stag
             raise fail("video_download_failed", "未能记录下载进度，请查看错误报告。", "internal_error", 500)
         if process.returncode:
             if stderr_thread is not None:
-                reason, upstream_status = ("process_failed", None)
-                if phase() not in {"merge", "ffprobe"}:
-                    reason, upstream_status = cli_failure("".join(errors_tail) + "\n" + output[-12000:])
-                if reason in NETWORK_REASONS:
-                    error = stream_failure({"reason": reason, "status": upstream_status}, phase())
-                    code = "video_download_failed" if phase() == "download" else error.code
-                    raise AppError(code, error.message, error.status, **error.details)
-                raise fail("video_download_failed", "媒体处理失败，请查看错误报告。", reason, 500)
+                stage_name = phase()
+                reason, upstream_status = cli_failure(output[-12000:] + "\n" + "".join(errors_tail), stage_name)
+                raise process_failure(reason, upstream_status, stage_name)
             errors = [line.strip() for line in output.splitlines() if line.startswith("ERROR:")]
             message = (errors[-1] if errors else output.strip())[-2000:] or "下载器执行失败，请查看错误报告。"
             raise AppError("video_download_failed", message)

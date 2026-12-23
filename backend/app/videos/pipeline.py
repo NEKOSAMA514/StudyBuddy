@@ -254,7 +254,8 @@ class Pipeline:
                         self.checkpoint(task_id)
                         if not ocr_enabled:
                             raise AppError("asr_failed", "语音识别失败，请重试或开启画面文字识别后重新生成。") from exc
-                        reference = self.diagnostics.record("asr_failed", "语音识别失败，继续 OCR。", exc, task_id=task_id, stage=stage)
+                        reference = self.diagnostics.record("asr_failed", "语音识别未完成，继续使用画面文字。", exc,
+                                                            task_id=task_id, stage=stage)
                         activity("preparing", message=reference["message"], level="warning", error=reference)
                         logger.warning("task=%s stage=transcribing failed; OCR continues", task_id)
                         speech = []

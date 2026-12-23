@@ -196,8 +196,9 @@ def test_authenticated_extractor_failure_never_falls_back_or_exposes_raw_output(
         assert_no_secrets(report)
 
 
+@pytest.mark.parametrize("reason", [None, "format_unavailable"])
 def test_signed_media_url_never_appears_in_download_error_or_task_logs(
-        client, app, private_session, monkeypatch):
+        client, app, private_session, monkeypatch, reason):
     def extract(*args, **kwargs):
         return json.dumps({"info": worker_info()})
 
@@ -207,7 +208,7 @@ def test_signed_media_url_never_appears_in_download_error_or_task_logs(
         assert input_text and SIGNATURE in input_text
         assert_no_secrets(input_text, allow_signature=True)
         calls.append(args)
-        raise AppError("video_download_failed", f"HTTP Error 412: {MEDIA}")
+        raise AppError("video_download_failed", f"HTTP Error 412: {MEDIA}", reason=reason)
 
     monkeypatch.setattr(metadata, "run_process", extract)
     monkeypatch.setattr(download, "run_process", reject)
@@ -217,6 +218,9 @@ def test_signed_media_url_never_appears_in_download_error_or_task_logs(
     response = client.get(f'{DOWNLOADS}/{started.json()["id"]}')
     assert response.status_code == 200 and response.json()["status"] == "failed"
     assert len(calls) == 1
+    if reason:
+        error = response.json()["error"]
+        assert error["reason"] == reason and "画质不可用" in error["message"]
     assert_no_secrets(response.text)
     for log in app.state.diagnostics.directory.glob("*.log"):
         assert_no_secrets(log.read_text(encoding="utf-8"))
@@ -511,6 +515,30 @@ def test_authenticated_platform_http_200_business_rejection_reaches_parse_api(
         else:
             assert calls.index("/x/player/pagelist") < calls.index("/x/web-interface/nav") < calls.index("/x/player/wbi/playurl")
     assert_no_secrets(response.text)
+
+
+def test_authenticated_page_explicit_login_is_not_http_403(client, private_session, monkeypatch, capsys):
+    class Pool:
+        def request(self, method, url, **options):
+            target = assert_scoped_get(method, url, options)
+            assert target.hostname == "www.bilibili.com"
+            html = '<script>window.__INITIAL_STATE__={"error":{"trueCode":-403}};</script>'
+            return fixture_reply(html.encode(), 200, {"Content-Type": "text/html"}, url)
+
+    def worker(args, timeout, *, input_text, **kwargs):
+        with monkeypatch.context() as scoped:
+            out, stderr = run_real_worker_with_fake_pool(scoped, capsys, args[2], json.loads(input_text)["cid"], Pool())
+        assert_no_secrets(out + stderr)
+        return out
+
+    monkeypatch.setattr(metadata, "run_process", worker)
+    response = client.post(f"{DOWNLOADS}/parse", json={"url": VIDEO})
+    assert response.status_code == 502
+    error = response.json()["error"]
+    assert error["stage"] == "stream_metadata" and error["reason"] == "login_required"
+    assert {"upstream_status", "provider_code"}.isdisjoint(error)
+    assert_no_secrets(response.text)
+    assert private_session.state == "logged_in"
 
 
 def test_media_ids_are_scoped_to_private_cdn_transfer_and_never_allow_session_values():

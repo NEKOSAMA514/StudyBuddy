@@ -196,6 +196,10 @@ def extract_authenticated(url, proxy, cookies, *, cid=None):
             # 仅影响锁定提取器选择登录流程；不把凭据放入通用 CookieJar。
             return True
 
+        def raise_login_required(self, *args, **kwargs):
+            # The extractor explicitly refused playback; this is not an HTTP status or proof of cookie expiry.
+            raise StreamReadError(reason="login_required")
+
         def _get_chapters(self, *args, **kwargs):
             # 画质提取不需要读取字幕/章节，也不需要给它们扩大凭据范围。
             return None

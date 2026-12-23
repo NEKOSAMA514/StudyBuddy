@@ -5,7 +5,8 @@ from ..errors import AppError
 
 # 有限等待媒体子进程，取消、超时或失败时统一回收进程资源。
 def command(args: list[str], timeout: int = 300, cancel=None):
-    if args[0] in {"ffmpeg", "ffprobe"}:
+    tool = args[0] if args[0] in {"ffmpeg", "ffprobe"} else None
+    if tool:
         args = [args[0], "-protocol_whitelist", "file,pipe", *args[1:]]
     try:
         with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
@@ -30,8 +31,12 @@ def command(args: list[str], timeout: int = 300, cancel=None):
                     process.kill()
                     process.communicate()
     except FileNotFoundError as exc:
-        raise AppError("tool_missing", f"缺少本地工具 {args[0]}，请在当前 Conda 环境中安装并检查 PATH。") from exc
+        name = {"ffmpeg": "FFmpeg", "ffprobe": "FFprobe"}.get(tool, "媒体处理工具")
+        raise AppError("tool_missing", f"服务端未找到 {name}，请确认已安装并检查服务进程的 PATH。", 500,
+                       stage=tool, reason="tool_missing") from exc
     except subprocess.TimeoutExpired as exc:
-        raise AppError("media_timeout", "视频处理超时，请尝试更短的视频。") from exc
+        raise AppError("media_timeout", "视频处理超时，请尝试更短的视频。",
+                       stage=tool, reason="process_timeout") from exc
     except subprocess.CalledProcessError as exc:
-        raise AppError("invalid_media", "文件无法解码或媒体处理失败，请检查视频是否损坏。") from exc
+        raise AppError("invalid_media", "文件无法解码或媒体处理失败，请检查视频能否正常播放。",
+                       stage=tool, reason="media_process_failed") from exc
