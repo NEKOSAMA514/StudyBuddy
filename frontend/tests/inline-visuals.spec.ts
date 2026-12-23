@@ -60,6 +60,90 @@ test("文档导入、生成及阅读：解释图锚定原段，比较与分步�
   await page.reload();
   await expect(figures).toHaveCount(2);
   expect(post).toEqual([]);
+
+  // Reproduce model-generated asymmetric titles and reciprocal endpoints,
+  // including the preserved full subject label in each orientation.
+  const longSteps = {
+    ...fixture.visuals[1],
+    tracks: fixture.visuals[1].tracks.map((track: any, i: number) => ({
+      ...track,
+      label: i ? "颠倒：先 p.next=s，再 s.next=p.next" : "先 s.next=p.next，再 p.next=s",
+    })),
+  };
+  const reciprocal = {
+    ...fixture.visuals[0],
+    cases: [
+      { label: "化学势差驱动渗透", subject: "纯水侧的水分子", target: "稀溶液侧", relation: "渗透到" },
+      { label: "外加压力大于渗透压", subject: "稀溶液侧的水分子", target: "纯水侧", relation: "反渗透到" },
+    ],
+  };
+  const exact = {...reciprocal, cases: [
+    { label: "第一组", subject: "A", target: "B", relation: "连接" },
+    { label: "第二组", subject: "B", target: "A", relation: "连接" },
+  ]};
+  const unrelated = {...reciprocal, cases: [
+    reciprocal.cases[0], {...reciprocal.cases[1], subject: "稀溶液侧的其他物质"},
+  ]};
+  const replay = (env: string, kind: string, fallback: any) => {
+    const file = process.env[env];
+    if (!file) return fallback;
+    const result = JSON.parse(readFileSync(file, "utf8"));
+    const visual = result.chapters.flatMap((chapter: any) => chapter.visuals || []).find((v: any) => v.kind === kind);
+    expect(visual).toBeTruthy();
+    return visual;
+  };
+  const replayed = [
+    replay("E2E_INLINE_REAL_STEPS", "steps", longSteps),
+    replay("E2E_INLINE_REAL_COMPARE", "compare", reciprocal),
+    exact, unrelated, fixture.visuals[0],
+  ].map((visual, i) => ({...visual, anchor: `关系图验证位置 ${i}`}));
+  await page.route(/\/api\/v1\/document-analyses\/[^/?]+$/, async route => {
+    const response = await route.fetch();
+    const result = await response.json();
+    result.chapters[0].markdown = replayed.map(v => v.anchor).join("\n\n");
+    result.chapters[0].visuals = replayed;
+    await route.fulfill({response, json: result});
+  });
+  await page.setViewportSize({width: 1280, height: 1000});
+  await page.reload();
+  await expect(figures).toHaveCount(5);
+  const aligned = figures.nth(0);
+  await aligned.getByRole("button", {name: "第 2 步"}).click();
+  const rowOffsets = await aligned.evaluate(el => {
+    const panels = [...el.querySelectorAll(".inline-visual-panel")];
+    return [".inline-visual-operation", ".inline-visual-drawing", ".inline-visual-state", '[data-node="0"] rect']
+      .map(selector => Math.abs(panels[0].querySelector(selector)!.getBoundingClientRect().y -
+        panels[1].querySelector(selector)!.getBoundingClientRect().y));
+  });
+  expect(Math.max(...rowOffsets)).toBeLessThanOrEqual(1);
+  await aligned.evaluate(el => el.scrollIntoView({block: "center", behavior: "instant"}));
+  await aligned.screenshot({path:test.info().outputPath("reader-steps-aligned.png"), animations:"disabled"});
+
+  for (const index of [1, 2]) {
+    const figure = figures.nth(index);
+    await expect(figure.locator(".inline-visual-panel").first().locator('[data-edge="0-1"]')).toHaveCount(1);
+    const reverse = figure.locator(".inline-visual-panel").nth(1).locator('[data-edge="1-0"]');
+    await expect(reverse).toHaveCount(1);
+    const direction = await reverse.evaluate(el => {
+      const path = el as SVGPathElement;
+      const first = path.getPointAtLength(0);
+      const last = path.getPointAtLength(path.getTotalLength());
+      return {dx:last.x-first.x, dy:last.y-first.y};
+    });
+    expect(direction.dx).toBeLessThan(0);
+    expect(direction.dy).toBe(0);
+    await expect(figure.locator(".inline-visual-panel").nth(1).locator('[data-node="0"]')).toContainText(replayed[index].cases[1].target);
+    await expect(figure.locator(".inline-visual-panel").nth(1).locator('[data-node="1"]')).toContainText(replayed[index].cases[1].subject);
+  }
+  await expect(figures.nth(3).locator('[data-edge="0-1"]')).toHaveCount(2);
+  await expect(figures.nth(4).locator('[data-edge="0-0"]')).toHaveCount(2);
+  await figures.nth(1).evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
+  await figures.nth(1).screenshot({path:test.info().outputPath("reader-reciprocal.png"), animations:"disabled"});
+  await page.setViewportSize({width:375, height:1050});
+  await expect(page.locator(".sidebar")).toBeHidden();
+  expect(await aligned.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await aligned.evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
+  await aligned.screenshot({path:test.info().outputPath("reader-steps-aligned-mobile.png"), animations:"disabled"});
 });
 
 test("现有视频版本保持纯文本；带图版本保留回看时间与段落", async ({ page, request }) => {

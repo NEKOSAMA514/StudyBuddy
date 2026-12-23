@@ -60,10 +60,15 @@
 .inline-visual-panels {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
 }
 .inline-visual-panel {
   min-width: 0;
   padding: 18px 16px;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 4;
+  align-items: start;
   border-bottom: 1px solid var(--reading-line, var(--border, #dce0d6));
 }
 .inline-visual-panel:nth-child(even) {
@@ -169,6 +174,7 @@
 }
 @container inline-visual (max-width: 600px) {
   .inline-visual-panels { grid-template-columns: minmax(0, 1fr); }
+  .inline-visual-panel { display: block; grid-row: auto; }
   .inline-visual-panel:nth-child(even) { border-left: 0; }
   .inline-visual-panel:nth-last-child(-n+2):nth-child(odd):not(:last-child) {
     border-bottom: 1px solid var(--reading-line, var(--border, #dce0d6));

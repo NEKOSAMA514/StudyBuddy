@@ -52,17 +52,21 @@ function ArrowDiagram({
   active,
   baseline,
   lanes,
+  labelSize,
+  straightReverse = false,
 }: {
   nodes: string[];
   refs: (number | null)[];
   active?: number;
   baseline?: (number | null)[];
   lanes?: { top: number; bottom: number };
+  labelSize?: number;
+  straightReverse?: boolean;
 }) {
   const id = useId();
   const marker = id + "-arrow";
   const highlight = id + "-highlight";
-  const longest = Math.max(1, ...nodes.map((name) => Array.from(name).length));
+  const longest = Math.max(1, labelSize ?? 1, ...nodes.map((name) => Array.from(name).length));
   const nodeWidth = Math.max(64, Math.min(150, longest * 13 + 20));
   const nodeHeight = Math.max(44, 18 * Math.ceil(longest / Math.max(1, Math.floor((nodeWidth - 16) / 14))) + 16);
   const gap = 32;
@@ -76,7 +80,7 @@ function ArrowDiagram({
     if (target === null || target < 0 || target >= nodes.length) return [];
     let lane = 0;
     if (target > source + 1) lane = ++topLanes;
-    if (target < source) lane = ++bottomLanes;
+    if (target < source && !straightReverse) lane = ++bottomLanes;
     return [{ source, target, lane }];
   });
   const top = 40 + (lanes?.top ?? topLanes) * 16;
@@ -90,6 +94,9 @@ function ArrowDiagram({
     }
     if (target === source + 1) {
       return `M ${from + nodeWidth / 2} ${top + nodeHeight / 2} H ${to - nodeWidth / 2 - 3}`;
+    }
+    if (straightReverse && target === source - 1) {
+      return `M ${from - nodeWidth / 2} ${top + nodeHeight / 2} H ${to + nodeWidth / 2 + 3}`;
     }
     // Separate above/below routes so opposite arrows remain distinguishable.
     const reverse = target < source;
@@ -143,15 +150,35 @@ function ArrowDiagram({
   );
 }
 
+type ComparisonCase = Extract<InlineVisualSpec, { kind: "compare" }>["cases"][number];
+
+// Only reverse the layout when the paired endpoints can be matched exactly.
+// Identical qualifiers ("A 的 X" and "B 的 X") preserve the full node labels;
+// no token guessing or matching on a common substring.
+function areReciprocal(a: ComparisonCase, b: ComparisonCase) {
+  if (a.target === b.target || a.subject === a.target || b.subject === b.target) return false;
+  if (a.subject === b.target && b.subject === a.target) return true;
+  const prefixA = b.target + "的";
+  const prefixB = a.target + "的";
+  return a.subject.startsWith(prefixA) && b.subject.startsWith(prefixB) &&
+    a.subject.length > prefixA.length &&
+    a.subject.slice(prefixA.length) === b.subject.slice(prefixB.length);
+}
+
 function Comparison({ visual }: { visual: Extract<InlineVisualSpec, { kind: "compare" }> }) {
+  const reciprocal = visual.cases.length === 2 && areReciprocal(visual.cases[0], visual.cases[1]);
+  const labelSize = reciprocal ? Math.max(...visual.cases.flatMap(item =>
+    [item.subject, item.target].map(name => Array.from(name).length))) : undefined;
   return (
     <div className="inline-visual-panels">
       {visual.cases.map((item, index) => {
         const self = item.subject === item.target;
+        const reversed = reciprocal && index === 1;
         return (
           <div className="inline-visual-panel" key={index}>
             <div className="inline-visual-panel-title">{item.label}</div>
-            <ArrowDiagram nodes={self ? [item.subject] : [item.subject, item.target]} refs={self ? [0] : [1, null]} />
+            <ArrowDiagram nodes={self ? [item.subject] : reversed ? [item.target, item.subject] : [item.subject, item.target]}
+              refs={self ? [0] : reversed ? [null, 0] : [1, null]} straightReverse={reversed} labelSize={labelSize} />
             <div className="inline-visual-relation">
               {item.subject} → {item.target}{self ? "（自指）" : ""}
             </div>
