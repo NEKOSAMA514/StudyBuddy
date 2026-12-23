@@ -31,6 +31,7 @@ test("文档导入、生成及阅读：解释图锚定原段，比较与分步�
   await expect(steps.locator('[data-track="1"] [data-node="2"].is-detached')).toHaveCount(0);
   await steps.getByRole("button", { name: "初始状态" }).click();
   await expect(steps.locator(".inline-visual-node.is-detached")).toHaveCount(0);
+  await expect(steps.locator(".inline-visual-state").first()).toContainText("r（未画出指向）");
   await expect(steps.locator(".inline-visual-takeaway")).toContainText("当前各组的指向一致");
   await expect(steps.locator("[data-edge='0-2']")).toHaveCount(2);
   await steps.getByRole("button", { name: "初始状态" }).press("End");

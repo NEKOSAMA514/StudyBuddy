@@ -213,7 +213,9 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
                   const target = refs[nodeIndex];
                   return (
                     <span key={nodeIndex} className={operation?.source === nodeIndex ? "is-active" : undefined}>
-                      {name} → {target === null ? "未指向" : visual.nodes[target]}{isDetached(visual.initial, refs, nodeIndex) ? "（图中已无连接）" : ""}{target === nodeIndex ? "（自指）" : ""}
+                      {isDetached(visual.initial, refs, nodeIndex)
+                        ? `${name}（图中已无连接）`
+                        : target === null ? `${name}（未画出指向）` : `${name} → ${visual.nodes[target]}${target === nodeIndex ? "（自指）" : ""}`}
                     </span>
                   );
                 })}
