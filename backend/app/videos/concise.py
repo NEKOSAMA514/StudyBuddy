@@ -41,7 +41,11 @@ def validate_result(result, evidence, duration):
     sources = sorted(evidence.values(), key=lambda s: (s["start_seconds"], s["end_seconds"], s["id"]))
     if source_signature(sources) != result["source_digest"]:
         raise AppError("invalid_evidence", "简洁笔记的原始材料已改变，请重新生成。")
-    originals = result.get("source_chapters", result["chapters"])
+    # 编排成品的 G-* 是展示组；只有原稿 S1、S2……才是生成片段。
+    arranged = any(key in result for key in ("source_chapters", "arrangement", "arrangement_version"))
+    if arranged and (not isinstance(result.get("source_chapters"), list) or not isinstance(result.get("arrangement"), dict)):
+        raise AppError("invalid_checkpoint", "简洁笔记的展示编排或分段原稿缺失。")
+    originals = result["source_chapters"] if arranged else result["chapters"]
     if not originals or len(originals) != result["completed_segments"] or (
             result["complete"] and len(originals) != result["total_segments"]):
         raise AppError("invalid_checkpoint", "简洁笔记分段正文不完整。")
@@ -78,7 +82,7 @@ def validate_result(result, evidence, duration):
     if (result["covered_until_seconds"] != expected or result["source_cursor"] != {
             "evidence_id": last["id"], "offset": last["end_offset"]}):
         raise AppError("invalid_checkpoint", "简洁笔记覆盖进度与字符范围不一致。")
-    if "source_chapters" in result:
+    if arranged:
         try:
             version = result.get("arrangement_version", 1)
             if version not in (1, 2):
