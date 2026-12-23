@@ -203,3 +203,52 @@ def test_arranged_reader_export_marks_and_search(app, client, video_file, concis
         task.result = damaged
     assert client.get(base).json()["error"]["code"] == "invalid_timestamp"
     assert client.get(base + "/notes?format=md").json()["error"]["code"] == "invalid_timestamp"
+
+
+def test_reopen_saved_arranged_note_without_regeneration(app, client):
+    """冻结已落盘的 v2 形状：两份原稿，八个展示组；不调用当下的生成器或编排器。"""
+    from app.db import Evidence, Task, Video
+    from app.videos.concise import source_signature
+
+    originals, groups, display, sources = [], [], [], []
+    for n in (1, 2):
+        sec, key = float(n), f"ev{n}"
+        source = {"id": key, "text": "来源", "kind": "speech", "start_seconds": sec, "end_seconds": sec + 0.5}
+        sources.append(source)
+        span = {"start_seconds": sec, "end_seconds": sec + 0.5, "timestamp_basis": "speech"}
+        parts = []
+        for i in range(1, 5):
+            title = f"主题{n}-{i}"
+            body = f"## {title} [00:0{n}](#video-time-{n})\n\n保留条件。"
+            parts.append(body)
+            ids = [f"S{n}.{i}"]
+            groups.append({"title": title, "sections": ids})
+            display.append({**span, "chapter_id": f"G-S{n}-{i}", "title": title, "markdown": body,
+                            "section_keys": ids, "evidence_ids": [key], "time_ranges": [span]})
+        originals.append({**span, "chapter_id": f"S{n}", "title": f"片段{n}", "markdown": "\n\n".join(parts),
+                          "evidence_ids": [key], "time_anchor_ids": [key] * 4,
+                          "evidence_spans": [{"evidence_id": key, "start_offset": 0, "end_offset": len(source["text"])}]})
+    saved = {"format_version": 4, "source_anchor_version": 1, "arrangement_version": 2, "note_style": "concise",
+             "source_chapters": originals, "chapters": display, "title": "已存笔记", "complete": True,
+             "arrangement": {"title": "已存笔记", "groups": groups, "omitted": []},
+             "completed_segments": 2, "total_segments": 2, "covered_until_seconds": 3.0,
+             "source_cursor": {"evidence_id": "ev2", "offset": 2}, "source_digest": source_signature(sources),
+             "evidence_ids": ["ev1", "ev2"], "tags": [], "overview_paragraphs": [], "source_issues": [],
+             "model": "offline-fixture", "prompt_version": "saved", "coverage_note": "", "basis": []}
+    with app.state.sessions.begin() as session:
+        session.add(Video(id="saved", fingerprint="saved", filename="saved.mp4", size_bytes=1, duration=3, video_codec="h264"))
+        session.flush()
+        session.add_all(Evidence(video_id="saved", **item) for item in sources)
+        session.add(Task(id="note", video_id="saved", status="succeeded", config={}, result=saved))
+
+    for _ in range(2):
+        response = client.get("/api/v1/analyses/note")
+        assert response.status_code == 200, response.text
+        assert response.json()["chapters"] == display
+    with app.state.sessions.begin() as session:
+        task = session.get(Task, "note")
+        assert task.result == saved
+        task.result = {k: v for k, v in saved.items() if k != "source_chapters"}
+    # 缺失原稿时不要将展示章当成来源、放行损坏内容或提示编号不连续。
+    error = client.get("/api/v1/analyses/note").json()["error"]
+    assert error["code"] == "invalid_checkpoint" and "原稿缺失" in error["message"]
