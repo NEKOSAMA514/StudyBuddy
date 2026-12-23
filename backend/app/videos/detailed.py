@@ -815,9 +815,19 @@ class DetailedVideoGeneration:
                    "time_ranges": chapter["time_ranges"]}
                   for chapter, draft in zip(chapters, drafts)]
         for chapter, draft, record in zip(chapters, drafts, result):
-            source_ids = self.original_ids(item["id"] for item in chapter["primary"])
-            if visuals := checked_visuals(draft.get("visuals"), record["markdown"],
-                                          (self.original[i]["text"] for i in source_ids)):
+            if not draft.get("visuals"):
+                continue
+            source_ids = set(self.original_ids(item["id"] for item in chapter["primary"]))
+            originals = [self.original[i]["text"] for i in source_ids]
+            # The writer sees adjacent speech cues on one line inside an M-group. Reuse
+            # only that group's original speech, never context, facts or reconstructed OCR.
+            _, _, groups = pack_chapter_material(chapter)
+            for items in groups.values():
+                speech = [item for item in items if item["kind"] == "speech"]
+                if len(speech) > 1 and all(item["id"] in source_ids and item["text"] == self.original[item["id"]]["text"]
+                                           for item in speech):
+                    originals.append("\n".join(item["text"].strip() for item in speech))
+            if visuals := checked_visuals(draft["visuals"], record["markdown"], originals):
                 record["visuals"] = visuals
         return self.ground_result(result, issues, chapters)
 

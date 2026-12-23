@@ -3,6 +3,7 @@ import json
 from .prompts import CHAPTER_MODE_INSTRUCTIONS, CHAPTER_RANGE_INSTRUCTION, SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, VIDEO_STYLES
 from .schemas import FORMAT_VERSION, LEGACY_FORMAT_VERSION, SCHEMAS
 from .segments import generation_flow
+from ..analysis.inline_visuals import VISUAL_GUIDANCE
 from ..analysis.budgets import NOTE_OUTPUT_TOKENS
 from ..analysis.content_types import CONTENT_TYPES
 from ..errors import AppError
@@ -15,12 +16,12 @@ def digest(value):
 
 # 版本由实际提示词、预算和输出结构计算，纯说明注释不改变任务兼容身份。
 PROMPT_VERSION = "video-notes-v17-chapter-modes-" + digest([
-    SYSTEM_SUMMARY_PROMPT, VIDEO_STYLES, CHAPTER_RANGE_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, NOTE_OUTPUT_TOKENS,
+    SYSTEM_SUMMARY_PROMPT, VIDEO_STYLES, CHAPTER_RANGE_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, NOTE_OUTPUT_TOKENS, VISUAL_GUIDANCE,
     {key: instruction for key, instruction in VIDEO_INSTRUCTIONS.items() if key not in {"concise", "concise_arrange"}},
     {key: schema.model_json_schema() for key, schema in SCHEMAS.items() if key not in {"concise", "concise_arrange"}}])
 
 CONCISE_PROMPT_VERSION = "video-concise-arranged-" + digest([
-    "verified-section-anchors-v1", VIDEO_INSTRUCTIONS["concise"], VIDEO_INSTRUCTIONS["concise_arrange"],
+    "verified-section-anchors-v1", VISUAL_GUIDANCE, VIDEO_INSTRUCTIONS["concise"], VIDEO_INSTRUCTIONS["concise_arrange"],
     SCHEMAS["concise"].model_json_schema(), SCHEMAS["concise_arrange"].model_json_schema(),
     list(CONTENT_TYPES.values()), {name: VIDEO_STYLES[name] for name in CONTENT_TYPES}])
 

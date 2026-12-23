@@ -2,7 +2,7 @@
 from ..analysis.content_types import CONTENT_TYPES
 from ..analysis.concise_prompt import CONCISE_INSTRUCTION
 
-DOCUMENT_VISUAL_CHOICE = "若两种情境的指向容易混淆，或赋值先后改变了中间状态，且原文给足关系与步骤，优先用约定的结构化讲解图展示差别；一句话已能讲清时不配图。选择画图时把结论留在正文，不再用字符图和状态表重复演示。"
+DOCUMENT_VISUAL_CHOICE = "若同一事物在两种情境的去向不同，或赋值先后改变了中间状态，且原文给足关系与步骤，用约定的结构化讲解图展示差别；普通叙述不用图。选择画图时把结论留在正文，不再用字符图和状态表重复演示。"
 
 # 来源链接只使用真实材料编号，页码与幻灯片名称由程序转换。
 CONCISE_DOCUMENT_RULES = """每个小标题末尾添加一个来源链接：单处来源用[来源](#source-D1)，跨页或跨多个材料块用[来源](#source-D1-D3)。起止编号替换为直接支持本节内容的primary真实编号，并按原文顺序给出完整的起止范围。只选primary中的编号，不引用仅在context中的材料，不自行填写页码、幻灯片编号或来源名称，程序会转换为“来源：幻灯片 2–幻灯片 6”或“来源：第 8 页”等真实位置。正文段落不添加来源链接。

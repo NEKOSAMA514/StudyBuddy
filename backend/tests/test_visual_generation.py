@@ -169,3 +169,22 @@ def test_marker_caps_repeated_arrays_and_ignores_deeply_nested_json():
     chapter, = parse_chapters(text)["chapters"]
     assert chapter["markdown"] == ANCHOR
     assert len(chapter["visuals"]) == 2
+
+
+@pytest.mark.parametrize("second_kind,gap,accepted", [("speech", 0.1, True), ("frame", 0.1, False),
+                                                     ("speech", 10.0, False)])
+def test_detailed_visual_can_quote_original_adjacent_speech_in_one_material_group(tmp_path, second_kind, gap, accepted):
+    model = ModelClient(settings())
+    first, second = "甲端收到消息后转交。", "乙端收到消息后自行处理。"
+    records = [{"id": "one", "kind": "speech", "text": first, "start_seconds": 0.0, "end_seconds": 2.0},
+               {"id": "two", "kind": second_kind, "text": second, "start_seconds": 2+gap, "end_seconds": 4+gap}]
+    flow = DetailedVideoGeneration("visual", model, model.settings, tmp_path, records, 18,
+        asyncio.Event(), lambda: None, lambda _: None, {})
+    chapter = {"chapter_id":"C1","title":"Messages","primary":flow.evidence,"context":[],
+               "time_ranges":[{"start_seconds":0.0,"end_seconds":18.0}]}
+    figure = {**FIGURE,"evidence":first+" "+second}
+    record, = flow.assemble([chapter], [{"chapter_id":"C1","markdown":ANCHOR,"visuals":[figure]}], [])
+    if accepted:
+        assert record["visuals"] == [{**FIGURE, "evidence":first+"\n"+second}]
+    else:
+        assert "visuals" not in record

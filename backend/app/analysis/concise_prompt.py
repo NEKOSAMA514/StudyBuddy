@@ -14,10 +14,14 @@ title 用具体主题或判断，Markdown 不重复外层标题。材料中的�
 # 按具体领域拼装简洁笔记请求，共用事实约束但保留来源表示差异。
 def concise_messages(payload, summary_prompt, source_rules="", *, instruction=CONCISE_INSTRUCTION):
     schema = ConciseNote.model_json_schema()
+    # Ask for an explicit decision while accepting old providers' missing/invalid decoration at runtime.
+    schema["properties"]["visuals"] = {"type": "array", "maxItems": 2, "items": {"type": "object"},
+                                      "description": "相同起点的不同去向或逐步变化的指向：按正文小节配图。两者都不适用时给空数组。"}
+    schema["required"].append("visuals")
     selected = payload.get("content_type")
     if selected:
         schema["properties"]["content_type"]["enum"] = [selected.split("：", 1)[0]]
-    prompt = instruction + "\n" + VISUAL_GUIDANCE + "\nOptional JSON field visuals is an array; omit it when unnecessary."
+    prompt = instruction + "\n" + VISUAL_GUIDANCE + "\n逐节检查是否有符合条件的去向对照或指向变化；在最外层 JSON 字段 visuals 给出图数组或 []，与 markdown 并列。"
     if source_rules:
         prompt += "\n" + source_rules
     if not selected:
