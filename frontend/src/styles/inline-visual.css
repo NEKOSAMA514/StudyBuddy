@@ -446,7 +446,7 @@
 }
 .inline-visual .inline-visual-graph-relations li {
   display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   align-items: start;
   margin: 0;

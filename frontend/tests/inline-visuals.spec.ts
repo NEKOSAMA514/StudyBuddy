@@ -103,7 +103,7 @@ async function checkAdaptiveGraph(figure: import("@playwright/test").Locator) {
 async function checkHierarchy(figure: import("@playwright/test").Locator) {
   await expect(figure.locator("[data-graph-node]")).toHaveCount(7);
   await expect(figure.locator("[data-graph-edge]")).toHaveCount(6);
-  await expect(figure.locator(".inline-visual-graph-key text").filter({ hasText: /^分为$/ })).toHaveCount(1);
+  await expect(figure.locator(".inline-visual-graph-key text").filter({ hasText: /^分为$/ })).toHaveCount(3);
   await expect(figure.locator(".inline-visual-graph-key text").filter({ hasText: /例如/ })).toHaveCount(3);
   const positions = await figure.locator("[data-graph-node]").evaluateAll(els => {
     const byName = new Map(els.map(el => [el.getAttribute("data-graph-node"), el.querySelector("rect")!.getBoundingClientRect().toJSON()]));
@@ -311,8 +311,8 @@ test("文档导入、生成及阅读：解释图锚定原段，比较与分步�
   await checkSignedBars(figures.nth(9), false);
   await checkHierarchy(figures.nth(10));
   await checkExtremeBars(figures.nth(11));
-  await expect(figures.nth(12).locator(".inline-visual-graph-key text")).toHaveText("1");
-  await checkGraphRelations(figures.nth(12), numberedGraph, false);
+  await expect(figures.nth(12).locator(".inline-visual-graph-key text")).toHaveText(numberedGraph.edges[0].label);
+  await checkGraphRelations(figures.nth(12), numberedGraph, true);
   await figures.nth(10).screenshot({ path: test.info().outputPath("reader-adaptive-hierarchy.png"), animations: "disabled" });
   await figures.nth(7).screenshot({ path: test.info().outputPath("reader-adaptive-graph.png"), animations: "disabled" });
   await figures.nth(8).screenshot({ path: test.info().outputPath("reader-signed-bars.png"), animations: "disabled" });
@@ -359,7 +359,7 @@ test("文档导入、生成及阅读：解释图锚定原段，比较与分步�
   await checkSignedBars(figures.nth(9), false);
   await checkHierarchy(figures.nth(10));
   await checkExtremeBars(figures.nth(11));
-  await checkGraphRelations(figures.nth(12), numberedGraph, false);
+  await checkGraphRelations(figures.nth(12), numberedGraph, true);
   await figures.nth(10).screenshot({ path: test.info().outputPath("reader-adaptive-hierarchy-mobile.png"), animations: "disabled" });
   await figures.nth(7).screenshot({ path: test.info().outputPath("reader-adaptive-graph-mobile.png"), animations: "disabled" });
   await expect(figures.nth(5).locator(".inline-visual-flow")).toHaveCSS("flex-direction", "column");

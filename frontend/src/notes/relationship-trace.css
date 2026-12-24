@@ -58,10 +58,8 @@
 }
 
 .inline-visual-interpretation-notice {
-  margin: 12px 16px 0;
-  padding: 7px 10px;
-  border-left: 3px solid var(--reading-link, var(--primary, #365f50));
-  background: var(--reading-wash, var(--primary-soft, #e5eee4));
+  margin: 8px 16px 0;
+  padding: 0;
   color: var(--reading-muted, var(--text-secondary, #53665d));
   font-size: .86em;
   line-height: 1.55;

@@ -30,11 +30,33 @@ function ranksFor(nodes: string[], edges: GraphEdge[]) {
   return ranks;
 }
 
-function graphLayout(nodes: string[], edges: GraphEdge[], available: number) {
+type Point = { x: number; y: number };
+type Label = Point & { w: number; h: number; lines: string[] };
+
+function measureLabel(text: string, maxWidth = 112) {
+  // Conservative width estimate at the CSS 12px label size.
+  const chars = Array.from(text);
+  const lines: string[] = [];
+  let line = "", length = 0, longest = 0;
+  for (const char of chars) {
+    const advance = /^[\x00-\x7f]$/.test(char) ? 8 : 13;
+    if (line && length + advance > maxWidth) {
+      lines.push(line);
+      longest = Math.max(longest, length);
+      line = "";
+      length = 0;
+    }
+    line += char;
+    length += advance;
+  }
+  lines.push(line);
+  longest = Math.max(longest, length);
+  return { lines, w: longest + 16, h: lines.length * 17 + 8 };
+}
+
+function graphLayout(nodes: string[], edges: GraphEdge[], available: number, spread = 0) {
   const rank = ranksFor(nodes, edges);
   const layers = Array.from({ length: Math.max(0, ...rank.values()) + 1 }, (_, i) => nodes.filter(node => rank.get(node) === i));
-  // Keep children aligned with their parents regardless of the model's node
-  // list order. Multi-parent nodes sit near the mean of incoming neighbours.
   for (let i = 1; i < layers.length; i++) {
     const previous = layers[i - 1];
     const barycentre = (name: string) => {
@@ -44,96 +66,102 @@ function graphLayout(nodes: string[], edges: GraphEdge[], available: number) {
     layers[i].sort((a, b) => barycentre(a) - barycentre(b));
   }
   const narrow = available > 0 && available < 500;
-  const columnGap = narrow ? 14 : 30;
-  const rowGap = 86;
+  const dimensions = edges.map(edge => measureLabel(edge.label, narrow ? 91 : 112));
+  const maxLabelHeight = Math.max(25, ...dimensions.map(label => label.h));
+  const columnGap = (narrow ? 14 : 42) + spread * 28;
+  const rowGap = Math.max(88, maxLabelHeight + 38) + spread * 30;
   const pad = narrow ? 12 : 20;
-  // An outside track avoids drawing long/feedback edges through intermediate nodes.
   const outside = edges.filter(e => rank.get(e.target)! !== rank.get(e.source)! + 1);
-  const side = (count: number) => count ? 14 + count * 24 : 0;
-  const leftPad = pad + side(Math.ceil(outside.length / 2));
-  const rightPad = pad + side(Math.floor(outside.length / 2));
+  // Put long edges on the side nearest their source. Each track gets room
+  // for its own label, so a bypass cannot hide another connector.
+  const sideOf = (e: GraphEdge) => {
+    const layer = layers[rank.get(e.source)!];
+    const index = layer.indexOf(e.source);
+    return index < (layer.length - 1) / 2 || (index === (layer.length - 1) / 2 && outside.indexOf(e) % 2 === 0) ? "left" : "right";
+  };
+  const left = outside.filter(e => sideOf(e) === "left");
+  const right = outside.filter(e => sideOf(e) === "right");
+  const trackWidth = (edge: GraphEdge) => dimensions[edges.indexOf(edge)].w + 18;
+  const sideWidth = (group: GraphEdge[]) => group.reduce((sum, e) => sum + trackWidth(e), 0);
+  const leftPad = pad + sideWidth(left);
+  const rightPad = pad + sideWidth(right);
   const columns = Math.max(...layers.map(layer => layer.length));
-  const nodeWidth = available ? Math.max(96, Math.min(132, Math.floor((available - leftPad - rightPad - (columns - 1) * columnGap) / columns))) : 132;
+  const nodeWidth = available ? Math.max(narrow ? 86 : 104, Math.min(132, Math.floor((available - leftPad - rightPad - (columns - 1) * columnGap) / columns))) : 132;
   const nodeHeight = Math.max(54, 22 + Math.ceil(Math.max(...nodes.map(name => Array.from(name).length)) / Math.floor((nodeWidth - 20) / 15)) * 18);
   const bodyWidth = columns * (nodeWidth + columnGap) - columnGap;
   const width = bodyWidth + leftPad + rightPad;
-  const trackPadding = outside.length ? 20 + Math.floor(outside.length / 2) * 6 : 0;
+  const trackPadding = outside.length ? 14 + Math.floor(outside.length / 2) * 5 : 0;
   const height = layers.length * (nodeHeight + rowGap) - rowGap + 2 * (pad + trackPadding);
   const positions = new Map(layers.flatMap((layer, row) => layer.map((name, col) => [name, {
     x: leftPad + (bodyWidth - (layer.length * (nodeWidth + columnGap) - columnGap)) / 2 + col * (nodeWidth + columnGap),
     y: pad + trackPadding + row * (nodeHeight + rowGap),
   }] as const)));
-  const port = (edge: GraphEdge, incoming: boolean) => {
-    const key = incoming ? "target" : "source";
-    const other = incoming ? "source" : "target";
-    const group = edges.filter(e => e[key] === edge[key] && !outside.includes(e))
-      .sort((a, b) => positions.get(a[other])!.x - positions.get(b[other])!.x);
-    return positions.get(edge[key])!.x + nodeWidth * (group.indexOf(edge) + 1) / (group.length + 1);
+  const port = (edge: GraphEdge, incoming: boolean, top: boolean) => {
+    const name = incoming ? edge.target : edge.source;
+    const other = (e: GraphEdge, inc: boolean) => inc ? e.source : e.target;
+    const upper = (e: GraphEdge, inc: boolean) => inc ? rank.get(e.source)! < rank.get(e.target)! : rank.get(e.target)! <= rank.get(e.source)!;
+    const group = edges.flatMap(e => [
+      ...(e.source === name && upper(e, false) === top ? [{ e, inc: false }] : []),
+      ...(e.target === name && upper(e, true) === top ? [{ e, inc: true }] : []),
+    ]).sort((a,b) => {
+      const position = ({e, inc}: {e:GraphEdge; inc:boolean}) => outside.includes(e)
+        ? (sideOf(e) === "left" ? -1000 : width + 1000) : positions.get(other(e,inc))!.x;
+      return position(a) - position(b);
+    });
+    const index = group.findIndex(item => item.e === edge && item.inc === incoming);
+    return positions.get(name)!.x + nodeWidth * (index + 1) / (group.length + 1);
   };
-  const shared = new Map<GraphEdge, { x: number; y: number; text: string; w: number }>();
-  for (const node of nodes) {
-    const outgoing = edges.filter(e => e.source === node && !outside.includes(e));
-    if (outgoing.length < 3 || outgoing.some(e => e.label !== outgoing[0].label)) continue;
-    const text = outgoing[0].label;
-    const w = 24 + Array.from(text).reduce((length, char) => length + (/^[\x00-\x7f]$/.test(char) ? 8 : 13), 0);
-    if (w > 134) continue;
-    const source = positions.get(node)!;
-    const label = { x: source.x + nodeWidth / 2, y: source.y + nodeHeight + 23, text, w };
-    outgoing.forEach(edge => shared.set(edge, label));
-  }
   const routes = edges.map(edge => {
     const source = positions.get(edge.source)!;
     const target = positions.get(edge.target)!;
-    const track = outside.indexOf(edge);
-    if (track < 0) {
-      const from = port(edge, false), to = port(edge, true);
+    if (!outside.includes(edge)) {
+      const from = port(edge, false, false), to = port(edge, true, true);
       const start = source.y + nodeHeight, end = target.y - 4;
-      const group = shared.get(edge);
-      if (group) {
-        const forkY = start + 42;
-        return { d: `M ${group.x} ${start} V ${forkY} H ${to} V ${end}`, points: [{ x: to, y: (forkY + end) / 2 }], labelPoints: [] };
-      }
       const mid = (start + end) / 2;
-      // Several candidate positions let labels sit on their own connector even
-      // when branches converge or two curves cross at the centre of a row.
       const point = (t: number) => ({
         x: from + (to - from) * (3 * t * t - 2 * t * t * t),
-        y: (1 - t) ** 3 * start + 3 * (1 - t) * t * mid + t ** 3 * end,
+        y: (1 - t) ** 3 * start + 3 * (1 - t) ** 2 * t * mid + 3 * (1 - t) * t * t * mid + t ** 3 * end,
       });
-      const points = [.5, .28, .72, .14, .86].map(point);
-      return { d: `M ${from} ${start} C ${from} ${mid}, ${to} ${mid}, ${to} ${end}`, points, labelPoints: points };
+      const points = [.5, .28, .72, .14, .86, .38, .62].map(point);
+      return { d: `M ${from} ${start} C ${from} ${mid}, ${to} ${mid}, ${to} ${end}`, points };
     }
-    const left = track % 2 === 0;
-    const offset = 12 + Math.floor(track / 2) * 24;
-    const x = left ? offset : width - offset;
+    const isLeft = sideOf(edge) === "left";
+    const group = isLeft ? left : right;
+    const index = group.indexOf(edge);
+    const offset = pad + group.slice(0,index).reduce((sum,e) => sum + trackWidth(e), 0) + trackWidth(edge) / 2;
+    const x = isLeft ? offset : width - offset;
     const forward = target.y > source.y;
-    // Exit beneath source, enter above destination, bypass all intervening rows.
-    const startX = source.x + nodeWidth / 2, endX = target.x + nodeWidth / 2;
+    const startX = port(edge, false, !forward), endX = port(edge, true, forward);
     const start = source.y + (forward ? nodeHeight : 0), end = target.y + (forward ? -4 : nodeHeight + 4);
-    const departure = start + (forward ? 1 : -1) * (18 + Math.floor(track / 2) * 6);
-    const arrival = end + (forward ? -1 : 1) * (18 + Math.floor(track / 2) * 6);
-    const horizontal = [{ x: (startX + x) / 2, y: departure }, { x: (endX + x) / 2, y: arrival }].filter(p => Math.abs(p.x - x) > 40);
-    return { d: `M ${startX} ${start} V ${departure} H ${x} V ${arrival} H ${endX} V ${end}`, labelPoints: horizontal, points: [
-      { x, y: (departure + arrival) / 2 },
-      { x, y: departure + (arrival - departure) / 3 },
-      { x, y: departure + (arrival - departure) * 2 / 3 },
+    const departure = start + (forward ? 1 : -1) * (15 + index * 5);
+    const arrival = end + (forward ? -1 : 1) * (15 + index * 5);
+    return { d: `M ${startX} ${start} V ${departure} H ${x} V ${arrival} H ${endX} V ${end}`, points: [
+      ...[.5,.34,.66,.22,.78].map(t => ({x,y: departure + t * (arrival - departure)})),
+      { x: (startX + x) / 2, y: departure }, { x: (endX + x) / 2, y: arrival },
     ] };
   });
   const reserved: { x: number; y: number; w: number; h: number }[] = [...positions.values()].map(({ x, y }) => ({ x, y, w: nodeWidth, h: nodeHeight }));
-  const sharedLabels = [...new Set(shared.values())];
-  sharedLabels.forEach(({ x, y, w }) => reserved.push({ x: x - w / 2, y: y - 11, w, h: 22 }));
-  const labels = routes.map((route, i) => {
-    const label = edges[i].label;
-    const labelWidth = 26 + Array.from(label).reduce((length, char) => length + (/^[\x00-\x7f]$/.test(char) ? 8 : 13), 0);
-    const fits = (p: { x: number; y: number }, w: number) => p.x - w / 2 >= 0 && p.x + w / 2 <= width && p.y >= 12 && p.y <= height - 12 &&
-      reserved.every(r => p.x + w / 2 + 2 < r.x || p.x - w / 2 - 2 > r.x + r.w || p.y + 13 < r.y || p.y - 13 > r.y + r.h);
-    const withLabel = labelWidth <= 134 ? route.labelPoints.find(p => fits(p, labelWidth)) : undefined;
-    const point = withLabel ?? route.points.find(p => fits(p, 22)) ?? route.points[0];
-    const w = withLabel ? labelWidth : 22;
-    reserved.push({ x: point.x - w / 2, y: point.y - 11, w, h: 22 });
-    return { ...point, w, text: withLabel ? `${i + 1} · ${label}` : String(i + 1), explicit: !!withLabel || shared.has(edges[i]) };
-  });
-  return { width, height, positions, routes, labels: [...labels, ...sharedLabels], nodeWidth, nodeHeight, allExplicit: labels.every(label => label.explicit) };
+  const labels: Label[] = [];
+  let allExplicit = true;
+  for (const [i, route] of routes.entries()) {
+    const { w,h,lines } = dimensions[i];
+    const fits = (p: Point) => p.x - w / 2 >= 0 && p.x + w / 2 <= width && p.y - h / 2 >= 0 && p.y + h / 2 <= height &&
+      reserved.every(r => p.x + w / 2 + 3 < r.x || p.x - w / 2 - 3 > r.x + r.w || p.y + h / 2 + 3 < r.y || p.y - h / 2 - 3 > r.y + r.h);
+    const point = route.points.find(fits);
+    if (!point) allExplicit = false;
+    const chosen = point ?? route.points[0];
+    reserved.push({ x: chosen.x - w / 2, y: chosen.y - h / 2, w,h });
+    labels.push({ ...chosen, w,h,lines });
+  }
+  return { width, height, positions, routes, labels, nodeWidth, nodeHeight, allExplicit };
+}
+
+function readableLayout(nodes: string[], edges: GraphEdge[], available: number) {
+  let layout = graphLayout(nodes, edges, available);
+  for (let attempt = 1; !layout.allExplicit && attempt <= 4; attempt++) {
+    layout = graphLayout(nodes, edges, available, attempt);
+  }
+  return layout;
 }
 
 // Do not infer causation from taxonomy, examples, generic arrows or order.
@@ -195,19 +223,18 @@ export function RelationshipGraph({ nodes, edges, evidence, interpretation = fal
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const { width, height, positions, routes, labels, nodeWidth, nodeHeight, allExplicit } = graphLayout(nodes, edges, available);
+  const { width, height, positions, routes, labels, nodeWidth, nodeHeight, allExplicit } = readableLayout(nodes, edges, available);
   const overflow = available > 0 && width > available;
   const relations = <ol className="inline-visual-graph-relations" role="list" aria-label={interpretation ? "解读关系说明" : "关系说明"}>
     {edges.map((edge, index) => <li key={index}>
-      <span className="inline-visual-graph-number" aria-hidden="true">{index + 1}</span>
       <div className="inline-visual-graph-relation"><div><strong>{edge.source}</strong><span className="inline-visual-graph-label"> {edge.label} → </span><strong>{edge.target}</strong></div>
-        <details><summary>{interpretation ? "查看该关系的材料原句" : "原句依据"}</summary><div>{edge.evidence}</div></details>
+        <details><summary>{interpretation ? "原文依据" : "原句依据"}</summary><div>{edge.evidence}</div></details>
       </div>
     </li>)}
   </ol>;
   return (
     <div className="inline-visual-graph">
-      {interpretation && <div className="inline-visual-interpretation-notice">基于材料的关系解读，节点与关系为概括，并非材料原话。每条关系下方可查看相应原句。</div>}
+      {interpretation && <div className="inline-visual-interpretation-notice">关系概括，非材料原话。</div>}
       {!!candidates.length && <div className="graph-trace-controls">
         <button type="button" className="graph-trace-toggle" aria-expanded={tracing} onClick={() => { setActive(!tracing); setHop(0); }}>
           {tracing ? "返回完整关系图" : "跟随影响"}
@@ -233,7 +260,7 @@ export function RelationshipGraph({ nodes, edges, evidence, interpretation = fal
             const { x, y } = positions.get(name)!;
             return <g key={name} data-graph-node={name} data-trace-state={nodeState(name)} className="inline-visual-node inline-visual-graph-node"><rect x={x} y={y} width={nodeWidth} height={nodeHeight} rx={8} /><foreignObject x={x + 8} y={y + 5} width={nodeWidth - 16} height={nodeHeight - 10}><div className="inline-visual-node-label">{name}</div></foreignObject></g>;
           })}
-          {labels.map(({ x, y, w, text }, i) => <g key={i} className="inline-visual-graph-key" transform={`translate(${x},${y})`}><rect x={-w / 2} y={-11} width={w} height={22} rx={11}/><text textAnchor="middle" dominantBaseline="central">{text}</text></g>)}
+          {labels.map(({ x, y, w, h, lines }, i) => <g key={i} className="inline-visual-graph-key" data-graph-label={i} aria-hidden="true" transform={`translate(${x},${y})`}><rect x={-w / 2} y={-h / 2} width={w} height={h} rx={6}/><text textAnchor="middle" dominantBaseline="central">{lines.map((line,j) => <tspan key={j} x={0} y={(j - (lines.length - 1)/2) * 17}>{line}</tspan>)}</text></g>)}
         </svg>
       </div>
       {tracing && <div className="graph-trace-summary" aria-live="polite">
@@ -242,8 +269,8 @@ export function RelationshipGraph({ nodes, edges, evidence, interpretation = fal
             {current > 0 && <ul>{currentRelations.map((edge, index) => <li key={index}>{edge.source} · {edge.label} → {edge.target}</li>)}</ul>}
             <small>按因果连接层数展开，并非真实时间或变化量；其他关系保留在图中。</small>
           </div>}
-      {interpretation ? relations : allExplicit ? <details className="inline-visual-graph-disclosure inline-visual-evidence">
-        <summary>查看关系说明与原句依据</summary>
+      {allExplicit ? <details className="inline-visual-graph-disclosure inline-visual-evidence">
+        <summary>查看原文依据</summary>
         {relations}
         {evidence && <div className="inline-visual-graph-source"><strong>图所依据的材料原句</strong><div>{evidence}</div></div>}
       </details> : <>
