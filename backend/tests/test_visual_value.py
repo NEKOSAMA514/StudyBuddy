@@ -86,3 +86,40 @@ def test_prompt_discourages_numeric_replica_even_in_other_kinds():
     system = visual_messages({"finished_markdown": TABLE, "sources": [TABLE]})[0]["content"]
     assert "focus" in system
     assert "compare、graph" in system
+
+
+def test_long_display_text_requests_correction_without_invalidating_legacy_note():
+    anchor = "The report describes the combined effect of the two conditions."
+    quote = "作者指出如果天气变差，路面湿滑可能增加风险。"
+    long_node = "天气变差时路面湿滑并且作者提醒驾驶风险可能增加"
+    figure = {"kind": "interpretation", "question": "影响风险的因素？", "anchor": anchor,
+              "nodes": [long_node, "风险"], "edges": [
+                  {"source": long_node, "target": "风险", "label": "可能增加", "evidence": quote}]}
+    assert checked_visuals([figure], anchor, [quote]) == [figure]
+    assert _candidate_result([figure], anchor, [quote]) == ([], True)
+    short = {**figure, "nodes": ["路面湿滑", "风险"], "edges": [
+        {"source": "路面湿滑", "target": "风险", "label": "作者认为可能增加", "evidence": quote}]}
+    assert _candidate_result([short], anchor, [quote]) == ([short], False)
+
+
+@pytest.mark.parametrize("source,label,corrected", [
+    ("频繁切换任务可能降低专注力。", "降低", "可能降低"),
+    ("样本不足时结果不一定可靠。", "可靠", "不一定可靠"),
+    ("Rising demand might increase the price.", "increase", "might increase"),
+])
+def test_exact_literal_omission_of_qualifier_requests_correction(source, label, corrected):
+    figure = {"kind": "interpretation", "question": "What is the relationship?", "anchor": source,
+              "nodes": ["Condition", "Outcome"], "edges": [
+                  {"source": "Condition", "target": "Outcome", "label": label, "evidence": source}]}
+    assert checked_visuals([figure], source, [source]) == [figure]
+    assert _candidate_result([figure], source, [source]) == ([], True)
+    figure["edges"][0]["label"] = corrected
+    assert _candidate_result([figure], source, [source]) == ([figure], False)
+
+
+def test_display_budget_does_not_limit_full_evidence_or_hide_conditions():
+    source = "The author's contextual explanation: " * 3 + "A might increase B."
+    figure = {"kind": "interpretation", "question": "What may change?", "anchor": source,
+              "nodes": ["A", "B"], "edges": [
+                  {"source": "A", "target": "B", "label": "might increase", "evidence": source}]}
+    assert _candidate_result([figure], source, [source]) == ([figure], False)
