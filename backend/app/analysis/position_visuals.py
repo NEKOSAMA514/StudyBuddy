@@ -2,6 +2,84 @@
 import re
 
 
+def position_reference_repair(row):
+    """Use the unique *literal* directional reference, not an inferred synonym.
+
+    This is a candidate repair only. The ordinary structural/evidence gates
+    and independent factual review must still verify the complete figure.
+    We never merge different names into one reference or retitle a claim about
+    the old reference as if they were proven aliases.
+    """
+    if not isinstance(row, dict) or row.get("kind") != "position" or not isinstance(row.get("items"),list):
+        return None
+    endings = {"above":r"(?:正)?(?:上方|上面)", "below":r"(?:正)?(?:下方|下面)",
+               "left":r"(?:正)?(?:左侧|左边|左方)", "right":r"(?:正)?(?:右侧|右边|右方)"}
+    references = set()
+    for item in row["items"]:
+        if not isinstance(item,dict):
+            return None
+        direction = item.get("position")
+        if direction not in endings:
+            continue
+        label, quote = item.get("label"), item.get("evidence")
+        if not isinstance(label,str) or not label or not isinstance(quote,str):
+            return None
+        # Only recover an explicitly named referent in the very clause naming
+        # this item: no adjective expansion, inference, or adjacent sentence.
+        pattern = re.escape(label) + r"\s*(?:在|位于|处于)\s*([\u4e00-\u9fffA-Za-z0-9_]{1,20}?)(?:的)?" + endings[direction] + r"(?=[，。；、,.;\s]|$)"
+        found = set(re.findall(pattern,quote))
+        if len(found) != 1:
+            return None
+        original = next(iter(found))
+        if re.search(r"和|或者|或是|以及|与|及其|同时|并", original):
+            return None
+        if re.search(r"不对|错误|并非|不是|不在|\b(?:not|wrong|incorrect|never)\b",quote,re.I):
+            return None
+        references.add(original)
+    if len(references)!=1:
+        return None
+    actual=next(iter(references))
+    if actual == row.get("reference") or actual == row.get("observer") or any(i.get("label")==actual for i in row["items"]):
+        return None
+    return {**row,"reference":actual,"question":"它们相对参照的位置与形状有何不同？"}
+
+
+def position_result_labels(row):
+    """Restore explicit conditional results as the label of each spatial case.
+
+    Do not turn a paraphrase into a fact. Only copy the result clause of a
+    single quoted if-then case, whose spatial condition is already depicted.
+    Preserve qualifiers (e.g. 'not necessarily') and reject ambiguous clauses.
+    The normal evidence and independent review checks still run afterwards.
+    """
+    if not isinstance(row, dict) or row.get("kind") != "position" or not isinstance(row.get("items"),list):
+        return None
+    items=[]
+    changed=False
+    for item in row["items"]:
+        if not isinstance(item,dict):
+            return None
+        label, quote = item.get("label"), item.get("evidence")
+        if not isinstance(label,str) or not isinstance(quote,str):
+            return None
+        if label in quote:
+            items.append(item)
+            continue
+        if item.get("shape") != "cluster" or item.get("position") not in {"near","away"}:
+            return None
+        match = re.fullmatch(r"(?:若|如果|当)([^；。！？\n]+?)[，,]\s*(?:则|说明|表明|意味着)([^；。！？\n]{1,40})[；。！？]?",quote.strip())
+        if not match or re.search(r"若|如果|则|说明|表明|意味着|但是|例如",match[2]):
+            return None
+        result=match[2].strip()
+        if not result or result==row.get("reference"):
+            return None
+        items.append({**item,"label":result})
+        changed=True
+    if not changed or len({i['label'] for i in items})!=len(items):
+        return None
+    return {**row,"items":items,"question":"两种相对位置分别说明什么？"}
+
+
 def position_question_plan(plan, markdown, placements):
     """Reroute an existing spatial question, never invent a diagram opportunity."""
     if plan["kind"] not in {"graph", "interpretation", "compare", "position"}:

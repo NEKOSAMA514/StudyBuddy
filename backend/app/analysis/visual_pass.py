@@ -13,6 +13,7 @@ from .activity import emit
 from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, note_evidence_passages, evidence_segments, exact_note_evidence
 from .markdown import heading_parser
 from .matrix_visuals import matrix_note_candidate
+from .position_visuals import position_reference_repair, position_result_labels
 from .visual_affordance import choose_affordance
 from .schemas import EditorialDecision, VisualReview, VisualReviews
 from .visual_rendering import reader_rendering
@@ -142,6 +143,8 @@ DISCOVERY_GUIDANCE += "\n当问题涉及一个有明确行列数的矩形阵列�
 VISUAL_GUIDANCE += "\n" + MATRIX_GUIDANCE
 POSITION_GUIDANCE = '''- kind:"position", reference:"原文明示共同参照", observer:"远近比较的另一参照"|null, items:[{label,position,shape,evidence},...]。比较同一个参照下两个或多项真实空间关系。position 只能 above/below/left/right（在 reference 的相应方位），near/away（接近/偏离 reference），nearer/farther（相对于 reference 更接近或更远离 observer）。不涉及后一种关系时 observer:null。shape 只能 horizontal（横向伸长）、vertical（竖向伸长）、cluster（原文明确密集或集中区域）、unspecified（未明确形态）。每项 label 与 position、shape 必须同一段原句支持，不能将错误示例或否定作为真实位置；cluster 不画点、不填样本个数；其他只画形态符号，不画轨迹或虚构角度/距离/物理比例。2–4项，至少两种不同 position，图级 evidence 包含共同参照及每项原句，支持 note_ref 多段独立引文。'''
 DISCOVERY_GUIDANCE += "\n若正文区分相对于同一参照的空间位置，且位置或真实形状对照才可直观看到关键区别（如方位、接近/偏离、横竖形状），优先 position，而非文字关系箭头。不将抽象比喻、因果关联、普通分类当空间位置；原文明确采用空间譬喻解释机制时可画示意而非假数据。"
+POSITION_GUIDANCE += " position 的 reference 必须逐字取自各项实际方位关系的共同参照名，不用标题中的概念别名或同义概括；如每项参照不同、无法唯一确定，省图。问题只问图中实际画出的相对位置和形状。"
+POSITION_GUIDANCE += " 若空间示意的两项对应原文若…则/说明…的结果，label 直接逐字摘录各自简短结果原句，保留条件和不一定等限定；不要拼成‘方位：结论’或改写为新别名。"
 VISUAL_GUIDANCE += "\n" + POSITION_GUIDANCE
 INTERPRETATION_REVIEW_GUIDANCE += "\nposition 每个 checks[].id 核实共同参照、真实方位或远近关系，以及原文明示形态；不能以实际比例或投影来解读示意图。核实是否都共享 reference，observer 仅表示另一远近参照，不暗示光路或轨迹。集中区域为轮廓符号而不是实测点数。每项都必须支持，不能用教材错误反例当真实位置。"
 INTERPRETATION_REVIEW_GUIDANCE += "\nmatrix 的输入矩形、操作及对应输出形状分别有 checks[].id，reviews 必须逐一核实原文明确提供同一个输入的有序行列数、每项操作的维度语义与作用域，不能仅依据名称。图实际画出输入和输出的矩形格子，逐元素保持格子，跨列汇总的每个结果与输入同一行对齐，跨行汇总的每个结果与输入同一列对齐；较大的维数以首尾格子和省略号标记，未填数值。若这种几何对应关系减少读者自己想象或计算的工作，可以判 diagram_clearer；它不是两句文字节点。"
@@ -807,6 +810,13 @@ def _candidate_result(raw, markdown, sources, note_passages=None, note_refs=None
         candidate = dict(item)
         focus = candidate.pop("focus", None) if candidate.get("kind") == "bars" else None
         direct = checked_visuals([candidate], markdown, sources, note_passages=passages)
+        if not direct and candidate.get("kind") == "position":
+            # Recover the literal directional reference only when all explicit
+            # named direction clauses agree. Recheck every item and quote;
+            # the independent reviewer then assesses the shared referent too.
+            repaired = position_reference_repair(candidate) or position_result_labels(candidate)
+            if repaired is not None:
+                direct = checked_visuals([repaired], markdown, sources, note_passages=passages)
         if direct:
             for figure in direct:
                 if not _compact_display(figure) or _dropped_literal_qualifier(figure):

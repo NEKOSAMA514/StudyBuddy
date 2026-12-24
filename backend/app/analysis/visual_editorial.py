@@ -28,7 +28,7 @@ def visible_marks(card):
                 result.add(row["label"])
                 position = row["position"]
                 ref = card.get("observer") if position in {"nearer", "farther"} else card["reference"]
-                result.add(labels[position] + ref)
+                result.add("在" + ref + labels[position][1:] if position in {"above", "below", "left", "right"} else labels[position] + ref)
             return result
         if card.get("kind") == "matrix":
             rows, columns = card["rows"], card["columns"]

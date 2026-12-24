@@ -65,3 +65,36 @@ def test_reroute_existing_spatial_question_only_not_an_abstract_question():
     assert choose_affordance(non_spatial,md,{})==non_spatial
     equally_worded=ANCHOR+'\n\n形状是概念分类；位置是定义。'
     assert choose_affordance(original,equally_worded,{})==original
+
+
+def test_generation_repairs_unique_literal_reference_without_asserting_alias():
+    f=figure()
+    f.update(reference='旧概念名',question='两像相对旧概念名的位置？')
+    assert not checked_visuals([f],ANCHOR,SOURCES)
+    accepted=_checked_candidates([f],ANCHOR,SOURCES)
+    assert len(accepted)==1 and accepted[0]['reference']=='标杆'
+    assert '旧概念名' not in accepted[0]['question']
+    assert accepted[0]['items']==f['items']
+
+
+def test_generation_never_merges_multiple_directional_reference_names():
+    f=figure()
+    q='丙像在另一标杆正下方。'
+    f['evidence'].append(q)
+    f['items'].append({'label':'丙像','position':'below','shape':'unspecified','evidence':q})
+    f['reference']='旧概念名'
+    assert not _checked_candidates([f],ANCHOR,[*SOURCES,q])
+
+
+def test_generation_restores_exact_conditional_result_labels_not_paraphrases():
+    quotes=['若甲群很密集但整体偏离中心，说明稳定性很好而准确性不一定好；','若乙群集中在中心附近，则准确性高，同时稳定性也高。']
+    f={**figure(),'reference':'中心','observer':None,'evidence':quotes,
+       'items':[{'label':'偏离：准确不一定','position':'away','shape':'cluster','evidence':quotes[0]},
+                {'label':'集中：稳定准确','position':'near','shape':'cluster','evidence':quotes[1]}]}
+    assert not checked_visuals([f],ANCHOR,quotes)
+    accepted=_checked_candidates([f],ANCHOR,quotes)
+    assert [i['label'] for i in accepted[0]['items']]==['稳定性很好而准确性不一定好','准确性高，同时稳定性也高']
+    bad=deepcopy(f)
+    bad['items'][0]['evidence']='若甲群很密集但整体偏离中心，说明稳定性很好；若另一群，也说明准确性好。'
+    bad['evidence']=[bad['items'][0]['evidence'],quotes[1]]
+    assert not _checked_candidates([bad],ANCHOR,bad['evidence'])

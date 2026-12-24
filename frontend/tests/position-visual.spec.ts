@@ -4,6 +4,8 @@ import type { PositionSpec } from "../src/notes/RelativePosition";
 
 const base:PositionSpec={kind:"position",question:"这些形状的位置有何区别？",anchor:"These are qualitative positions around a common reference.",reference:"标杆",observer:"观察者",evidence:["甲像更靠近观察者，并横向伸长。","乙像在标杆上方，并竖向伸长。"],items:[{label:"甲像",position:"nearer",shape:"horizontal",evidence:"甲像更靠近观察者，并横向伸长。"},{label:"乙像",position:"above",shape:"vertical",evidence:"乙像在标杆上方，并竖向伸长。"}]};
 
+test.afterEach(async({page})=>{await page.unrouteAll({behavior:'wait'});});
+
 test("relative location and cluster regions are independently drawn without fictitious measurements",async({page,request})=>{
   expect((await (await request.get('/__test__/identity')).json()).fake_services_used).toBe(true);
   expect((await request.put('/api/v1/settings/model',{data:{token:'test-only',stream:false}})).ok()).toBe(true);
@@ -15,14 +17,19 @@ test("relative location and cluster regions are independently drawn without fict
   await dialog.getByRole('button',{name:'生成笔记',exact:true}).click();
   await expect(page.locator('#document-notes .note-markdown').first()).toBeVisible({timeout:25000});
   let replay=base;
+  let snapshot:Promise<any>|undefined;
   await page.route(/\/api\/v1\/document-analyses\/[^/?]+$/,async route=>{
-    const response=await route.fetch({maxRetries:2}); const result=await response.json();
+    // Cache immutable JSON, not an APIResponse that can be disposed when
+    // polling or a reload overlaps the browser context teardown.
+    snapshot ??= route.fetch({maxRetries:2}).then(response=>response.json());
+    const result=structuredClone(await snapshot);
     result.chapters[0].markdown=replay.anchor;result.chapters[0].visuals=[replay];
-    await route.fulfill({response,json:result});
+    await route.fulfill({json:result});
   });
   await page.reload();
   const f=page.locator('figure[data-visual-kind="position"]');
   await expect(f).toBeVisible();
+  await expect(f).toContainText('在标杆上方');
   const near=f.locator('svg[data-position="nearer"] .position-shape');
   const above=f.locator('svg[data-position="above"] .position-shape');
   expect(await near.evaluate(el=>el.getAttribute('y1')===el.getAttribute('y2'))).toBe(true);

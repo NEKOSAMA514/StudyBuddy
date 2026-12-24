@@ -11,6 +11,10 @@ export function isPositionSpec(value:PositionSpec):boolean {
 }
 
 const labels = {above:"在上方",below:"在下方",left:"在左侧",right:"在右侧",nearer:"更靠近",farther:"更远离",near:"接近",away:"偏离"};
+function positionLabel(position:Item["position"],reference:string) {
+  if (["above","below","left","right"].includes(position)) return `在${reference}${labels[position].slice(1)}`;
+  return labels[position]+reference;
+}
 
 function Mark({shape,x,y}:{shape:Item["shape"];x:number;y:number}) {
   if (shape === "cluster") return <ellipse className="position-cluster" cx={x} cy={y} rx={15} ry={12}/>;
@@ -25,7 +29,7 @@ function Drawing({item,reference,observer}:{item:Item;reference:string;observer?
   const coordinates:Record<Item["position"],[number,number]> = {above:[80,21],below:[80,87],left:[35,54],right:[125,54],near:[80,54],away:[125,54],nearer:[126,54],farther:[38,54]};
   const [x,y] = coordinates[item.position];
   const referenceLabel = proximity ? observer : reference;
-  return <svg className="position-drawing" viewBox="0 0 200 110" width="200" height="110" role="img" aria-label={`${item.label} ${labels[item.position]} ${referenceLabel}；${reference} 为共用参照`} data-position={item.position}>
+  return <svg className="position-drawing" viewBox="0 0 200 110" width="200" height="110" role="img" aria-label={`${item.label} ${positionLabel(item.position,referenceLabel ?? reference)}；${reference} 为共用参照`} data-position={item.position}>
     {item.position === "near" || item.position === "away" ? <>
       <circle className="position-zone" cx={refX} cy={refY} r="27"/>
       <circle className="position-zone" cx={refX} cy={refY} r="12"/>
@@ -45,7 +49,7 @@ export function RelativePosition({visual}:{visual:PositionSpec}) {
     <div className="position-panels">{visual.items.map(item=> <div className="position-panel" key={item.label}>
       <strong>{item.label}</strong>
       <Drawing item={item} reference={visual.reference} observer={visual.observer}/>
-      <span>{labels[item.position]}{["nearer","farther"].includes(item.position) ? visual.observer : visual.reference}</span>
+      <span>{positionLabel(item.position,["nearer","farther"].includes(item.position) ? visual.observer ?? visual.reference : visual.reference)}</span>
     </div>)}</div>
     <div className="position-footnote">同一参照；仅示意相对位置{visual.items.some(i=>i.shape==="cluster") ? "与集中范围（不是测量点）" : "与原文明示形状"}，不表示距离或共同投影。</div>
   </div>;
