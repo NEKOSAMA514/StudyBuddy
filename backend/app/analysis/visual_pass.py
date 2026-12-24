@@ -18,6 +18,7 @@ from .visual_affordance import choose_affordance
 from .schemas import EditorialDecision, VisualReview, VisualReviews
 from .visual_rendering import reader_rendering
 from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks, review_mark_refs, review_prose_refs
+from .position_presentation import replacement_source
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
 
 log = logging.getLogger("studybuddy")
@@ -808,6 +809,9 @@ def _candidate_result(raw, markdown, sources, note_passages=None, note_refs=None
     accepted = []
     for item in candidates[:2]:
         candidate = dict(item)
+        if "presentation" in candidate:
+            invalid = True  # Only the independent review may authorize an in-place alternative.
+            continue
         focus = candidate.pop("focus", None) if candidate.get("kind") == "bars" else None
         direct = checked_visuals([candidate], markdown, sources, note_passages=passages)
         if not direct and candidate.get("kind") == "position":
@@ -877,7 +881,7 @@ async def _review_reading_value(figures, job, model, rejected=None):
     A valid rendering is not evidence of reading value. Review the chapter's
     candidates together; rejection or unavailability never invalidates prose.
     """
-    candidates, contexts_by_id, rendering = {}, {}, {}
+    candidates, contexts_by_id, rendering, replacements = {}, {}, {}, {}
     for i, figure in enumerate(figures):
         kind, fid = figure["kind"], f"F{i+1}"
         card = {"id": fid, "kind": kind, "question": figure["question"], "anchor": figure["anchor"]}
@@ -996,6 +1000,9 @@ async def _review_reading_value(figures, job, model, rejected=None):
         candidates[fid] = card
         rendering[fid] = {**reader_rendering(figure), "visible_marks": sorted(visible_marks(card)),
                           "mark_refs": review_mark_refs(card)}
+        source = replacement_source(figure, job.markdown)
+        if source and replacement_source(figure, job.chapter.get("markdown", job.markdown)) == source:
+            replacements[fid] = source
     if not candidates:
         return []
     def required_checks(card):
@@ -1004,6 +1011,8 @@ async def _review_reading_value(figures, job, model, rejected=None):
     payload = {"chapter_id": job.chapter["chapter_id"], "reader_prose": job.markdown,
                "figures": list(candidates.values()), "contexts": {k: v for v, k in contexts_by_id.items()},
                "rendering": rendering, "required_fact_ids": required_fact_ids}
+    if replacements:
+        payload["replacement_candidates"] = replacements
     prose_passages = note_evidence_passages(job.markdown)
     refs = review_prose_refs(prose_passages)
     indexed = {**payload, "prose_refs": refs}
@@ -1031,6 +1040,8 @@ async def _review_reading_value(figures, job, model, rejected=None):
                 verified = [VisualReview.model_validate(r).model_dump() for r in checks]
                 decision["verdict"] = derive_editorial(decision, card, job.markdown, prose_passages,
                                                         refs, rendering[fid]["mark_refs"])
+                if decision["comparison"].get("replacement_covers") is True and fid not in replacements:
+                    raise ValueError("replacement_not_offered: only server-proven original sentence ranges may receive replacement coverage.")
                 accepted.append(decision)
                 facts.extend(verified)
             except ValueError as exc:
@@ -1061,7 +1072,32 @@ async def _review_reading_value(figures, job, model, rejected=None):
                 # Redraw only a useful question with a partial factual defect.
                 rejected.extend({k: e[k] for k in ("source", "label", "target", "evidence", "evidence_source") if k in e}
                                 for e in checks if e["id"] not in supported)
-        return [v for i, v in enumerate(figures) if f"F{i+1}" in approved]
+        # Equal-cost, complete position figures may instead act as a reversible
+        # presentation of a fully covered original sentence. They are not
+        # credited as useful appended figures or allowed to hide other prose.
+        occupied = [candidates[fid]["anchor"] for fid in approved]
+        in_place = {}
+        for decision in result["editorial"]:
+            fid, comparison = decision["id"], decision["comparison"]
+            source = replacements.get(fid)
+            if (not source or fid in approved or decision["verdict"] != "text_clearer"
+                    or comparison.get("replacement_covers") is not True or not comparison["complete"]
+                    or comparison["extra_effort"] or comparison["misleading"]
+                    or comparison["prose_actions"] != ["read"] or comparison["diagram_actions"] != ["read"]
+                    or comparison["encoding"] not in {"position", "shape"} or len(comparison["diagram_marks"]) < 2
+                    or any(row["label"] not in comparison["diagram_marks"] or not any(row["evidence"] in quote for quote in comparison["prose_quotes"])
+                           for row in candidates[fid]["checks"])
+                    or not required_fact_ids[fid] or not all(key in supported for key in required_fact_ids[fid])):
+                continue
+            start = job.markdown.index(source)
+            if any(max(start, job.markdown.index(anchor)) < min(start+len(source), job.markdown.index(anchor)+len(anchor))
+                   for anchor in occupied):
+                continue
+            in_place[fid] = {"mode": "replace", "source": source}
+            occupied.append(source)
+        return [v if f"F{i+1}" in approved else {**v, "anchor": in_place[f"F{i+1}"]["source"],
+                "presentation": in_place[f"F{i+1}"]} for i, v in enumerate(figures)
+                if f"F{i+1}" in approved or f"F{i+1}" in in_place]
     except (DocumentStopped, TaskPaused, TaskInterrupted):
         raise
     except Exception as exc:

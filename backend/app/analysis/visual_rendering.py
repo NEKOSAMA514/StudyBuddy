@@ -51,9 +51,13 @@ def _compare_rendering(figure):
 def reader_rendering(figure):
     kind = figure["kind"]
     if kind == "position":
-        return {"layout": "同一参照的并列小图；窄屏堆叠。方位图中线段或位置符号位于参照相应侧；远近图独立标出参照和另一观察者方向，仅比较相对顺序；近/偏离图在同一中心的近区和偏离区显示集中轮廓，不画单点。横线/竖线是原文明示的形态方向。没有比例、距离、共同投影或实体运动路径。",
+        shapes = {"horizontal":"水平线段", "vertical":"竖直线段", "cluster":"椭圆区域轮廓", "unspecified":"小圆形标记"}
+        placements = {"above":"共同标点上方", "below":"共同标点下方", "left":"共同标点左侧", "right":"共同标点右侧",
+                      "nearer":"观察者箭头较近侧", "farther":"观察者箭头较远侧", "near":"共同中心的近区", "away":"偏离共同中心的区域"}
+        return {"layout": "同一参照的紧凑并列小图，参照和观察者名各只显示一次，每个小图显示对象名。方位由线段或位置符号位于参照相应侧表达；远近图用观察者方向箭头比较相对顺序；近/偏离图在同一中心的近区和偏离区显示集中轮廓，不画单点。横线/竖线是原文明示的形态方向。对象位置和形态只靠实际几何标记表达，不重复写方位句。没有比例、距离、共同投影或实体运动路径。",
                 "reference": figure["reference"], "observer": figure.get("observer"),
-                "locations": [{k: item[k] for k in ("label", "position", "shape")} for item in figure["items"]]}
+                "painted_primitives": [{"printed_item_label": item["label"], "placement": placements[item["position"]],
+                                        "shape": shapes[item["shape"]]} for item in figure["items"]]}
     if kind == "steps":
         return _step_rendering(figure)
     if kind == "compare":

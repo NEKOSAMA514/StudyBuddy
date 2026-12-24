@@ -46,6 +46,7 @@ class ReadingComparison(Record):
     complete: bool = Field(strict=True)
     extra_effort: bool = Field(strict=True)
     misleading: bool = Field(strict=True)
+    replacement_covers: bool | None = Field(default=None, strict=True)
 
 
 class EditorialDecision(Record):

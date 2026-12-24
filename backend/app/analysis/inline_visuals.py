@@ -9,6 +9,7 @@ from .markdown import heading_parser, text_parser
 from .scene_visuals import grounded_scene, usable_scene
 from .matrix_visuals import matrix_grounded
 from .position_visuals import grounded_position
+from .position_presentation import replacement_source
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Index = Annotated[int, Field(ge=0, le=3, strict=True)]
@@ -152,11 +153,17 @@ class _RelativeItem(_Data):
     evidence: str = Field(min_length=6, max_length=300)
 
 
+class _ReplacementPresentation(_Data):
+    mode: Literal["replace"]
+    source: str = Field(min_length=6, max_length=180)
+
+
 class _RelativePosition(_Figure):
     kind: Literal["position"]
     reference: Short
     observer: Short | None = None
     items: list[_RelativeItem] = Field(min_length=2, max_length=4)
+    presentation: _ReplacementPresentation | None = None
 
 
 _SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation | _Trajectory | _Matrix | _RelativePosition, Field(discriminator="kind")])
@@ -733,6 +740,9 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
                      verbatim(spec.evidence, sources) if isinstance(spec.evidence, str) else None)
         if quote is not None and _grounded_payload(spec, quote):
             value = {**spec.model_dump(exclude_defaults=True), "evidence": quote}
+            if isinstance(spec, _RelativePosition) and spec.presentation is not None:
+                if spec.presentation.source != spec.anchor or replacement_source(value, markdown) != spec.anchor:
+                    continue  # malformed/stale replacement must not become a duplicate appendix
             if isinstance(spec, _Graph):
                 grounded = _grounded_graph(spec, quote, verbatim)
                 if grounded is None:

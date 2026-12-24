@@ -78,7 +78,7 @@ def test_position_marks_match_reference_labels_and_not_internal_geometry():
     card = {"kind":"position", "reference":"共同基准", "observer":"观察者", "checks":[
         {"label":"甲", "position":"nearer", "shape":"horizontal", "evidence":"不显示的引文"},
         {"label":"乙", "position":"above", "shape":"vertical"}]}
-    assert visible_marks(card) == {"共同基准", "观察者", "甲", "乙", "更靠近观察者", "在共同基准上方"}
+    assert visible_marks(card) == {"共同基准", "观察者", "甲", "乙"}
     direct = decision(prose_actions=["read"], diagram_marks=["甲","乙"], encoding="position")
     assert derive_editorial(direct, card, BODY) == "text_clearer"
     rebuilt = decision(prose_actions=["read", "simulate"], diagram_marks=["甲","乙"], encoding="position")
