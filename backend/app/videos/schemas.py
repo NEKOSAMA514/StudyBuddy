@@ -6,7 +6,7 @@ from pydantic import Field, field_validator
 from .prompts import VIDEO_STYLES
 from ..errors import AppError
 from ..analysis.schemas import Record, Extracted, ChapterBatch, Overview, QuoteRepairs
-from ..analysis.schemas import ConciseNote, VisualSuggestions
+from ..analysis.schemas import ConciseNote, VisualSuggestions, VisualReviews
 from .model_input import find_source_quote
 
 LEGACY_FORMAT_VERSION = 4
@@ -47,7 +47,7 @@ class ConciseArrangement(Record):
     omitted: list[str] = Field(default_factory=list)
 
 
-SCHEMAS = {"concise_arrange": ConciseArrangement, "outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote, "visuals": VisualSuggestions}
+SCHEMAS = {"concise_arrange": ConciseArrangement, "outline": Outline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote, "visuals": VisualSuggestions, "visuals_verify": VisualReviews}
 
 
 def validate_evidence_timestamps(ids, evidence, duration):

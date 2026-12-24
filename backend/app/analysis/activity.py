@@ -19,6 +19,7 @@ STATES = {"queued": "排队中", "preparing": "准备材料", "pacing": "等待�
 STAGES = {"checking": "检查材料", "transcribing": "读取字幕或识别讲解语音", "ocr": "提取画面文字",
           "planning": "规划章节", "summarizing": "生成章节正文", "finalizing": "整理概览与校验",
           "concise": "生成简洁导览", "segments": "按片段生成笔记", "visuals": "正文已生成，正在单独生成图解"}
+OPERATIONS["visuals_verify"] = "核对图解关系"
 TERMINAL = {"succeeded", "failed", "paused", "interrupted"}
 
 

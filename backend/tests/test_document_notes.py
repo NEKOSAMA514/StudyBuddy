@@ -139,7 +139,9 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
         operation = "outline" if "anchors" in payload else "chapters" if "chapters" in payload else "overview"
         assert json.loads(request.content)["max_tokens"] == tokens[operation]
     for request, payload in document_models.visual_calls:
-        assert set(payload) == {"chapter_id", "finished_markdown", "sources"}
+        assert set(payload) == {"chapter_id", "finished_markdown", "sources", "placements"}
+        assert 1 <= len(payload["placements"]) <= 8
+        assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
         assert json.loads(request.content)["max_tokens"] == tokens["overview"]
     with app.state.sessions() as session:
         config = session.get(DocumentTask, task_id).config
@@ -361,7 +363,11 @@ def test_document_model_never_calls_video_input_processing():
             if operation == "visuals":
                 payload = {"chapter_id":"C1", "finished_markdown":"A finished note.", "sources":["Original material."]}
             messages = model.messages(operation, payload)
-            assert messages[1]["content"].endswith("用户偏好")
+            if operation == "visuals_verify":
+                # Review is deliberately independent of generation preferences.
+                assert len(messages) == 2 and all("用户偏好" not in m["content"] for m in messages)
+            else:
+                assert messages[1]["content"].endswith("用户偏好")
             assert "video_summary" not in messages[0]["content"]
     assert DOCUMENT_PROMPT_VERSION != PROMPT_VERSION
 

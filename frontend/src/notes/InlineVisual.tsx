@@ -1,11 +1,15 @@
-import { useId, useState } from "react";
+import { useId } from "react";
+import { useVisualPlayback } from "./useVisualPlayback";
 import type { KeyboardEvent } from "react";
 import { RelationshipGraph, type GraphEdge } from "./RelationshipGraph";
 import "../styles/inline-visual.css";
+import { ScenePlayer, type SceneSpec } from "./ScenePlayer";
+import { SceneMathText } from "./SceneMathText";
 
 type VisualOperation = { source: number; ref: number; mode: "point" | "copy"; label: string };
 
 export type InlineVisualSpec =
+  | SceneSpec
   | {
       kind: "compare";
       anchor: string;
@@ -36,6 +40,14 @@ export type InlineVisualSpec =
       evidence?: string;
       unit: string;
       series: { label: string; value: number }[];
+    }
+  | {
+      kind: "interpretation";
+      anchor: string;
+      question: string;
+      nodes: string[];
+      edges: GraphEdge[];
+      evidence?: never;
     }
   | {
       kind: "graph";
@@ -150,7 +162,8 @@ function ArrowDiagram({
         {/* Draw highlighted edge last so the current operation is easy to follow. */}
         {[...edges].sort((a, b) => Number(a.source === active) - Number(b.source === active)).map((edge) => (
           <path
-            key={edge.source}
+            key={edge.source + "-" + edge.target}
+            pathLength={1}
             data-edge={`${edge.source}-${edge.target}`}
             className={edge.source === active ? "inline-visual-edge is-active" : "inline-visual-edge"}
             d={path(edge)}
@@ -216,7 +229,7 @@ function Comparison({ visual }: { visual: Extract<InlineVisualSpec, { kind: "com
 
 function StepPlayer({ visual }: { visual: StepsSpec }) {
   const count = Math.max(0, ...visual.tracks.map((track) => track.operations.length));
-  const [step, setStep] = useState(() => initialStep(visual, count));
+  const { index: step, playing, reduced, select: setStep, togglePlay } = useVisualPlayback(initialStep(visual, count), count);
   // Reserve the greatest routing space used by either track at any step, so
   // nodes stay in exactly the same locations while comparing the operations.
   const lanes = { top: 0, bottom: 0 };
@@ -243,6 +256,14 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
 
   return (
     <>
+      {!reduced && count > 0 && (
+        <div className="inline-visual-step-playback">
+          <button type="button" className="inline-visual-scene-play" onClick={togglePlay} aria-label={playing ? "暂停指针步骤" : "播放指针步骤"}>
+            <span aria-hidden="true">{playing ? "⏸" : "▶"}</span> {playing ? "暂停" : "播放"}
+          </button>
+          <span className="inline-visual-scene-progress">{step + 1} / {count + 1}</span>
+        </div>
+      )}
       <div className="inline-visual-controls" role="group" aria-label="选择共同演示步骤">
         {Array.from({ length: count + 1 }, (_, index) => (
           <button type="button" key={index} aria-pressed={step === index} onClick={() => setStep(index)} onKeyDown={(event) => handleKeys(event, index)}>
@@ -250,7 +271,7 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
           </button>
         ))}
       </div>
-      <div className="inline-visual-panels" aria-live="polite" aria-atomic="true">
+      <div className="inline-visual-panels" aria-live={playing ? "off" : "polite"} aria-atomic="true">
         {visual.tracks.map((track, index) => {
           const operation = step > 0 ? track.operations[step - 1] : undefined;
           const refs = states[index];
@@ -334,25 +355,29 @@ function Bars({ visual }: { visual: Extract<InlineVisualSpec, { kind: "bars" }> 
 }
 
 const visualLabels = {
+  scene: "动态图解",
   compare: "对照图解",
   steps: "逐步图解",
   flow: "流程图解",
   bars: "数值比较",
   graph: "关系图解",
+  interpretation: "解读关系图",
 } satisfies Record<InlineVisualSpec["kind"], string>;
 
 export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
   return (
-    <figure key={JSON.stringify(visual)} className="inline-visual" aria-label={visual.question}>
+    <figure key={JSON.stringify(visual)} className="inline-visual" data-visual-kind={visual.kind} aria-label={visual.question}>
       <figcaption className="inline-visual-caption">
         <div className="inline-visual-kicker">{visualLabels[visual.kind]}</div>
-        <div className="inline-visual-question">{visual.question}</div>
+        <div className="inline-visual-question">{visual.kind === "scene" ? <SceneMathText text={visual.question} /> : visual.question}</div>
       </figcaption>
       {visual.kind === "steps" ? <StepPlayer visual={visual} /> :
         visual.kind === "compare" ? <Comparison visual={visual} /> :
         visual.kind === "flow" ? <Flow visual={visual} /> :
-        visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} /> : <Bars visual={visual} />}
-      {visual.kind !== "graph" && visual.evidence && (
+        visual.kind === "scene" ? <ScenePlayer visual={visual} /> :
+        visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} /> :
+        visual.kind === "interpretation" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} interpretation /> : <Bars visual={visual} />}
+      {visual.kind !== "graph" && visual.kind !== "interpretation" && visual.evidence && (
         <details className="inline-visual-evidence">
           <summary>查看材料原句</summary>
           <div>{visual.evidence}</div>

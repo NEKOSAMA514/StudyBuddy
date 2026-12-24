@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import "./relationship-trace.css";
 
 export type GraphEdge = { source: string; target: string; label: string; evidence: string };
 
@@ -135,8 +136,55 @@ function graphLayout(nodes: string[], edges: GraphEdge[], available: number) {
   return { width, height, positions, routes, labels: [...labels, ...sharedLabels], nodeWidth, nodeHeight, allExplicit: labels.every(label => label.explicit) };
 }
 
-export function RelationshipGraph({ nodes, edges, evidence }: { nodes: string[]; edges: GraphEdge[]; evidence?: string }) {
+// Do not infer causation from taxonomy, examples, generic arrows or order.
+function isCausalEdge(edge: GraphEdge) {
+  return /^(?:(?:直接|间接|进一步|可能|会|可|从而|进而|因此|因而)*(?:导致|引起|造成|诱发|促进|促使|抑制|阻碍|影响|驱动|触发|加剧|缓解|决定)|(?:causes?|leads to|results in|triggers?|drives?|inhibits?|promotes?|affects?))$/i.test(edge.label.trim().replace(/[：:。]$/, ""))
+    && !!edge.evidence.trim();
+}
+
+// A causal hop counts connections, not elapsed time. Traverse each edge
+// once, preserving branching, convergence and feedback without looping.
+function influenceTrace(edges: GraphEdge[], start: string) {
+  const distance = new Map([[start, 0]]);
+  const queue = [start];
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const source = queue[cursor];
+    for (const edge of edges) {
+      if (edge.source !== source || !isCausalEdge(edge) || distance.has(edge.target)) continue;
+      distance.set(edge.target, distance.get(source)! + 1);
+      queue.push(edge.target);
+    }
+  }
+  const hops = new Map<number, number>();
+  edges.forEach((edge, index) => {
+    if (isCausalEdge(edge) && distance.has(edge.source)) hops.set(index, distance.get(edge.source)! + 1);
+  });
+  return { distance, hops, maxHop: Math.max(0, ...hops.values()) };
+}
+
+export function RelationshipGraph({ nodes, edges, evidence, interpretation = false }: { nodes: string[]; edges: GraphEdge[]; evidence?: string; interpretation?: boolean }) {
   const marker = useId() + "-graph-arrow";
+  const activeMarker = marker + "-active";
+  const candidates = interpretation ? [] : nodes.filter(name => edges.some(edge => edge.source === name && isCausalEdge(edge)));
+  const defaultOrigin = candidates.find(name => !edges.some(edge => edge.target === name && isCausalEdge(edge))) ?? candidates[0] ?? "";
+  const [selectedOrigin, setSelectedOrigin] = useState(defaultOrigin);
+  const origin = candidates.includes(selectedOrigin) ? selectedOrigin : defaultOrigin;
+  const [active, setActive] = useState(false);
+  const [hop, setHop] = useState(0);
+  const trace = influenceTrace(edges, origin);
+  const tracing = active && !!origin;
+  const current = Math.min(hop, trace.maxHop);
+  const currentRelations = edges.filter((_, index) => trace.hops.get(index) === current);
+  const newTargets = nodes.filter(name => trace.distance.get(name) === current);
+  const edgeState = (index: number) => {
+    const level = trace.hops.get(index);
+    return !tracing || level === undefined || level > current ? undefined : level === current ? "current" : "reached";
+  };
+  const nodeState = (name: string) => {
+    const level = trace.distance.get(name);
+    return !tracing || level === undefined || level > current ? undefined :
+      level === 0 ? "origin" : level === current ? "current" : "reached";
+  };
   const drawing = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(0);
   useLayoutEffect(() => {
@@ -149,29 +197,52 @@ export function RelationshipGraph({ nodes, edges, evidence }: { nodes: string[];
   }, []);
   const { width, height, positions, routes, labels, nodeWidth, nodeHeight, allExplicit } = graphLayout(nodes, edges, available);
   const overflow = available > 0 && width > available;
-  const relations = <ol className="inline-visual-graph-relations" role="list" aria-label="关系说明">
+  const relations = <ol className="inline-visual-graph-relations" role="list" aria-label={interpretation ? "解读关系说明" : "关系说明"}>
     {edges.map((edge, index) => <li key={index}>
       <span className="inline-visual-graph-number" aria-hidden="true">{index + 1}</span>
       <div className="inline-visual-graph-relation"><div><strong>{edge.source}</strong><span className="inline-visual-graph-label"> {edge.label} → </span><strong>{edge.target}</strong></div>
-        <details><summary>原句依据</summary><div>{edge.evidence}</div></details>
+        <details><summary>{interpretation ? "查看该关系的材料原句" : "原句依据"}</summary><div>{edge.evidence}</div></details>
       </div>
     </li>)}
   </ol>;
   return (
     <div className="inline-visual-graph">
+      {interpretation && <div className="inline-visual-interpretation-notice">基于材料的关系解读，节点与关系为概括，并非材料原话。每条关系下方可查看相应原句。</div>}
+      {!!candidates.length && <div className="graph-trace-controls">
+        <button type="button" className="graph-trace-toggle" aria-expanded={tracing} onClick={() => { setActive(!tracing); setHop(0); }}>
+          {tracing ? "返回完整关系图" : "跟随影响"}
+        </button>
+        {tracing && <>
+          <label>起点 <select aria-label="选择影响起点" value={origin} onChange={event => { setSelectedOrigin(event.target.value); setHop(0); }}>
+            {candidates.map(name => <option key={name} value={name}>{name}</option>)}
+          </select></label>
+          <div className="graph-trace-nav" role="group" aria-label="影响路径导航">
+            <button type="button" disabled={current === 0} onClick={() => setHop(current - 1)}>上一层</button>
+            <span>{current} / {trace.maxHop}</span>
+            <button type="button" disabled={current === trace.maxHop} onClick={() => setHop(current + 1)}>下一层</button>
+          </div>
+
+        </>}
+      </div>}
       {overflow && <div className="inline-visual-graph-hint">横向滚动查看完整关系图 ↔</div>}
       <div ref={drawing} className="inline-visual-graph-drawing" tabIndex={overflow ? 0 : undefined} role="region" aria-label={overflow ? "关系图，可横向滚动" : "关系图"}>
         <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} aria-hidden="true" focusable="false">
-          <defs><marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path className="inline-visual-arrowhead" d="M 0 0 L 10 5 L 0 10 Z" /></marker></defs>
-          {routes.map(({ d }, i) => <path key={i} className="inline-visual-edge" data-graph-edge={i} d={d} markerEnd={`url(#${marker})`} />)}
+          <defs>{[marker, activeMarker].map((id, index) => <marker key={id} id={id} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path className={"inline-visual-arrowhead" + (index ? " is-active" : "")} d="M 0 0 L 10 5 L 0 10 Z" /></marker>)}</defs>
+          {routes.map(({ d }, i) => <path key={i} className="inline-visual-edge" data-graph-edge={i} data-trace-state={edgeState(i)} d={d} markerEnd={`url(#${edgeState(i) === "current" ? activeMarker : marker})`} />)}
           {nodes.map(name => {
             const { x, y } = positions.get(name)!;
-            return <g key={name} data-graph-node={name} className="inline-visual-node inline-visual-graph-node"><rect x={x} y={y} width={nodeWidth} height={nodeHeight} rx={8} /><foreignObject x={x + 8} y={y + 5} width={nodeWidth - 16} height={nodeHeight - 10}><div className="inline-visual-node-label">{name}</div></foreignObject></g>;
+            return <g key={name} data-graph-node={name} data-trace-state={nodeState(name)} className="inline-visual-node inline-visual-graph-node"><rect x={x} y={y} width={nodeWidth} height={nodeHeight} rx={8} /><foreignObject x={x + 8} y={y + 5} width={nodeWidth - 16} height={nodeHeight - 10}><div className="inline-visual-node-label">{name}</div></foreignObject></g>;
           })}
           {labels.map(({ x, y, w, text }, i) => <g key={i} className="inline-visual-graph-key" transform={`translate(${x},${y})`}><rect x={-w / 2} y={-11} width={w} height={22} rx={11}/><text textAnchor="middle" dominantBaseline="central">{text}</text></g>)}
         </svg>
       </div>
-      {allExplicit ? <details className="inline-visual-graph-disclosure inline-visual-evidence">
+      {tracing && <div className="graph-trace-summary" aria-live="polite">
+            <strong>{current === 0 ? "起因" : current === 1 ? "直接影响（按图中连接）" : "间接影响路径"}</strong>
+            <span>{current === 0 ? origin : newTargets.length ? "新涉及：" + newTargets.join("、") : "本层无新节点，关系指向已涉及节点"}</span>
+            {current > 0 && <ul>{currentRelations.map((edge, index) => <li key={index}>{edge.source} · {edge.label} → {edge.target}</li>)}</ul>}
+            <small>按因果连接层数展开，并非真实时间或变化量；其他关系保留在图中。</small>
+          </div>}
+      {interpretation ? relations : allExplicit ? <details className="inline-visual-graph-disclosure inline-visual-evidence">
         <summary>查看关系说明与原句依据</summary>
         {relations}
         {evidence && <div className="inline-visual-graph-source"><strong>图所依据的材料原句</strong><div>{evidence}</div></div>}

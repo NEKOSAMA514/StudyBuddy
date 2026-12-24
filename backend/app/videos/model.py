@@ -4,7 +4,7 @@ from ..analysis.llm import ModelClient as BaseModelClient
 from ..analysis.budgets import video_request_limit
 from ..analysis.content_types import CONTENT_TYPES
 from ..analysis.concise_prompt import concise_messages
-from ..analysis.visual_pass import visual_messages
+from ..analysis.visual_pass import visual_messages, interpretation_review_messages
 from ..util.json_io import atomic_json
 from .prompts import (VIDEO_STYLES, SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_RULES,
                       CONCISE_VIDEO_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, CHAPTER_RANGE_INSTRUCTION)
@@ -24,6 +24,8 @@ class ModelClient(BaseModelClient):
         return video_request_limit(self.settings, operation, payload)
 
     def messages(self, operation, payload):
+        if operation == "visuals_verify":
+            return interpretation_review_messages(payload)
         if operation == "visuals":
             return visual_messages(payload, self.settings.summary_prompt)
         instruction = VIDEO_INSTRUCTIONS[operation]

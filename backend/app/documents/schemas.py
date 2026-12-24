@@ -2,7 +2,7 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ..analysis.schemas import Record, ChapterPlan, Extracted, ChapterBatch, Overview, QuoteRepairs
 from ..analysis.content_types import CONTENT_TYPES, complete_content_type
-from ..analysis.schemas import ConciseNote, VisualSuggestions
+from ..analysis.schemas import ConciseNote, VisualSuggestions, VisualReviews
 from typing import Literal
 
 class DocumentOutline(Record):
@@ -15,7 +15,7 @@ class DocumentOutline(Record):
     def complete_content_type(cls, value):
         return complete_content_type(value)
 
-DOCUMENT_SCHEMAS = {"outline": DocumentOutline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote, "visuals": VisualSuggestions}
+DOCUMENT_SCHEMAS = {"outline": DocumentOutline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote, "visuals": VisualSuggestions, "visuals_verify": VisualReviews}
 
 class DocumentAnalysisInput(BaseModel):
     model_config = ConfigDict(extra="forbid")

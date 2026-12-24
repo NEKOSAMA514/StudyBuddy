@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
 from .markdown import heading_parser
+from .scene_visuals import grounded_scene, usable_scene
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Index = Annotated[int, Field(ge=0, le=3, strict=True)]
@@ -15,9 +16,12 @@ class _Data(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
 
 
-class _Figure(_Data):
+class _Placement(_Data):
     question: str = Field(min_length=4, max_length=96)
     anchor: str = Field(min_length=6, max_length=180)
+
+
+class _Figure(_Placement):
     evidence: str = Field(min_length=6, max_length=300)
 
 
@@ -81,10 +85,30 @@ class _Graph(_Figure):
     edges: list[_Edge] = Field(min_length=1, max_length=12)
 
 
-_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph, Field(discriminator="kind")])
+class _Interpretation(_Placement):
+    kind: Literal["interpretation"]
+    nodes: list[Short] = Field(min_length=2, max_length=8)
+    edges: list[_Edge] = Field(min_length=1, max_length=12)
+
+
+class _Frame(_Data):
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=96)]
+    evidence: str = Field(min_length=3, max_length=300)
+    states: list[Short | None] = Field(min_length=1, max_length=5)
+
+
+class _Scene(_Figure):
+    kind: Literal["scene"]
+    entities: list[Short] = Field(min_length=1, max_length=5)
+    frames: list[_Frame] = Field(min_length=2, max_length=5)
+
+
+_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation, Field(discriminator="kind")])
 
 
 def _usable(spec):
+    if isinstance(spec, _Scene):
+        return usable_scene(spec)
     if isinstance(spec, _Compare):
         a, b = spec.cases
         return a.label != b.label and (a.subject, a.target, a.relation) != (b.subject, b.target, b.relation)
@@ -93,7 +117,7 @@ def _usable(spec):
     if isinstance(spec, _Bars):
         return (len({point.label for point in spec.series}) == len(spec.series)
                 and any(point.value != 0 for point in spec.series))
-    if isinstance(spec, _Graph):
+    if isinstance(spec, (_Graph, _Interpretation)):
         nodes = set(spec.nodes)
         edges = {(e.source, e.target) for e in spec.edges}
         if (len(nodes) != len(spec.nodes) or len(edges) != len(spec.edges)
@@ -475,6 +499,14 @@ def checked_visuals(raw, markdown, sources):
         if (not renderable(spec.anchor) or any(v["anchor"] == spec.anchor for v in accepted)
                 or not _usable(spec)):
             continue
+        if isinstance(spec, _Interpretation):
+            # Each edge has its own original quote; never join independent passages.
+            # This is structural/source verification, not semantic approval. New
+            # interpretations must additionally pass the independent model review.
+            if all(len(edge.evidence) >= 6 and any(edge.evidence in src for src in sources)
+                   for edge in spec.edges):
+                accepted.append(spec.model_dump())
+            continue
         quote = _verbatim_evidence(spec.evidence, sources)
         if quote is not None and _grounded_payload(spec, quote):
             value = {**spec.model_dump(), "evidence": quote}
@@ -486,11 +518,17 @@ def checked_visuals(raw, markdown, sources):
                 value = {**resolved.model_dump(), "evidence": quote}
                 for edge, original in zip(value["edges"], originals):
                     edge["evidence"] = original
+            if isinstance(spec, _Scene):
+                originals = grounded_scene(spec, quote, _verbatim_evidence)
+                if originals is None:
+                    continue
+                for frame, original in zip(value["frames"], originals):
+                    frame["evidence"] = original
             accepted.append(value)
     return accepted
 
 
-VISUAL_GUIDANCE = """正文生成完成后，独立请求可选讲解图。只为正文中最值得可视化的问题选择图形：不同情境下的关系、逐步改变的状态、原材料明确的连续流程、有统一量纲的数值对比。不重复正文，不编造实例、设备、数据、关系或阶段。
+VISUAL_GUIDANCE = """正文生成完成后，独立请求可选讲解图。只为正文中最值得可视化的问题选择图形：同一实体随条件改变用 scene；同一初态的赋值轨迹用 steps；非线性影响用 graph。先问删除图后会更难看清什么，再选表达。不重复正文，不编造实例、设备、数据、关系或阶段。
 每图提供 question（读者的问题，4–96 字）、section（对应正文唯一小标题的显示文字，不带 # 或来源链接）或 anchor（正文独一无二的原样文字，6–180 字）、evidence（来自本次输入原始材料的一段连续原文，6–300 字，不拼接不改写）。compare 仅用于没有实际操作过程的静态情境；steps 用于有明确初态和逐步操作的状态变化。
 ① kind:"compare", cases:[{label,subject,relation,target},{label,subject,relation,target}]。两组分别是场景、起点、关系、终点。自指示例：若甲终端查的是甲终端自身，写 subject:"甲终端",target:"甲终端"；不要把地址或动作当作起点。不同接收者则分别写出各自真实的起点和终点。
 ② kind:"steps", nodes:不重名的2–4个节点名, initial:按nodes顺序列出各节点起初所指的节点名或null, tracks:[{label,operations:[{source,ref,mode,label}]}]。节点是被指向的实体，不是字段：用对象名，不要把对象与它的引用字段拆成两个节点。source、ref 使用 nodes 中的原名。mode:"point" 是把 source 指向 ref 本身，"copy" 是把 ref 此刻所指的目标赋给 source。用简短的原操作作label；对比两种顺序时从同一初态给出两条等长轨迹，每条1–4步。未说明或不能推出的关系不添加；正文独立可读。"""
@@ -507,5 +545,9 @@ VISUAL_GUIDANCE += """
 
 
 VISUAL_GUIDANCE += """
-· kind:"graph"，nodes:["原文节点甲","原文节点乙",...]（2–8 个不同节点），edges:[{source,target,label,evidence},...]（1–12 条方向关系）。适合非线性分支、汇合、分类、依赖或循环；不强制固定节点数和布局。source/target 必须是 nodes 中的原文名称，label 为原文中的实际连接词或箭头，保留必要限定和否定；每条 edge.evidence 是图的 evidence 内连续原文，缺省则继承整段；必须明确支持该边的方向及关系。可引用同一句并列分类作为多条不同边的依据，如“甲包括乙、丙”支持两条“包括”边，nodes 需含甲乙丙；括号内举例不要当成分类。原文明确给出下一层实例或汇合后的关系、且能增进理解时优先展开；并列关系不必强凑深度。节点用完整的原文状态表达，保留动词、条件与否定。不可只根据三个词都出现就建边，不要跨句拼接、漏掉关系词前的限定，不能有自环、孤立节点或重复方向边。普通三步顺序用 flow，指针操作用 steps，两种情境用 compare，数值对比用 bars；没有实际关系就不画图。
+· kind:"graph"，nodes:["原文节点甲","原文节点乙",...]（2–8 个不同节点），edges:[{source,target,label,evidence},...]（1–12 条方向关系）。适合非线性分支、汇合、分类、依赖或循环；不强制固定节点数和布局。source/target 必须是 nodes 中的原文名称，label 为原文中的实际连接词或箭头，保留必要限定和否定；每条 edge.evidence 是图的 evidence 内连续原文，缺省则继承整段；必须明确支持该边的方向及关系。可引用同一句并列分类作为多条不同边的依据，如“甲包括乙、丙”支持两条“包括”边，nodes 需含甲乙丙；括号内举例不要当成分类。原文明确给出下一层实例或汇合后的关系、且能增进理解时优先展开；并列关系不必强凑深度。节点用完整的原文状态表达，保留动词、条件与否定。不可只根据三个词都出现就建边，不要跨句拼接、漏掉关系词前的限定，不能有自环、孤立节点或重复方向边。普通连续顺序用 flow；同一实体在条件切换时改变状态用 scene；compare 只对照两个不同起点或目标的静态关系；数表默认不画。
+"""
+
+VISUAL_GUIDANCE += """
+- kind:"scene", entities:["原文实体",...], frames:[{label,evidence,states:["原文状态",null,...]},...]。适用于同一组实体在阶段或明确条件下真正改变状态的机制，不限学科。1–5 个稳定实体、2–5 帧，states 固定与 entities 一一对应；未明确说明用 null，不推断。每帧 label 为 evidence 开头的明确顺序词（如“初始”“随后”“最后”“实验前”“实验后”“第一步”），或全部为明确条件原词（如“对…反应”“当…时”），条件与时间顺序不可混用。各帧 evidence 为总 evidence 中按顺序、不重叠的连续完整原句片段；每个非空状态必须是同一片段中“实体:状态”“实体为状态”“实体+状态”“对实体+状态”这类明确、独立的原文分句，可呈现原文明确的前置动作（如“升高温度”），保留完整动作、条件和否定，不能从其他实体或其他阶段借状态。相邻帧至少一实体两个已知状态不同；只列流程、定义、静态关系或无法核对状态时不用 scene。
 """

@@ -16,7 +16,7 @@ FLOW_SOURCE = "Collect data -> Validate data -> Publish report."
 BARS_SOURCE = "A: 0 ms; B: 12.5 ms."
 SOURCE = FLOW_SOURCE + " " + BARS_SOURCE
 FLOW_ANCHOR = "All three steps form a continuous production process."
-BARS_ANCHOR = "The measurements compare the time taken by each method."
+BARS_ANCHOR = "Method B takes 12.5 ms more than method A, which has no delay."
 BODY = FLOW_ANCHOR + "\n\n" + BARS_ANCHOR
 FLOW = {"kind": "flow", "question": "What is the order of operations?",
         "anchor": FLOW_ANCHOR, "evidence": FLOW_SOURCE,
@@ -24,6 +24,12 @@ FLOW = {"kind": "flow", "question": "What is the order of operations?",
 BARS = {"kind": "bars", "question": "How do the measurements compare?",
         "anchor": BARS_ANCHOR, "evidence": BARS_SOURCE, "unit": "ms",
         "series": [{"label":"A", "value":0}, {"label":"B", "value":12.5}]}
+BARS_WITH_FOCUS = {**BARS, "focus":{"relation":"difference","labels":["B","A"],
+                                   "value":12.5,"claim":BARS_ANCHOR}}
+INTERPRETATION = {"kind": "interpretation", "question": "How does the process progress?", "anchor": FLOW_ANCHOR,
+                  "nodes": ["Gathering", "Checking", "Release"], "edges": [
+                      {"source": "Gathering", "target": "Checking", "label": "followed by", "evidence": "Collect data -> Validate data"},
+                      {"source": "Checking", "target": "Release", "label": "followed by", "evidence": "Validate data -> Publish report."}]}
 ANCHOR = "Reference assignment points to the same object."
 FIGURE = {"kind":"compare", "anchor":ANCHOR, "question":"What changes on assignment?",
           "evidence":"Value assignment copies the value; reference assignment points to an object.",
@@ -55,13 +61,26 @@ def install_model(monkeypatch, case, kind):
         body = json.loads(request.content)
         payload = next(json.loads(m["content"]) for m in body["messages"]
                        if m["role"] == "user" and m["content"].startswith("{"))
-        if "finished_markdown" in payload:
+        if "figures" in payload:
+            operation = "visuals_verify"
+            assert len(body["messages"]) == 2
+            assert payload["figures"][0]["edges"][0]["id"] == "F1E1"
+            if case == "interpretation_provider_error":
+                calls.append((operation, body, payload))
+                return httpx.Response(403, json={"error":{"message":"Access denied"}})
+            value = {"reviews": [{"id":"F1E1", "supported":True},
+                                 {"id":"F1E2", "supported":case == "interpretation"}]}
+        elif "finished_markdown" in payload:
             operation = "visuals"
             attempt = sum(op == "visuals" for op, _, _ in calls) + 1
             if case == "grounded" or case == "corrected" and attempt == 2:
-                value = {"visuals": [FLOW, BARS]}
+                value = {"visuals": [FLOW, BARS_WITH_FOCUS]}
+            elif case.startswith("interpretation"):
+                value = {"visuals": [INTERPRETATION]}
             elif case == "empty":
                 value = {"visuals": []}
+            elif case == "replica":
+                value = {"visuals": [BARS]}
             elif case in ("ungrounded", "corrected"):
                 value = {"visuals": [{**FLOW, "evidence":"Not in the supplied material."}]}
             elif case == "invalid":
@@ -106,7 +125,8 @@ def install_model(monkeypatch, case, kind):
     return calls
 
 
-@pytest.mark.parametrize("case", ["grounded", "empty", "ungrounded", "invalid", "corrected", "provider_error"])
+@pytest.mark.parametrize("case", ["grounded", "empty", "replica", "ungrounded", "invalid", "corrected", "provider_error",
+                                  "interpretation", "interpretation_rejected", "interpretation_provider_error"])
 @pytest.mark.parametrize("style", ["concise", "detailed"])
 @pytest.mark.parametrize("kind", ["document", "video"])
 def test_figures_generated_after_completed_note_in_real_pipeline(
@@ -139,13 +159,17 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     assert "<!-- visuals:" not in chapter["markdown"]
     if case in ("grounded", "corrected"):
         assert chapter.get("visuals") == [FLOW, BARS], [(op, payload) for op, _, payload in calls]
+    elif case == "interpretation":
+        assert chapter.get("visuals") == [INTERPRETATION], [(op, payload) for op, _, payload in calls]
     else:
         assert "visuals" not in chapter
 
     operations = [op for op, _, _ in calls]
     first_visual = operations.index("visuals")
     assert "chapters" in operations[:first_visual] if style == "detailed" else "concise" in operations[:first_visual]
-    assert operations[first_visual:] == ["visuals"] * (2 if case in ("ungrounded", "invalid", "corrected") else 1)
+    expected_visuals = (["visuals", "visuals_verify"] if case.startswith("interpretation") else
+                        ["visuals"] * (2 if case in ("ungrounded", "invalid", "corrected") else 1))
+    assert operations[first_visual:] == expected_visuals
     if style == "detailed":
         assert "overview" in operations[:first_visual]
     assert (task["request_count"] if kind == "document" else result["model_requests"]) == len(calls)
@@ -154,7 +178,9 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
         if operation in ("concise", "chapters"):
             assert '"visuals"' not in system and "<!-- visuals:" not in system
         elif operation == "visuals":
-            assert set(payload) == {"chapter_id", "finished_markdown", "sources"}
+            assert set(payload) == {"chapter_id", "finished_markdown", "sources", "placements"}
+            assert 1 <= len(payload["placements"]) <= 8
+            assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
             assert payload["chapter_id"] == chapter["chapter_id"]
             assert FLOW_ANCHOR in payload["finished_markdown"] and BARS_ANCHOR in payload["finished_markdown"]
             assert all(s["id"] == f"R{i+1}" for i, s in enumerate(payload["sources"]))

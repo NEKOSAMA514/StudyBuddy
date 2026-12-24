@@ -25,6 +25,15 @@ class VisualSuggestions(Record):
     visuals: list[Any] = Field(max_length=2)
 
 
+class VisualReview(Record):
+    id: str = Field(min_length=4, max_length=8, strict=True)
+    supported: bool = Field(strict=True)
+
+
+class VisualReviews(Record):
+    reviews: list[VisualReview] = Field(min_length=1, max_length=24)
+
+
 class ConciseNote(VisualDraft):
     content_type: str = Field(json_schema_extra={"enum": list(CONTENT_TYPES)})
     title: str = Field(min_length=1)
