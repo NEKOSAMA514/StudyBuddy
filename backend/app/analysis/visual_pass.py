@@ -551,22 +551,34 @@ def _checked_candidates(raw, markdown, sources):
     return _candidate_result(raw, markdown, sources)[0]
 
 
+def _needs_editorial_review(figure):
+    if figure["kind"] != "compare":
+        return figure["kind"] in {"flow", "graph", "interpretation"}
+    a, b = figure["cases"]
+    # The reader draws the loop or reverses an arrow on the same axis. Other
+    # paired cards can just be a one-sentence division of labour in disguise.
+    self_reference = any(c["subject"] == c["target"] for c in (a, b))
+    reciprocal = a["subject"] == b["target"] and a["target"] == b["subject"]
+    return not (self_reference or reciprocal)
+
+
 async def _review_reading_value(figures, job, model, rejected=None):
     """Compare word-box figures with the prose the reader already has.
 
-    Checked steps/scenes, quantitative bars and paired case diagrams encode
+    Checked steps/scenes, quantitative bars and self/reciprocal case diagrams encode
     data with their own renderers. A generic word/arrow layout must separately
     justify why its layout helps. No editorial verdict is a normal omission.
     """
-    word_kinds = {"flow", "graph", "interpretation"}
-    retained = [v for v in figures if v["kind"] not in word_kinds]
+    retained = [v for v in figures if not _needs_editorial_review(v)]
     candidates, contexts_by_id = {}, {}
     for i, figure in enumerate(figures):
         kind, fid = figure["kind"], f"F{i+1}"
-        if kind not in word_kinds:
+        if not _needs_editorial_review(figure):
             continue
         card = {"id": fid, "kind": kind, "question": figure["question"], "anchor": figure["anchor"]}
-        if kind == "flow":
+        if kind == "compare":
+            card["cases"] = figure["cases"]
+        elif kind == "flow":
             card["stages"] = figure["stages"]
         else:
             card["nodes"] = figure["nodes"]
@@ -614,7 +626,7 @@ async def _review_reading_value(figures, job, model, rejected=None):
                 # Redraw only a useful question with a partial factual defect.
                 rejected.extend({k: e[k] for k in ("source", "label", "target", "evidence")}
                                 for e in edges if e["id"] not in supported)
-        return [v for i, v in enumerate(figures) if v["kind"] not in word_kinds or f"F{i+1}" in approved]
+        return [v for i, v in enumerate(figures) if not _needs_editorial_review(v) or f"F{i+1}" in approved]
     except (DocumentStopped, TaskPaused, TaskInterrupted):
         raise
     except Exception as exc:

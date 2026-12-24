@@ -66,3 +66,22 @@ def test_different_decisions_in_one_request_stay_attached_to_the_right_figure():
 def test_missing_duplicate_or_mismatched_editorial_ruling_is_not_approval(decisions):
     model = Reviewer({"reviews": [{"id": "F1E1", "supported": True}], "editorial": decisions})
     assert asyncio.run(_review_reading_value([CARD], JOB, model)) == []
+
+
+def test_ordinary_division_of_labour_cannot_bypass_omission_as_side_by_side_cards():
+    figure = {"kind": "compare", "question": "How are these duties shared?", "anchor": BODY,
+              "cases": [{"label": "Lab", "subject": "Technician", "relation": "supplies", "target": "Container"},
+                        {"label": "Desk", "subject": "Receptionist", "relation": "fills", "target": "Sheet"}]}
+    model = Reviewer({"reviews": [], "editorial": [editorial("F1", "text_clearer")]})
+    assert asyncio.run(_review_reading_value([figure], JOB, model)) == []
+    assert model.calls[0]["figures"][0]["cases"] == figure["cases"]
+
+
+@pytest.mark.parametrize("targets", [("A", "B"), ("B", "A")])
+def test_self_and_reversed_routes_keep_their_distinct_visual_geometry(targets):
+    figure = {"kind": "compare", "question": "Where does the same request go?", "anchor": BODY,
+              "cases": [{"label": label, "subject": label, "relation": "goes to", "target": target}
+                        for label, target in zip(("A", "B"), targets)]}
+    model = Reviewer(None)
+    assert asyncio.run(_review_reading_value([figure], JOB, model)) == [figure]
+    assert model.calls == []
