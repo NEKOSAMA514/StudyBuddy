@@ -73,6 +73,38 @@ def factory():
             if operation == "visuals":
                 fixture = json.loads((Path(__file__).parent / "fixtures/inline-visual-note.json").read_text("utf-8"))
                 value = {"visuals": [v for v in fixture["visuals"] if any(v["evidence"] in s for s in payload["sources"])]}
+            elif operation == "visuals_verify":
+                # Test-only editor for the actual inline-visual document fixture.
+                # Pass through the production review validator with real request
+                # references, not a preapproved picture or a legacy verdict.
+                editorial = []
+                for figure in payload["figures"]:
+                    fid, kind = figure["id"], figure["kind"]
+                    assert payload["required_fact_ids"][fid] == []
+                    prose_ref = next((key for key, text in payload.get("prose_refs", {}).items()
+                                      if figure["anchor"] in text), None)
+                    prose = {"prose_refs": [prose_ref]} if prose_ref else {"prose_quotes": [figure["anchor"]]}
+                    if kind == "compare":
+                        targets = [case["subject"] for case in figure["cases"]]
+                        actions, drawing_actions = ["read", "align"], ["read"]
+                        answer = "电脑和手机上的 localhost 各自指向本机，不会互连。"
+                        text_task, diagram_task = "把正文的本机规则分别应用到两种设备，比较去向。", "并列自指环直接对照两台设备各自的目标。"
+                        encoding = "connection"
+                    elif kind == "steps":
+                        targets = figure["nodes"]
+                        actions, drawing_actions = ["read", "simulate", "align"], ["read", "select_view"]
+                        answer = "先保留后继再插入可保留到 r 的路径，颠倒顺序使 s 自指。"
+                        text_task, diagram_task = "逐条模拟两种赋值顺序并比较各阶段的指向。", "同步切换步骤，直接比较两轨真实箭头与自指环。"
+                        encoding = "state"
+                    else:
+                        raise AssertionError("unexpected browser inline-visual fixture kind")
+                    refs = payload["rendering"][fid]["mark_refs"]
+                    marks = [next(key for key, text in refs.items() if text == label) for label in targets]
+                    editorial.append({"id": fid, "plain_answer": answer, "comparison": {
+                        **prose, "prose_actions": actions, "prose_task": text_task,
+                        "diagram_actions": drawing_actions, "diagram_task": diagram_task, "diagram_refs": marks,
+                        "encoding": encoding, "complete": True, "extra_effort": False, "misleading": False}})
+                value = {"editorial": editorial, "reviews": []}
             elif operation == "concise":
                 start, end = payload["primary"][0]["id"], payload["primary"][-1]["id"]
                 source = start if start == end else f"{start}-{end}"
