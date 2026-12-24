@@ -135,7 +135,7 @@ def test_mixed_mechanical_figures_receive_independent_decisions_in_one_batch(win
     payload, = model.calls
     assert [f["kind"] for f in payload["figures"]] == [winner["kind"], loser["kind"]]
     incomplete = Reviewer({"reviews": [], "editorial": [editorial("F1", "diagram_clearer")]})
-    assert asyncio.run(_review_reading_value([winner, loser], JOB, incomplete)) == []
+    assert asyncio.run(_review_reading_value([winner, loser], JOB, incomplete)) == [winner]
 
 
 def test_steps_and_interpretation_both_receive_review_but_only_interpretation_needs_edge_verdicts():

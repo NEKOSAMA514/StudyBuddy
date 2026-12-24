@@ -72,3 +72,58 @@ def test_matrix_displayed_dimension_labels_include_composed_size_not_hidden_evid
     marks = visible_marks(matrix)
     assert {"35 × 4", "35×4", "35 项", "每行一个结果", "Reduce"} <= marks
     assert "hidden" not in marks and "collapse_columns" not in marks
+
+
+def test_position_marks_match_reference_labels_and_not_internal_geometry():
+    card = {"kind":"position", "reference":"共同基准", "observer":"观察者", "checks":[
+        {"label":"甲", "position":"nearer", "shape":"horizontal", "evidence":"不显示的引文"},
+        {"label":"乙", "position":"above", "shape":"vertical"}]}
+    assert visible_marks(card) == {"共同基准", "观察者", "甲", "乙", "更靠近观察者", "在上方共同基准"}
+    direct = decision(prose_actions=["read"], diagram_marks=["甲","乙"], encoding="position")
+    assert derive_editorial(direct, card, BODY) == "text_clearer"
+    rebuilt = decision(prose_actions=["read", "simulate"], diagram_marks=["甲","乙"], encoding="position")
+    assert derive_editorial(rebuilt, card, BODY) == "diagram_clearer"
+
+
+def test_reference_numbers_restore_real_text_and_reject_unknown_or_mixed_reference():
+    from app.analysis.visual_editorial import review_mark_refs, review_prose_refs
+    refs = review_prose_refs([BODY, "Another visible paragraph."])
+    marks = review_mark_refs(CARD_VIEW)
+    p = next(key for key,v in refs.items() if v == BODY)
+    m = [next(key for key,v in marks.items() if v == x) for x in ("A", "B")]
+    value = decision()
+    value["comparison"].pop("prose_quotes")
+    value["comparison"].pop("diagram_marks")
+    value["comparison"].update(prose_refs=[p], diagram_refs=m)
+    assert derive_editorial(value, CARD_VIEW, BODY, prose_refs=refs, mark_refs=marks) == "diagram_clearer"
+    assert value["comparison"]["prose_quotes"] == [BODY] and value["comparison"]["diagram_marks"] == ["A", "B"]
+    bad = decision(prose_refs=[p])
+    with pytest.raises(ValueError, match="prose_refs_exclusive"):
+        derive_editorial(bad, CARD_VIEW, BODY, prose_refs=refs)
+    bad = decision(prose_quotes=None, prose_refs=["P999"])
+    with pytest.raises(ValueError, match="prose_refs_invalid"):
+        derive_editorial(bad, CARD_VIEW, BODY, prose_refs=refs)
+
+
+@pytest.mark.parametrize("malformed", ["too_many_marks", "joined_quote", "unsupported_fact"])
+def test_invalid_cobatched_figure_does_not_erase_other_complete_review(malformed):
+    from .test_visual_editorial_gate import BRANCH
+    class BatchReviewer(Reviewer):
+        result = None
+        async def generate(self, operation, payload, validate):
+            a, b = [decision(diagram_marks=payload["rendering"][fid]["visible_marks"][:2]) for fid in ("F1", "F2")]
+            b["id"] = "F2"
+            p = next(k for k,v in payload["prose_refs"].items() if v == BODY)
+            m = list(payload["rendering"]["F2"]["mark_refs"])[:2]
+            b["comparison"].update(prose_quotes=None, prose_refs=[p], diagram_marks=None, diagram_refs=m)
+            if malformed == "too_many_marks":
+                a["comparison"]["diagram_marks"] *= 5
+            elif malformed == "joined_quote":
+                a["comparison"]["prose_quotes"] = [BODY + " Not in the actual note."]
+            self.result = validate({"editorial":[a,b], "reviews":[{"id":"F1E1", "supported":malformed != "unsupported_fact"}]})
+            return self.result
+    model = BatchReviewer(None)
+    assert asyncio.run(_review_reading_value([CARD, BRANCH], VisualJob({"chapter_id":"C"}, BODY, (SOURCE,)), model)) == [BRANCH]
+    if malformed != "unsupported_fact":
+        assert model.result["invalid_editorial"] and model.result["invalid_editorial"][0].startswith("F1:")
+    assert next(d for d in model.result["editorial"] if d["id"] == "F2")["comparison"]["prose_quotes"] == [BODY]

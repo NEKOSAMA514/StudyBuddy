@@ -113,12 +113,12 @@ def test_only_independent_complete_acceptance_persists_figure(reply, keep):
     assert output["chapters"][0]["markdown"] == BODY
     if keep:
         assert output["chapters"][0]["visuals"] == [FIGURE, FLOW]
-    elif reply == [{"id": "F1E1", "supported": True}, {"id": "F1E2", "supported": False}]:
-        # A complete, valid independent review can reject one diagram while retaining another.
+    elif reply is not None:
+        # Invalid, incomplete or unsupported checks for one diagram cannot
+        # erase the complete, valid independent review of the other.
         assert output["chapters"][0]["visuals"] == [FLOW]
     else:
-        # Missing/duplicate/ill-typed verdicts or timeout invalidate the shared review.
-        # Neither a graph nor a flow can fall back to unreviewed.
+        # Provider timeout means neither diagram received any valid review.
         assert "visuals" not in output["chapters"][0]
     assert "visuals" not in note["chapters"][0]
 

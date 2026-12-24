@@ -1,11 +1,12 @@
 """Conservative decision from an independent, auditable reader-work comparison."""
+import re
 
 
 COMPARISON_GUIDANCE = '''不输出主观的 verdict，改做可核查的阅读动作对照。每张图 editorial 仍含 id 和 plain_answer，另含 comparison 对象（字段全部必填）：
-- prose_quotes：1–4 段 reader_prose 的逐字原句，能指出读者在哪里找到答案或为何仍需进一步工作；不从你新写的摘要或 contexts 抄。
-- prose_actions：读者为得到问题的完整答案实际需要的动作数组。枚举 read=直接读出，locate=在分散段落查找，align=逐项对齐比较，simulate=逐步更新/跟踪多个状态，calculate=计算，trace=沿关系追踪，select_view=选择当前视图，unknown=不能判断。只记录实际必要的动作，不把读文字本身算为模拟。prose_task：简短描述具体要完成的工作。
+- prose_refs：从 payload 的 prose_refs 选择 1–4 个 P 编号，指出读者在哪里找到答案或为何仍需进一步工作。若无 P 编号适合，改用 prose_quotes（1–4 段 reader_prose 逐字原句，各6–300字符）。两种写法只能选一种，不连接分开的段落，不从你新写的摘要或 contexts 抄。
+- prose_actions：读者为得到问题的完整答案实际需要的动作数组。枚举 read=直接读出，locate=在分散段落查找，align=逐项对齐比较，simulate=逐步更新/跟踪多个状态，或必须在心中重建多个对象的相对空间布局，calculate=计算，trace=沿关系追踪，select_view=选择当前视图，unknown=不能判断。只记录实际必要的动作，不把读文字本身算为模拟；直接读出一个对象在何方等单项关系不需要重建布局。prose_task：简短描述具体要完成的工作。
 - diagram_actions：使用同一组枚举描述实际读图必要动作，包括选择步骤、查找或推算；diagram_task：描述图上直接可看到的事实或仍需读者完成的工作。
-- diagram_marks：逐字抄实际图中用来完成上述工作的标签/节点/阶段/值（数字也写字符串），不能用证据原句代替实际图标记。没有则空数组。encoding：position（对齐位置）、connection（连线方向）、state（同步状态）、scale（共同尺度）、shape（形状）、phase（阶段分组）、text_only（只读文字）、unknown（不能判断）选一个实际编码，和 diagram_task 一致。
+- diagram_refs：从当前图 rendering.mark_refs 选择最多 8 个 M 编号，指向用来完成上述工作的实际图标记；优先只选2–4项关键标记。也可改用 diagram_marks（逐字抄实际画面标签/节点/阶段/值，最多8项，数字也写字符串），两种只能选一种，没标记则空数组。encoding：position（对齐位置）、connection（连线方向）、state（同步状态）、scale（共同尺度）、shape（形状）、phase（阶段分组）、text_only（只读文字）、unknown（不能判断）选一个实际编码，和 diagram_task 一致。
 - complete（图本身能完整回答问题）、extra_effort（要额外完成等量或更重的查找、逐项读字或推算）、misleading（图在范围、顺序、事实或视觉表达上有误导）各为 JSON 布尔值；诚实判断，不依据图种自动决定，也不以事实正确代替实际节省。图若只能读成相同文字，按直接读取/相同动作描述，不虚构编码收益。系统将据此推导阅读价值，仍须独立返回全部逐点/边事实 reviews。
 只返回 JSON，顶层 editorial、reviews 两数组；其中 reviews 每项 id 和 supported（JSON 布尔值）。每个图、每个待核验项各一次，不改图。'''
 
@@ -17,6 +18,18 @@ _WORK = {"locate", "align", "simulate", "calculate", "trace"}
 def visible_marks(card):
     """Exact displayed model labels/values, excluding source evidence and ids."""
     if isinstance(card, dict):
+        if card.get("kind") == "position":
+            labels = {"above":"在上方", "below":"在下方", "left":"在左侧", "right":"在右侧",
+                      "nearer":"更靠近", "farther":"更远离", "near":"接近", "away":"偏离"}
+            result = {card["reference"]}
+            if card.get("observer"):
+                result.add(card["observer"])
+            for row in card["checks"]:
+                result.add(row["label"])
+                position = row["position"]
+                ref = card.get("observer") if position in {"nearer", "farther"} else card["reference"]
+                result.add(labels[position] + ref)
+            return result
         if card.get("kind") == "matrix":
             rows, columns = card["rows"], card["columns"]
             marks = {card["input"], f"{rows} × {columns}", f"{rows}×{columns}"}
@@ -48,14 +61,42 @@ def _number(value):
     return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
 
 
-def derive_editorial(decision, card, prose, passages=()):
+def review_prose_refs(passages):
+    excerpts = []
+    for passage in passages:
+        for part in [passage, *re.split(r"(?<=[。！？；])|\n", passage)]:
+            part = part.strip()
+            if 6 <= len(part) <= 300:
+                excerpts.append(part)
+    return {f"P{i+1}": quote for i, quote in enumerate(dict.fromkeys(excerpts))}
+
+
+def review_mark_refs(card):
+    return {f"M{i+1}": mark for i, mark in enumerate(sorted(visible_marks(card)))}
+
+
+def _resolve_refs(comparison, refs_key, text_key, refs):
+    chosen, text = comparison.get(refs_key), comparison.get(text_key)
+    if (chosen is None) == (text is None):
+        raise ValueError(f"{refs_key}_exclusive: 只填写 {refs_key} 或 {text_key} 其中之一。")
+    if chosen is not None:
+        if any(ref not in refs for ref in chosen) or len(set(chosen)) != len(chosen):
+            raise ValueError(f"{refs_key}_invalid: 只选提供的不同编号。")
+        text = [refs[ref] for ref in chosen]
+    # Keep the actual quoted/visible evidence in the validated diagnostic so
+    # observers can audit it even after transient request IDs are gone.
+    comparison[text_key], comparison[refs_key] = text, None
+    return text
+
+
+def derive_editorial(decision, card, prose, passages=(), prose_refs=None, mark_refs=None):
     comparison = decision.get("comparison")
     if not comparison:
         raise ValueError("comparison_required: 需要完整的原文与实际图阅读动作对照，不能只给 verdict。")
-    quotes = comparison["prose_quotes"]
+    quotes = _resolve_refs(comparison, "prose_refs", "prose_quotes", prose_refs or {})
     if len(set(quotes)) != len(quotes) or any(not any(q in text for text in (prose, *passages)) for q in quotes):
         raise ValueError("prose_quotes_invalid: 必须逐字摘录当前 reader_prose，不能新写答案或复制原始材料。")
-    marks = comparison["diagram_marks"]
+    marks = _resolve_refs(comparison, "diagram_refs", "diagram_marks", mark_refs or {})
     if len(set(marks)) != len(marks) or any(mark not in visible_marks(card) for mark in marks):
         raise ValueError("diagram_marks_invalid: 仅逐字填写图中真实出现的标签或数字，不使用证据引文。")
     prose_actions, diagram_actions = set(comparison["prose_actions"]), set(comparison["diagram_actions"])

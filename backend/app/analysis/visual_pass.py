@@ -14,9 +14,9 @@ from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, n
 from .markdown import heading_parser
 from .matrix_visuals import matrix_note_candidate
 from .visual_affordance import choose_affordance
-from .schemas import VisualReviews
+from .schemas import EditorialDecision, VisualReview, VisualReviews
 from .visual_rendering import reader_rendering
-from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks
+from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks, review_mark_refs, review_prose_refs
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
 
 log = logging.getLogger("studybuddy")
@@ -959,28 +959,58 @@ async def _review_reading_value(figures, job, model, rejected=None):
             if len(card["edges"]) != len(figure["edges"]):
                 continue
         candidates[fid] = card
-        rendering[fid] = {**reader_rendering(figure), "visible_marks": sorted(visible_marks(card))}
+        rendering[fid] = {**reader_rendering(figure), "visible_marks": sorted(visible_marks(card)),
+                          "mark_refs": review_mark_refs(card)}
     if not candidates:
         return []
     payload = {"chapter_id": job.chapter["chapter_id"], "reader_prose": job.markdown,
                "figures": list(candidates.values()), "contexts": {k: v for v, k in contexts_by_id.items()},
                "rendering": rendering}
+    prose_passages = note_evidence_passages(job.markdown)
+    refs = review_prose_refs(prose_passages)
+    indexed = {**payload, "prose_refs": refs}
+    if model.input_characters("visuals_verify", indexed) <= model.settings.llm_input_text_limit:
+        payload = indexed
+    else:
+        refs = {}
     def required_checks(card):
         return [row for key in ("edges", "points", "checks") for row in card.get(key, ()) if "id" in row]
-    check_ids = {r["id"] for card in candidates.values() for r in required_checks(card)}
+    validated_result = None
     def validate(value):
+        nonlocal validated_result
         value = VisualReviews.model_validate(value).model_dump()
-        for entries, expected in ((value["reviews"], check_ids), (value["editorial"], set(candidates))):
-            if len(entries) != len(expected) or {e["id"] for e in entries} != expected:
-                raise ValueError("visual_review_ids_must_match")
-        for decision in value["editorial"]:
-            decision["verdict"] = derive_editorial(decision, candidates[decision["id"]], job.markdown,
-                                                    note_evidence_passages(job.markdown))
-        return value
+        accepted, facts, invalid = [], [], []
+        for fid, card in candidates.items():
+            try:
+                expected = {row["id"] for row in required_checks(card)}
+                decisions = [d for d in value["editorial"] if isinstance(d, dict) and d.get("id") == fid]
+                checks = [r for r in value["reviews"] if isinstance(r, dict) and isinstance(r.get("id"), str)
+                          and r["id"].startswith(fid)]
+                if len(decisions) != 1 or len(checks) != len(expected) or {r["id"] for r in checks} != expected:
+                    raise ValueError("visual_review_ids_must_match")
+                decision = EditorialDecision.model_validate(decisions[0]).model_dump()
+                verified = [VisualReview.model_validate(r).model_dump() for r in checks]
+                decision["verdict"] = derive_editorial(decision, card, job.markdown, prose_passages,
+                                                        refs, rendering[fid]["mark_refs"])
+                accepted.append(decision)
+                facts.extend(verified)
+            except ValueError as exc:
+                # Keep each complete figure independent. Echo only field paths
+                # for schema errors, or our own mechanical diagnostic, not input prose.
+                if hasattr(exc, "errors"):
+                    issue = ", ".join(".".join(map(str, e["loc"])) + ":" + e["type"] for e in exc.errors()[:3])
+                else:
+                    issue = str(exc)
+                invalid.append(f"{fid}: {issue}")
+        if not accepted:
+            raise ValueError("; ".join(invalid))
+        validated_result = {"editorial": accepted, "reviews": facts, "invalid_editorial": invalid}
+        return validated_result
     try:
         if model.input_characters("visuals_verify", payload) > model.settings.llm_input_text_limit:
             return []
-        result = validate(await asyncio.wait_for(model.generate("visuals_verify", payload, validate), timeout=120))
+        raw = await asyncio.wait_for(model.generate("visuals_verify", payload, validate), timeout=120)
+        result = validated_result if validated_result is not None else validate(raw)
         useful = {d["id"] for d in result["editorial"] if d["verdict"] == "diagram_clearer"}
         supported = {e["id"] for e in result["reviews"] if e["supported"]}
         approved = set()

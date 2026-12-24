@@ -35,10 +35,12 @@ ReadingAction = Literal["read", "locate", "align", "simulate", "calculate", "tra
 
 class ReadingComparison(Record):
     prose_actions: list[ReadingAction] = Field(min_length=1, max_length=7)
-    prose_quotes: list[Annotated[str, Field(min_length=6, max_length=300, strict=True)]] = Field(min_length=1, max_length=4)
+    prose_quotes: list[Annotated[str, Field(min_length=6, max_length=300, strict=True)]] | None = Field(default=None, min_length=1, max_length=4)
+    prose_refs: list[Annotated[str, Field(pattern=r"^P[1-9]\d*$", strict=True)]] | None = Field(default=None, min_length=1, max_length=4)
     prose_task: str = Field(min_length=1, max_length=180, strict=True)
     diagram_actions: list[ReadingAction] = Field(min_length=1, max_length=7)
-    diagram_marks: list[Annotated[str, Field(min_length=1, max_length=96, strict=True)]] = Field(max_length=8)
+    diagram_marks: list[Annotated[str, Field(min_length=1, max_length=96, strict=True)]] | None = Field(default=None, max_length=8)
+    diagram_refs: list[Annotated[str, Field(pattern=r"^M[1-9]\d*$", strict=True)]] | None = Field(default=None, max_length=8)
     encoding: Literal["position", "connection", "state", "scale", "shape", "phase", "text_only", "unknown"]
     diagram_task: str = Field(min_length=1, max_length=180, strict=True)
     complete: bool = Field(strict=True)
@@ -56,8 +58,10 @@ class EditorialDecision(Record):
 
 
 class VisualReviews(Record):
-    reviews: list[VisualReview] = Field(max_length=24)
-    editorial: list[EditorialDecision] = Field(min_length=1, max_length=2)
+    # Parse the envelope only. Each figure's independently required facts and
+    # editorial decision are validated together before that figure can persist.
+    reviews: list[Any] = Field(max_length=24)
+    editorial: list[Any] = Field(min_length=1, max_length=2)
 
 
 class ConciseNote(VisualDraft):

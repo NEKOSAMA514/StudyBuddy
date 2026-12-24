@@ -50,6 +50,10 @@ def _compare_rendering(figure):
 
 def reader_rendering(figure):
     kind = figure["kind"]
+    if kind == "position":
+        return {"layout": "同一参照的并列小图；窄屏堆叠。方位图中线段或位置符号位于参照相应侧；远近图独立标出参照和另一观察者方向，仅比较相对顺序；近/偏离图在同一中心的近区和偏离区显示集中轮廓，不画单点。横线/竖线是原文明示的形态方向。没有比例、距离、共同投影或实体运动路径。",
+                "reference": figure["reference"], "observer": figure.get("observer"),
+                "locations": [{k: item[k] for k in ("label", "position", "shape")} for item in figure["items"]]}
     if kind == "steps":
         return _step_rendering(figure)
     if kind == "compare":
@@ -69,6 +73,8 @@ def reader_rendering(figure):
         return {"layout": "仅为编号阶段文字及相邻箭头，无分支、无额外状态或数据编码。"}
     if kind == "matrix":
         return {"layout": "矩形格子显示原始行列及形状；collapse_columns 每一行对应右侧一个结果，collapse_rows 每一列对应下方一个结果，preserve 保留布局。超过5的轴取首2与末1并标省略号，明示实际尺寸，不填入虚构数据。"}
+    if kind == "position":
+        return {"layout": "每项独立面板共享同一参照：按明确方位、集中区域或相对观察者远近放置标记；横竖形状按原文绘制。各项标签及方位文字可见。仅表示相对位置，不表示距离或共同投影。"}
     if kind in {"graph", "interpretation"}:
         return {"layout": "节点和有标签的实际方向箭头组成关系图，共享节点位置；阅读器可能需要横向滚动，关系及证据详情可展开。"}
     return {}

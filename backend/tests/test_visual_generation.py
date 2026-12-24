@@ -212,7 +212,7 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     elif case == "flow_text_clearer":
         # A separately approved useful chart survives another figure's normal omission.
         assert chapter.get("visuals") == [BARS]
-    elif case == "bars_text_clearer":
+    elif case in ("bars_text_clearer", "mixed_incomplete_review"):
         assert chapter.get("visuals") == [FLOW]
     else:
         assert "visuals" not in chapter
@@ -225,9 +225,6 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
         expected_visuals += ["visuals", "visuals"]
     if case.startswith(("interpretation", "flow_")) or case in (
             "grounded", "staged", "corrected", "bars_text_clearer", "mixed_incomplete_review"):
-        expected_visuals += ["visuals_verify"]
-    if case == "mixed_incomplete_review":
-        # One schema correction is allowed; a second incomplete verdict approves nothing.
         expected_visuals += ["visuals_verify"]
     if case == "interpretation_rejected":
         # Partial denial warrants one redraw, but the provider repeats exactly
