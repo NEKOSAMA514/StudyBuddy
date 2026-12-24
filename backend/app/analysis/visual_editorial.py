@@ -8,7 +8,7 @@ COMPARISON_GUIDANCE = '''不输出主观的 verdict，改做可核查的阅读�
 - diagram_actions：使用同一组枚举描述实际读图必要动作，包括选择步骤、查找或推算；diagram_task：描述图上直接可看到的事实或仍需读者完成的工作。
 - diagram_refs：从当前图 rendering.mark_refs 选择最多 8 个 M 编号，指向用来完成上述工作的实际图标记；优先只选2–4项关键标记。也可改用 diagram_marks（逐字抄实际画面标签/节点/阶段/值，最多8项，数字也写字符串），两种只能选一种，没标记则空数组。encoding：position（对齐位置）、connection（连线方向）、state（同步状态）、scale（共同尺度）、shape（形状）、phase（阶段分组）、text_only（只读文字）、unknown（不能判断）选一个实际编码，和 diagram_task 一致。
 - complete（图本身能完整回答问题）、extra_effort（要额外完成等量或更重的查找、逐项读字或推算）、misleading（图在范围、顺序、事实或视觉表达上有误导）各为 JSON 布尔值；诚实判断，不依据图种自动决定，也不以事实正确代替实际节省。图若只能读成相同文字，按直接读取/相同动作描述，不虚构编码收益。系统将据此推导阅读价值，仍须独立返回全部逐点/边事实 reviews。
-只返回 JSON，顶层 editorial、reviews 两数组；其中 reviews 每项 id 和 supported（JSON 布尔值）。每个图、每个待核验项各一次，不改图。'''
+只返回 JSON，顶层 editorial、reviews 两数组；其中 reviews 每项 id 和 supported（JSON 布尔值）。required_fact_ids 按图 ID 列出此轮唯一待逐项核实的事实编号；逐字使用这些编号，每个恰好一次。若所有 required_fact_ids 都是空数组，就返回 reviews:[]（不代表没有做独立阅读价值评审）。图 ID 只用于 editorial；P/M 编号只用于引用正文或显示标记，不是事实编号，不可将它们拼接成新 ID。每个图 editorial 各一次，不改图。'''
 
 
 _HIDDEN = {"id", "kind", "anchor", "question", "context_refs", "evidence", "evidence_source", "mode", "status", "move", "ref", "initial", "end_states"}

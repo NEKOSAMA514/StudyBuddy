@@ -7,7 +7,7 @@ import pytest
 from app.analysis.inline_visuals import checked_visuals
 from app.analysis.visual_pass import illustrate_note
 from .test_trajectory_visuals import trajectory, ANCHOR, SOURCES
-from .test_visual_editorial_gate import Reviewer, editorial
+from .test_visual_editorial_gate import Reviewer
 
 
 @pytest.mark.parametrize("mode", ["process", "trend"])
@@ -30,12 +30,21 @@ def test_production_generation_and_reload_preserve_only_supported_trajectory(mod
             assert [payload["contexts"][r] for r in card["context_refs"]] == SOURCES
             assert card["points"][-1]["status"] == "goal"
             checks = [{"id": p["id"], "supported": True} for p in card["points"]]
+            assert payload["required_fact_ids"] == {"F1": [p["id"] for p in card["points"]]}
             if outcome == "misattribution":
                 checks[-1]["supported"] = False
             elif outcome == "incomplete":
                 checks.pop(1)
-            return validate({"editorial": [editorial("F1", "text_clearer" if outcome == "text" else "diagram_clearer")],
-                             "reviews": checks})
+            prose_ref = next(k for k, quote in payload["prose_refs"].items() if quote == ANCHOR)
+            mark_refs = payload["rendering"]["F1"]["mark_refs"]
+            marks = [next(k for k, text in mark_refs.items() if text == point["label"]) for point in fig["points"][:2]]
+            comparison = {"prose_refs":[prose_ref], "prose_actions":["read"] if outcome == "text" else ["read", "align"],
+                          "prose_task":"Read the account and align the pivotal events.", "diagram_actions":["read"],
+                          "diagram_refs":marks, "encoding":"phase" if mode == "process" else "state",
+                          "diagram_task":"See the first two events together along the trajectory.",
+                          "complete":True, "extra_effort":False, "misleading":False}
+            return validate({"editorial": [{"id":"F1", "plain_answer":"The trajectory distinguishes the observed events and the aspiration.",
+                                            "comparison":comparison}], "reviews": checks})
     model = Model(None)
     from types import SimpleNamespace
     model.settings = SimpleNamespace(llm_input_text_limit=20000, llm_section_concurrency=1)

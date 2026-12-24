@@ -127,3 +127,37 @@ def test_invalid_cobatched_figure_does_not_erase_other_complete_review(malformed
     if malformed != "unsupported_fact":
         assert model.result["invalid_editorial"] and model.result["invalid_editorial"][0].startswith("F1:")
     assert next(d for d in model.result["editorial"] if d["id"] == "F2")["comparison"]["prose_quotes"] == [BODY]
+
+
+@pytest.mark.parametrize("wrong_ids", [[], ["F1", "F2"], ["F1M1", "F2M1"], ["M1"]])
+def test_mechanical_figures_explicitly_have_no_required_fact_ids(wrong_ids):
+    from .test_visual_editorial_gate import STEPS, BARS, editorial
+    class MechanicalReviewer(Reviewer):
+        failure = None
+        async def generate(self, operation, payload, validate):
+            from .visual_review_fakes import observed_review
+            assert payload["required_fact_ids"] == {"F1": [], "F2": []}
+            try:
+                self.result = validate(observed_review({"editorial":[editorial("F1", "text_clearer"), editorial("F2", "text_clearer")],
+                                                       "reviews":[{"id":key,"supported":True} for key in wrong_ids]}, payload))
+            except ValueError as exc:
+                self.failure = str(exc)
+                raise
+            return self.result
+    model = MechanicalReviewer(None)
+    assert asyncio.run(_review_reading_value([STEPS, BARS], VisualJob({"chapter_id":"C"}, BODY, (SOURCE,)), model)) == []
+    if wrong_ids:
+        assert "visual_review_ids_must_match" in model.failure
+    else:
+        assert [d["verdict"] for d in model.result["editorial"]] == ["text_clearer", "text_clearer"]
+
+
+def test_required_fact_ids_only_list_actual_per_item_fact_checks():
+    from .test_visual_editorial_gate import STEPS, editorial
+    from .visual_review_fakes import observed_review
+    class MixedReviewer(Reviewer):
+        async def generate(self, operation, payload, validate):
+            assert payload["required_fact_ids"] == {"F1":["F1E1"], "F2":[]}
+            return validate(observed_review({"editorial":[editorial("F1", "diagram_clearer"), editorial("F2", "diagram_clearer")],
+                                             "reviews":[{"id":"F1E1", "supported":True}, {"id":"F1E1", "supported":True}]}, payload))
+    assert asyncio.run(_review_reading_value([CARD, STEPS], VisualJob({"chapter_id":"C"}, BODY, (SOURCE,)), MixedReviewer(None))) == [STEPS]
