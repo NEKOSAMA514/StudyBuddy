@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
-from .markdown import heading_parser
+from .markdown import heading_parser, text_parser
 from .scene_visuals import grounded_scene, usable_scene
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
@@ -23,6 +23,7 @@ class _Placement(_Data):
 
 class _Figure(_Placement):
     evidence: str = Field(min_length=6, max_length=300)
+    evidence_source: Literal["material", "note"] = "material"
 
 
 class _Case(_Data):
@@ -79,6 +80,10 @@ class _Edge(_Data):
     evidence: str = Field(min_length=3, max_length=300)
 
 
+class _InterpretationEdge(_Edge):
+    evidence_source: Literal["material", "note"] = "material"
+
+
 class _Graph(_Figure):
     kind: Literal["graph"]
     nodes: list[Short] = Field(min_length=2, max_length=8)
@@ -88,7 +93,7 @@ class _Graph(_Figure):
 class _Interpretation(_Placement):
     kind: Literal["interpretation"]
     nodes: list[Short] = Field(min_length=2, max_length=8)
-    edges: list[_Edge] = Field(min_length=1, max_length=12)
+    edges: list[_InterpretationEdge] = Field(min_length=1, max_length=12)
 
 
 class _Frame(_Data):
@@ -254,6 +259,104 @@ def _verbatim_evidence(quote, sources):
     return next(iter(found), None)
 
 
+def _exact_evidence(quote, sources):
+    """Note citations do not inherit the OCR punctuation/whitespace repair."""
+    return quote if any(quote in source for source in sources) else None
+
+
+def note_evidence_passages(markdown):
+    """Reader-visible text and exact continuous Markdown ranges.
+
+    Plain visible blocks omit formatting, links' destinations and hidden tokens.
+    In addition, safe adjacent source blocks retain their original line breaks,
+    formatting and list markers. Never synthesize a quote by skipping content.
+    """
+    lines = markdown.splitlines(keepends=True)
+    passages = []
+    environment = {}
+    tokens = text_parser.parse(markdown, environment)
+    hidden_ranges = [ref["map"] for ref in (*environment.get("references", {}).values(),
+                     *environment.get("duplicate_refs", ())) if ref.get("map")]
+    raw_ranges = []
+    allowed_blocks = {"paragraph_open", "paragraph_close", "heading_open", "heading_close",
+                      "ordered_list_open", "ordered_list_close", "bullet_list_open", "bullet_list_close",
+                      "blockquote_open", "blockquote_close", "list_item_open", "list_item_close", "inline"}
+    allowed_inline = {"text", "softbreak", "hardbreak", "code_inline", "em_open", "em_close",
+                      "strong_open", "strong_close", "s_open", "s_close", "math_inline", "math_inline_double"}
+    for i, token in enumerate(tokens):
+        if token.type in allowed_blocks and token.level == 0 and token.map and token.nesting == 1:
+            end = next((j for j in range(i + 1, len(tokens))
+                        if tokens[j].type == token.type.replace("_open", "_close") and tokens[j].level == 0), i)
+            if end > i and all(t.type in allowed_blocks and (t.type != "inline" or
+                    all(c.type in allowed_inline for c in (t.children or ()))) for t in tokens[i+1:end]):
+                raw_ranges.append(tuple(token.map))
+        if token.type in {"fence", "code_block", "math_block"}:
+            value = token.content.rstrip("\n")
+            if token.type == "math_block":
+                value = token.markup + value + token.markup
+            if value.strip():
+                passages.append(value)
+        elif token.type == "table_open" and token.map:
+            raw = "".join(lines[token.map[0]:token.map[1]]).strip()
+            end = next((j for j in range(i + 1, len(tokens)) if tokens[j].type == "table_close"), i)
+            cells = [t for t in tokens[i+1:end] if t.type == "inline"]
+            # A table containing link destinations, hidden tags, images or surplus
+            # cells is not safe to expose as raw evidence; its visible cells still are.
+            rows = [line.strip() for line in raw.splitlines()]
+            width = rows[0].count("|") if rows else 0
+            if (rows and all(line.startswith("|") and line.endswith("|") and line.count("|") == width
+                             for line in rows) and len(cells) == (len(rows) - 1) * (width - 1)
+                    and all(all(c.type == "text" for c in (t.children or ())) for t in cells)):
+                passages.append(raw)
+                if token.level == 0:
+                    raw_ranges.append(tuple(token.map))
+        elif token.type == "inline":
+            parts = []
+            def flush():
+                value = "".join(parts).strip()
+                if value:
+                    passages.append(value)
+                parts.clear()
+            for child in token.children or ():
+                if child.type in {"text", "code_inline"}:
+                    parts.append(child.content)
+                elif child.type in {"math_inline", "math_inline_double"}:
+                    parts.append(child.markup + child.content + child.markup)
+                elif child.type in {"softbreak", "hardbreak"}:
+                    parts.append("\n")
+                elif child.type in {"image", "html_inline"}:
+                    flush()
+            flush()
+    # A block quote can include several adjacent Markdown blocks. The only
+    # allowable gaps between safe ranges are actual blank lines. This excludes
+    # comments, references, and all other skipped source lines. O(number of
+    # blocks), not a quadratic enumeration of every possible quote.
+    start = end = None
+    for left, right in raw_ranges:
+        if any(left < stop and start_line < right for start_line, stop in hidden_ranges):
+            continue
+        raw = "".join(lines[left:right]).strip()
+        if raw:
+            passages.append(raw)
+        if start is not None and left >= end and not "".join(lines[end:left]).strip():
+            end = right
+        else:
+            if start is not None:
+                passages.append("".join(lines[start:end]).strip())
+            start, end = left, right
+    if start is not None:
+        passages.append("".join(lines[start:end]).strip())
+    return tuple(dict.fromkeys(passages))
+
+
+def note_visual_evidence_present(visual, passages):
+    """Check only note provenance when moving an already validated figure."""
+    if visual.get("kind") == "interpretation":
+        return all(edge.get("evidence_source") != "note" or _exact_evidence(edge["evidence"], passages)
+                   for edge in visual["edges"])
+    return visual.get("evidence_source") != "note" or bool(_exact_evidence(visual["evidence"], passages))
+
+
 def _literal(text, *, start_boundary=True):
     """Match an exact label while allowing OCR whitespace and guarding Latin tokens."""
     pattern = r"\s+".join(re.escape(part) for part in text.split())
@@ -405,10 +508,10 @@ def _directed_edge(edge, nodes, quote, *, allow_additive=True):
     return False
 
 
-def _grounded_graph(spec, quote):
+def _grounded_graph(spec, quote, verbatim=_verbatim_evidence):
     originals = []
     for edge in spec.edges:
-        original = _verbatim_evidence(edge.evidence, [quote])
+        original = verbatim(edge.evidence, [quote])
         if original is None:
             return None
         originals.append(original)
@@ -469,11 +572,12 @@ def _grounded_payload(spec, quote):
     return True
 
 
-def checked_visuals(raw, markdown, sources):
+def checked_visuals(raw, markdown, sources, *, note_passages=None):
     """Discard bad decoration, never the surrounding note. Quotes must be exact and local."""
     if not isinstance(raw, list) or not raw:
         return []
     sources = tuple(s for s in sources if isinstance(s, str))
+    note_passages = note_evidence_passages(markdown) if note_passages is None else tuple(note_passages)
     lines = markdown.splitlines(keepends=True)
     from itertools import accumulate
     offsets = list(accumulate(map(len, lines), initial=0))
@@ -503,23 +607,26 @@ def checked_visuals(raw, markdown, sources):
             # Each edge has its own original quote; never join independent passages.
             # This is structural/source verification, not semantic approval. New
             # interpretations must additionally pass the independent model review.
-            if all(len(edge.evidence) >= 6 and any(edge.evidence in src for src in sources)
+            if all(len(edge.evidence) >= 6 and _exact_evidence(edge.evidence,
+                   note_passages if edge.evidence_source == "note" else sources)
                    for edge in spec.edges):
-                accepted.append(spec.model_dump())
+                accepted.append(spec.model_dump(exclude_defaults=True))
             continue
-        quote = _verbatim_evidence(spec.evidence, sources)
+        note_source = spec.evidence_source == "note"
+        verbatim = _exact_evidence if note_source else _verbatim_evidence
+        quote = verbatim(spec.evidence, note_passages if note_source else sources)
         if quote is not None and _grounded_payload(spec, quote):
-            value = {**spec.model_dump(), "evidence": quote}
+            value = {**spec.model_dump(exclude_defaults=True), "evidence": quote}
             if isinstance(spec, _Graph):
-                grounded = _grounded_graph(spec, quote)
+                grounded = _grounded_graph(spec, quote, verbatim)
                 if grounded is None:
                     continue
                 resolved, originals = grounded
-                value = {**resolved.model_dump(), "evidence": quote}
+                value = {**resolved.model_dump(exclude_defaults=True), "evidence": quote}
                 for edge, original in zip(value["edges"], originals):
                     edge["evidence"] = original
             if isinstance(spec, _Scene):
-                originals = grounded_scene(spec, quote, _verbatim_evidence)
+                originals = grounded_scene(spec, quote, verbatim)
                 if originals is None:
                     continue
                 for frame, original in zip(value["frames"], originals):
@@ -529,17 +636,17 @@ def checked_visuals(raw, markdown, sources):
 
 
 VISUAL_GUIDANCE = """正文生成完成后，独立请求可选讲解图。只为正文中最值得可视化的问题选择图形：同一实体随条件改变用 scene；同一初态的赋值轨迹用 steps；非线性影响用 graph。先问删除图后会更难看清什么，再选表达。不重复正文，不编造实例、设备、数据、关系或阶段。
-每图提供 question（读者的问题，4–96 字）、section（对应正文唯一小标题的显示文字，不带 # 或来源链接）或 anchor（正文独一无二的原样文字，6–180 字）、evidence（来自本次输入原始材料的一段连续原文，6–300 字，不拼接不改写）。compare 仅用于没有实际操作过程的静态情境；steps 用于有明确初态和逐步操作的状态变化。
+每图提供 question（读者的问题，4–96 字）、section（对应正文唯一小标题的显示文字，不带 # 或来源链接）或 anchor（正文独一无二的原样文字，6–180 字）、evidence（来自原始材料或已完成笔记可见正文的一段连续原文，6–300 字，不拼接不改写）。引用笔记须写 evidence_source:"note"，不要求引文同时存在于原材料；引用材料则省略该字段。以下“原文”均指所选证据原文。compare 仅用于没有实际操作过程的静态情境；steps 用于有明确初态和逐步操作的状态变化。
 ① kind:"compare", cases:[{label,subject,relation,target},{label,subject,relation,target}]。两组分别是场景、起点、关系、终点。自指示例：若甲终端查的是甲终端自身，写 subject:"甲终端",target:"甲终端"；不要把地址或动作当作起点。不同接收者则分别写出各自真实的起点和终点。
 ② kind:"steps", nodes:不重名的2–4个节点名, initial:按nodes顺序列出各节点起初所指的节点名或null, tracks:[{label,operations:[{source,ref,mode,label}]}]。节点是被指向的实体，不是字段：用对象名，不要把对象与它的引用字段拆成两个节点。source、ref 使用 nodes 中的原名。mode:"point" 是把 source 指向 ref 本身，"copy" 是把 ref 此刻所指的目标赋给 source。用简短的原操作作label；对比两种顺序时从同一初态给出两条等长轨迹，每条1–4步。未说明或不能推出的关系不添加；正文独立可读。"""
 
 
 VISUAL_GUIDANCE += """
-本次为正文完成后的独立可选图解请求，只返回 JSON 对象 {"visuals":[...]}；最多两张，没有合适图解时返回 {"visuals":[]}。正文只定位插入处，不得把正文中的新增概括当作原始证据。保留上述 compare、steps，另支持：
-· kind:"flow", stages:["阶段一","阶段二","阶段三"]：3–6 个不同的简短阶段，按原材料的实际连续先后顺序逐字选取；evidence 必须是一段原材料，包含全部阶段且有明确箭头、先后词或编号证明顺序。普通并列清单不画流程。
-· kind:"bars", unit:"共同单位", series:[{"label":"类别甲","value":12},{"label":"类别乙","value":8}]：2–6 个不同类别，一个类别对应一个原文明确的有限数值，至少一个非零，允许正负数；value 为 JSON 数字，不得写字符串，不得估算、换算、补零、混用量纲、改变正负号或错配数值。evidence 必须同时包含每个类别及其紧邻的数字和相同单位（或原文明示共同单位的无单位数值），使用原文中的准确标签与单位；原材料无明确数字或对应关系则不要画。
+本次为正文完成后的独立可选图解请求，只返回 JSON 对象 {"visuals":[...]}；最多两张，没有合适图解时返回 {"visuals":[]}。笔记正文可同时用于定位插入处和提供独立证据；不得引用隐藏标记、被删除的段落或其他图。保留上述 compare、steps，另支持：
+· kind:"flow", stages:["阶段一","阶段二","阶段三"]：3–6 个不同的简短阶段，按证据原文的实际连续先后顺序逐字选取；evidence 必须是一段完整的可引用原文，包含全部阶段且有明确箭头、先后词或编号证明顺序。普通并列清单不画流程。
+· kind:"bars", unit:"共同单位", series:[{"label":"类别甲","value":12},{"label":"类别乙","value":8}]：2–6 个不同类别，一个类别对应一个原文明确的有限数值，至少一个非零，允许正负数；value 为 JSON 数字，不得写字符串，不得估算、换算、补零、混用量纲、改变正负号或错配数值。evidence 必须同时包含每个类别及其紧邻的数字和相同单位（或原文明示共同单位的无单位数值），使用原文中的准确标签与单位；证据无明确数字或对应关系则不要画。
 对 Markdown 表格，若行或列共用单位，evidence 须逐字复制完整小表（包含栏目、分隔行、数据行）；label 与 unit 照抄原表，不自行美化单位或化学式，数值逐格对应。
-对于 sources 中可完整支撑本图的短材料（6–300 字），优先只给 source_ref（原样填写 R 编号），程序会逐字显示那一条原始材料，无须重抄。长材料仍给 evidence（逐字摘取连续文字）。只选能支持图中关键区别的证据，不能用正文改写代替。
+对于 sources 中可完整支撑本图的短材料（6–300 字），优先只给 source_ref（原样填写 R 编号），程序会逐字显示那一条原始材料，无须重抄。长材料仍给 evidence（逐字摘取连续文字）。笔记证据直接给 evidence_source:"note" 与逐字 evidence，无须 R 编号；可以原样引用同章连续可见的多个段落或列表，不跳过中间内容，不把分散文字拼接成一句。只选能支持图中关键区别的证据。
 每张图必须有真实证据，优先正文实有的唯一 section 或原样 anchor，不修改正文。
 """
 

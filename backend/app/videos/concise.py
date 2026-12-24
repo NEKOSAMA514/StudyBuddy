@@ -88,7 +88,7 @@ def validate_result(result, evidence, duration):
             if version not in (1, 2):
                 raise ValueError("unknown_arrangement_version")
             legacy = version == 1
-            catalog = section_catalog(originals, evidence, legacy=legacy)
+            catalog = section_catalog(originals, evidence, legacy=legacy, arrangement=result["arrangement"])
             plan, expected_chapters = assemble(result["arrangement"], catalog, legacy=legacy)
             if result["title"] != plan["title"] or result["chapters"] != expected_chapters:
                 raise ValueError("display_differs_from_source")

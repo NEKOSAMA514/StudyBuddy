@@ -2,8 +2,8 @@
 from collections import Counter
 import re
 from ..analysis.markdown import heading_parser, markdown_text, map_links
-from ..analysis.inline_visuals import checked_visuals
-from ..analysis.visual_material import video_visual_sources
+from ..analysis.inline_visuals import checked_visuals, note_evidence_passages, note_visual_evidence_present
+from ..analysis.visual_material import video_visual_sources, note_metadata_passages
 from .schemas import ConciseArrangement, source_time_ranges
 from .timestamps import plain_timestamps, TIME_LINK
 
@@ -13,15 +13,19 @@ def check_editorial_title(title):
         raise ValueError("use_content_title_not_editorial_instructions")
 
 
-def section_catalog(chapters, evidence, *, legacy=False, point_limit=480):
+def _arranged_titles(plan):
+    return note_metadata_passages({"note_style": "concise", "title": plan["title"], "chapters": plan["groups"]})
+
+
+def _arranged_passages(plan, catalog):
+    return (*_arranged_titles(plan), *(p for group in plan["groups"]
+             for p in note_evidence_passages("\n\n".join(catalog[key][1] for key in group["sections"]))))
+
+
+def section_catalog(chapters, evidence, *, legacy=False, point_limit=480, arrangement=None):
     catalog = {}
     for chapter in chapters:
         markdown = chapter["markdown"]
-        if "visuals" in chapter:
-            # Revalidate against the exact original input slices before reusing
-            # any saved figure in a differently arranged display group.
-            source_texts = video_visual_sources(chapter, evidence)
-            chapter = {**chapter, "visuals": checked_visuals(chapter["visuals"], markdown, source_texts)}
         lines = markdown.splitlines(keepends=True)
         headings = [t for t in heading_parser.parse(markdown)
                     if t.type == "heading_open" and t.level == 0 and t.tag == "h2"]
@@ -56,6 +60,20 @@ def section_catalog(chapters, evidence, *, legacy=False, point_limit=480):
             if len(point) > point_limit or not point:
                 entry["keep"] = True  # 仅凭截断预览不能判定整节可删。
             catalog[key] = (entry, text, chapter, records)
+    if any("visuals" in chapter for chapter in chapters):
+        # Validate note citations against the exact final displayed groups when
+        # the arrangement is known, not a source order that may omit/move text.
+        passages = (_arranged_passages(ConciseArrangement.model_validate(arrangement).model_dump(), catalog)
+                    if arrangement is not None else tuple(
+                        p for chapter in chapters for p in note_evidence_passages(chapter["markdown"])))
+        verified = {}
+        for chapter in chapters:
+            if "visuals" in chapter:
+                source_texts = video_visual_sources(chapter, evidence)
+                verified[chapter["chapter_id"]] = {**chapter, "visuals": checked_visuals(
+                    chapter["visuals"], chapter["markdown"], source_texts, note_passages=passages)}
+        catalog = {key: (entry, text, verified.get(chapter["chapter_id"], chapter), records)
+                   for key, (entry, text, chapter, records) in catalog.items()}
     return catalog
 
 
@@ -69,6 +87,7 @@ def assemble(raw, catalog, *, legacy=False):
         raise ValueError("each_section_must_appear_exactly_once")
     if any(catalog[key][0].get("keep") for key in omitted):
         raise ValueError("keep_sections_with_incomplete_preview")
+    passages = _arranged_passages(plan, catalog)
     for title in [plan["title"], *(group["title"] for group in plan["groups"])]:
         if not legacy:
             check_editorial_title(title)
@@ -92,12 +111,13 @@ def assemble(raw, catalog, *, legacy=False):
             for visual in source.get("visuals", []):
                 if (visual.get("anchor") in text and visual not in candidates):
                     candidates.append(visual)
-        # The catalog has already checked shape and original evidence; arrangement
-        # only needs to confirm the current anchor is still unambiguous.
+        # Captions grounded in note text must still be in the final displayed
+        # chapter, not a discarded or separately grouped subsection.
         visuals = []
         for visual in candidates:
             if (chapters[-1]["markdown"].count(visual["anchor"]) == 1 and
-                    not any(v["anchor"] == visual["anchor"] for v in visuals)):
+                    not any(v["anchor"] == visual["anchor"] for v in visuals) and
+                    note_visual_evidence_present(visual, passages)):
                 visuals.append(visual)
                 if len(visuals) == 2:
                     break

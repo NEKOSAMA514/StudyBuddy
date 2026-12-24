@@ -3,7 +3,16 @@ from copy import deepcopy
 from dataclasses import dataclass
 from collections.abc import Mapping
 
-from .inline_visuals import checked_visuals
+from .inline_visuals import checked_visuals, note_evidence_passages
+
+
+def note_metadata_passages(note):
+    """Reader-visible titles and final detailed overview (not outline previews)."""
+    values = [note.get("title"), *(chapter.get("title") for chapter in note.get("chapters", ()))]
+    if note.get("note_style") != "concise":
+        values.extend(note.get("overview_paragraphs", ()))
+    return tuple(value for value in values if isinstance(value, str) and value.strip()
+                 and "<!--" not in value and "-->" not in value)
 
 
 @dataclass
@@ -12,6 +21,11 @@ class VisualJob:
     markdown: str
     sources: tuple[str, ...]
     sections: tuple[str, ...] = ()
+    note_passages: tuple[str, ...] | None = None
+
+    def __post_init__(self):
+        if self.note_passages is None:
+            self.note_passages = note_evidence_passages(self.markdown)
 
 
 def _sources(chapter, records, kind):
@@ -91,13 +105,15 @@ class VisualBatch:
         if self._arranged:
             from ..videos.concise_arrangement import section_catalog
 
-            catalog = section_catalog(chapters, self._records, legacy=self._legacy)
+            catalog = section_catalog(chapters, self._records, legacy=self._legacy, arrangement=self._note["arrangement"])
             omitted = set(note["arrangement"].get("omitted", ()))
             for key, (_, markdown, chapter, _) in catalog.items():
                 if key not in omitted:
                     sections.setdefault(chapter["chapter_id"], []).append(markdown)
         detailed_video = kind == "video" and not self._arranged and note.get("note_style") != "concise"
         speech_positions = _speech_positions(self._records) if kind == "video" else None
+        note_passages = tuple(dict.fromkeys((*note_metadata_passages(self._note),
+            *(p for chapter in self._note["chapters"] for p in note_evidence_passages(chapter["markdown"])))))
 
         for chapter in chapters:
             retained = tuple(sections.get(chapter["chapter_id"], ()))
@@ -107,13 +123,13 @@ class VisualBatch:
             source_texts = (video_visual_sources(chapter, self._records, allow_legacy_join=detailed_video,
                                                 speech_positions=speech_positions) if kind == "video"
                             else tuple(_sources(chapter, self._records, kind)))
-            if markdown.strip() and source_texts:
-                self.jobs.append(VisualJob(chapter, markdown, tuple(dict.fromkeys(source_texts)), retained))
+            if markdown.strip() and (source_texts or note_evidence_passages(markdown)):
+                self.jobs.append(VisualJob(chapter, markdown, tuple(dict.fromkeys(source_texts)), retained, note_passages))
 
     def apply(self, job, raw_visuals):
         if not any(job is existing for existing in self.jobs):
             raise ValueError("visual_job_does_not_belong_to_batch")
-        visuals = checked_visuals(raw_visuals, job.markdown, job.sources)
+        visuals = checked_visuals(raw_visuals, job.markdown, job.sources, note_passages=job.note_passages)
         # A joined view can create a synthetic anchor or hide ambiguity in source
         # text. Enforce the original chapter and an individually retained section.
         visuals = [v for v in visuals if job.chapter["markdown"].count(v["anchor"]) == 1
@@ -127,7 +143,8 @@ class VisualBatch:
         if self._arranged:
             from ..videos.concise_arrangement import assemble, section_catalog
 
-            catalog = section_catalog(self._note["source_chapters"], self._records, legacy=self._legacy)
+            catalog = section_catalog(self._note["source_chapters"], self._records, legacy=self._legacy,
+                                      arrangement=self._note["arrangement"])
             _, self._note["chapters"] = assemble(self._note["arrangement"], catalog, legacy=self._legacy)
         return deepcopy(self._note)
 
