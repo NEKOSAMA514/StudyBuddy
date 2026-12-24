@@ -107,6 +107,12 @@ def classify_error(body):
 _observed_phase = ContextVar("eval_visual_phase", default="drawing")
 
 
+def persisted_modes(figures):
+    """Split saved alternate presentations from appended diagrams, not just drafts."""
+    in_place = sum((figure.get("presentation") or {}).get("mode") == "replace" for figure in figures)
+    return {"in_place": in_place, "appended": len(figures) - in_place}
+
+
 def figure_outcome(events, responses, validations, reviews, persisted):
     if persisted:
         return "figures"
@@ -329,7 +335,7 @@ async def run(args, manifest, cases, db):
                        legal=early_legal+sum(v.get("legal_count",0) for v in vc),
                        submitted_to_review=sum(v["submitted"] for v in model.review_counts),
                        independent_review_passed=sum(v["approved"] for v in model.review_counts),
-                       persisted=len(figures),
+                       persisted=len(figures), persisted_modes=persisted_modes(figures),
                        status=figure_outcome(model.events, model.responses, model.validations, model.review_counts, len(figures)),
                        output_file=f"{label}.json", raw_generation_responses=len(generated_responses))
             dump(args.out / row["output_file"], {"task_id":case["task_id"],"source_id":case["source_id"],

@@ -33,3 +33,10 @@ def test_terminal_transport_failure_not_an_empty_or_rejected_figure():
 def test_early_complete_candidate_is_not_mistaken_for_a_nomination():
     early = {**draft("discovery", 1), "proposal_count": 0, "early_candidates": 1}
     assert figure_outcome([{"http": 200}], [early], [], [], 0) == "schema_or_evidence_rejected"
+
+
+
+def test_saved_presentation_modes_are_distinct():
+    from visual_dataset_eval import persisted_modes
+    assert persisted_modes([]) == {"in_place": 0, "appended": 0}
+    assert persisted_modes([{"kind":"compare"}, {"kind":"position","presentation":{"mode":"replace"}}, {"kind":"flow","presentation":None}]) == {"in_place":1, "appended":2}
