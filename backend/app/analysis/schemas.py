@@ -22,7 +22,7 @@ class VisualDraft(Record):
 
 
 class VisualSuggestions(Record):
-    visuals: list[Any] = Field(max_length=2)
+    visuals: list[Any]
 
 
 class VisualReview(Record):

@@ -708,7 +708,9 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
         pos = markdown.index(anchor)
         return any(left <= pos and pos + len(anchor) <= right for left, right in spans)
     accepted = []
-    for item in raw[:2]:
+    for index, item in enumerate(raw):
+        if index >= 2 and not (isinstance(item, dict) and item.get("kind") == "drawing"):
+            continue  # Preserve the legacy optional-layout contract.
         if isinstance(item, dict) and item.get("kind") == "drawing":
             from .model_drawing import checked_svg
             anchor, quote, question = (item.get(key) for key in ("anchor", "evidence", "question"))

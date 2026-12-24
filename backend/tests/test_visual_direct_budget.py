@@ -45,16 +45,31 @@ def test_wire_message_lists_complete_chapters_as_peers_without_duplicate_anchors
     assert any("concise" in m["content"] for m in messages[:-1])
 
 
-def test_oversize_never_sent_and_long_notes_have_a_hard_packet_limit():
-    jobs=[make_job(i, str(i)*5000) for i in range(9)]
-    jobs.insert(0,make_job(10,"x"*20000))
-    packets=list(direct_packets(jobs,Meter()))
-    assert [p["chapter_id"] for _,p in packets]==["C0","C8"]
-    assert all(Meter().input_characters("visuals",p)<=10000 for _,p in packets)
+def test_long_note_sends_every_chapter_in_order_once_with_no_middle_loss():
+    # Each fits the user's setting, but neither the old 10k threshold nor
+    # the two-packet shortcut. No part of a chapter appears twice on wire.
+    jobs = [make_job(i, str(i)*12000) for i in range(9)]
+    packets = list(direct_packets(jobs, Meter()))
+    assert len(packets) == 5
+    rows = [r for _, p in packets for r in [p, *p.get("other_chapters", ())]]
+    assert [(r["chapter_id"], r["finished_markdown"]) for r in rows] == [
+        (j.chapter["chapter_id"], j.markdown) for j in jobs]
+    assert all(Meter().input_characters("visuals",p)<=Meter.settings.llm_input_text_limit for _,p in packets)
 
 
-@pytest.mark.parametrize("bad", ["rate", "truncated", "invalid"])
-def test_invalid_or_rate_limited_drawing_never_resends_or_loses_prose(monkeypatch,bad):
+def test_oversize_chapter_split_without_overlapping_or_cutting_other_chapters():
+    meter = Meter()
+    meter.settings = SimpleNamespace(llm_input_text_limit=3200)
+    jobs = [make_job(1,"a"*4200+"\n"+"b"*4400), make_job(2, "Another readable chapter.")]
+    packets = list(direct_packets(jobs, meter))
+    rows = [r for _, p in packets for r in [p, *p.get("other_chapters", ())]]
+    assert "".join(r["finished_markdown"] for r in rows if r["chapter_id"]=="C1") == jobs[0].markdown
+    assert rows[-1]["chapter_id"]=="C2" and rows[-1]["finished_markdown"]==jobs[-1].markdown
+    assert all(meter.input_characters("visuals",p)<=3200 for _,p in packets)
+
+
+@pytest.mark.parametrize("bad,output", [("rate",700), ("truncated",6400), ("invalid",16384)])
+def test_invalid_or_rate_limited_drawing_never_resends_or_loses_prose(monkeypatch,bad,output):
     sent=[]
     async def respond(request):
         body=json.loads(request.content);sent.append(body)
@@ -66,10 +81,10 @@ def test_invalid_or_rate_limited_drawing_never_resends_or_loses_prose(monkeypatc
     monkeypatch.setattr(httpx,"AsyncClient",lambda **kw:original(transport=httpx.MockTransport(respond),**kw))
     n={"complete":True,"chapters":[{"chapter_id":f"C{i}","markdown":f"Chapter {i} is unchanged and unique."} for i in range(9)]}
     async def go():
-        async with ModelClient(Settings(llm_key="fake",llm_stream=False,llm_model="deepseek-ai/DeepSeek-V4.1-Flash-1017")) as m:
+        async with ModelClient(Settings(llm_key="fake",llm_stream=False,llm_output_tokens={**Settings().llm_output_tokens,"overview":output},llm_model="deepseek-ai/DeepSeek-V4.1-Flash-1017")) as m:
             return await illustrate_note(n,[],"document",m,{})
     assert asyncio.run(go())==n
-    assert len(sent)==1 and sent[0]["max_tokens"]<=1500
+    assert len(sent)==1 and sent[0]["max_tokens"]==output
     assert sent[0]["thinking"]=={"type":"disabled"}
 
 @pytest.mark.parametrize("reply", ["drawing", "missing", "foreign_chapter", "wrong_quote", "old_layout"])
@@ -101,3 +116,31 @@ def test_packet_saves_only_authored_svg_with_its_actual_chapter(reply):
         figure, = result["chapters"][1]["visuals"]
         assert figure["svg"].encode() == raw["svg"].encode()
         assert figure["anchor"] == figure["evidence"] == second and figure["evidence_source"] == "note"
+
+def test_multiple_valid_drawings_in_one_response_survive_invalid_first_and_later_batches():
+    from app.analysis.schemas import VisualSuggestions
+    svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 50'><circle cx='20' cy='20' r='8'/></svg>"
+    texts = [f"At station {n}, the river turns to the east." for n in range(4)]
+    def drawing(cid, quote):
+        return {"kind": "drawing", "chapter_id": cid, "question": "Which way?",
+                "evidence": quote, "svg": svg}
+    class Model(Meter):
+        settings = SimpleNamespace(llm_input_text_limit=1600)
+        calls = []
+        def check_stop(self): pass
+        async def generate(self, op, payload, validate):
+            rows = [payload, *payload.get("other_chapters", ())]
+            self.calls.append([r["finished_markdown"] for r in rows])
+            figures = [drawing("C0", "Missing quotation.")]
+            if texts[0] in rows[0]["finished_markdown"]:
+                figures.append({**drawing("C0", texts[0]), "anchor": texts[-1]})
+            for r in rows:
+                figures.extend(drawing(r["chapter_id"], t) for t in texts if t in r["finished_markdown"])
+            return validate(VisualSuggestions(visuals=figures).model_dump())
+    paragraphs = [texts[0], texts[1], texts[2], "filler "*100, texts[3]]
+    note = {"complete": True, "chapters": [{"chapter_id": "C0", "markdown": "\n\n".join(paragraphs)}]}
+    m = Model()
+    res = asyncio.run(illustrate_note(note, [], "document", m, {}))
+    assert len(m.calls) > 1
+    assert "".join(t for group in m.calls for t in group) == note["chapters"][0]["markdown"]
+    assert [f["anchor"] for f in res["chapters"][0]["visuals"]] == texts

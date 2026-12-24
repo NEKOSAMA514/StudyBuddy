@@ -144,7 +144,7 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
         sent = json.loads(request.content)
         assert payload["visual_plan"] == "direct"
         assert sum(len(m["content"]) for m in sent["messages"]) <= 6000
-        assert sent["max_tokens"] == min(tokens["overview"], 1500)
+        assert sent["max_tokens"] == tokens["overview"]
         assert set(payload) == {"visual_plan", "finished_markdown", "task"}
         assert payload["finished_markdown"] and all(payload["finished_markdown"].values())
     with app.state.sessions() as session:

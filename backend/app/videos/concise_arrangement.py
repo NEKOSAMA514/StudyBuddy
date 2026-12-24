@@ -115,12 +115,11 @@ def assemble(raw, catalog, *, legacy=False):
         # chapter, not a discarded or separately grouped subsection.
         visuals = []
         for visual in candidates:
-            if (chapters[-1]["markdown"].count(visual["anchor"]) == 1 and
+            if ((visual.get("kind") == "drawing" or len(visuals) < 2) and
+                    chapters[-1]["markdown"].count(visual["anchor"]) == 1 and
                     not any(v["anchor"] == visual["anchor"] for v in visuals) and
                     note_visual_evidence_present(visual, passages)):
                 visuals.append(visual)
-                if len(visuals) == 2:
-                    break
         if visuals:
             chapters[-1]["visuals"] = visuals
     return plan, chapters

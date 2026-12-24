@@ -414,9 +414,6 @@ class ModelClient:
 
     async def stage_request(self, operation, messages):
         output = self.settings.llm_output_tokens["chapters" if operation == "concise" else "overview" if operation in {"visuals", "visuals_verify"} else operation]
-        if operation in {"visuals", "visuals_verify"}:
-            from .visual_direct import OUTPUT_LIMIT
-            output = min(output, OUTPUT_LIMIT)
         try:
             return await self.request(messages, max_tokens=output,
                                       **({"json_mode": False} if operation == "chapters" else {}))

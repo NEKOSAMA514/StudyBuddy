@@ -17,7 +17,8 @@ BARS_SOURCE = "A: 0 ms; B: 12.5 ms."
 SOURCE = FLOW_SOURCE + " " + BARS_SOURCE
 FLOW_ANCHOR = "All three steps form a continuous production process."
 BARS_ANCHOR = "Method B takes 12.5 ms more than method A, which has no delay."
-BODY = FLOW_ANCHOR + "\n\n" + BARS_ANCHOR
+JOIN_ANCHOR = "Both paths converge in the holding pool before the final stage."
+BODY = "\n\n".join((FLOW_ANCHOR, BARS_ANCHOR, JOIN_ANCHOR))
 FLOW = {"kind": "flow", "question": "What is the order of operations?",
         "anchor": FLOW_ANCHOR, "evidence": FLOW_SOURCE,
         "stages": ["Collect data", "Validate data", "Publish report"]}
@@ -29,6 +30,7 @@ DRAWING = {"kind": "drawing", "question": "How does the process progress?",
            "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect x="2" y="2" width="20" height="16" fill="#123456"/><path d="M22 10 L78 10" stroke="#123456"/><rect x="78" y="2" width="20" height="16" fill="#123456"/></svg>'}
 SECOND_DRAWING = {**DRAWING, "question": "How do the measurements compare?",
                   "anchor": BARS_ANCHOR, "evidence": BARS_ANCHOR}
+THIRD_DRAWING = {**DRAWING, "question": "Where do the paths meet?", "anchor": JOIN_ANCHOR, "evidence": JOIN_ANCHOR}
 ANCHOR = "Reference assignment points to the same object."
 FIGURE = {"kind":"compare", "anchor":ANCHOR, "question":"What changes on assignment?",
           "evidence":"Value assignment copies the value; reference assignment points to an object.",
@@ -68,7 +70,7 @@ def install_model(monkeypatch, case, kind):
             drawing = {**DRAWING, "chapter_id": cid}
             second = {**SECOND_DRAWING, "chapter_id": cid}
             if case == "grounded":
-                value = {"visuals": [drawing, second]}
+                value = {"visuals": [drawing, second, {**THIRD_DRAWING, "chapter_id": cid}]}
             elif case == "compact":
                 value = {"visuals": [{k:v for k,v in drawing.items() if k not in ("anchor", "evidence_source")}]}
             elif case == "wrong_source":
@@ -165,7 +167,7 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     assert FLOW_ANCHOR in chapter["markdown"] and BARS_ANCHOR in chapter["markdown"]
     assert "<!-- visuals:" not in chapter["markdown"]
     if case in ("grounded", "compact", "mixed"):
-        expected = [DRAWING]  # one complete picture per model packet
+        expected = [DRAWING, SECOND_DRAWING, THIRD_DRAWING] if case == "grounded" else [DRAWING]
         actual = chapter["visuals"]
         assert len(actual) == len(expected)
         for saved, desired in zip(actual, expected, strict=True):
@@ -190,7 +192,8 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
         elif operation == "visuals":
             assert payload["visual_plan"] == "direct"
             assert set(payload) == {"finished_markdown", "visual_plan", "task"}
-            assert body["max_tokens"] <= 1500
+            from app.analysis.budgets import OUTPUT_TOKENS
+            assert body["max_tokens"] == OUTPUT_TOKENS["overview"]
             assert list(payload["finished_markdown"]) == [chapter["chapter_id"]]
             body_text = payload["finished_markdown"][chapter["chapter_id"]]
             assert FLOW_ANCHOR in body_text and BARS_ANCHOR in body_text

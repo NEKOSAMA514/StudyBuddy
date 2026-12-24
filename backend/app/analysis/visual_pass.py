@@ -1033,8 +1033,7 @@ async def _review_reading_value(figures, job, model, rejected=None, *, stop_on_p
     prose_passages = note_evidence_passages(job.markdown)
     refs = review_prose_refs(prose_passages)
     indexed = {**payload, "prose_refs": refs}
-    from .visual_direct import PACKET_CHARACTERS
-    limit = min(model.settings.llm_input_text_limit, PACKET_CHARACTERS)
+    limit = model.settings.llm_input_text_limit
     if model.input_characters("visuals_verify", indexed) <= limit:
         payload = indexed
     else:
@@ -1217,33 +1216,44 @@ async def illustrate_note(note, records, kind, model, timings):
     try:
         batch = visual_jobs(note, records, kind)
         packets = list(direct_packets(batch.jobs, model))
+        by_id = {job.chapter["chapter_id"]: job for job in batch.jobs}
+        candidates = {}
+        covered = {job.chapter["chapter_id"] for group, _ in packets for job in group}
         emit(model, "preparing", operation="visuals",
-             message=f"模型直接绘制 SVG 图片：本次覆盖 {sum(len(group) for group, _ in packets)}/{len(batch.jobs)} 章，最多 {len(packets)} 次请求。")
+             message=f"模型直接绘制 SVG：按设置可覆盖 {len(covered)}/{len(batch.jobs)} 章，共 {len(packets)} 批，正文不重复发送。")
         for group, payload in packets:
             model.check_stop()
             try:
-                result = await asyncio.wait_for(model.generate("visuals", payload, lambda value: value), timeout=90)
-                accepted = False
-                for raw in result["visuals"][:1]:
+                result = await model.generate("visuals", payload, lambda value: value)
+                sent = {r["chapter_id"]: r["finished_markdown"] for r in [payload, *payload.get("other_chapters", ())]}
+                for raw in result["visuals"]:
                     if not isinstance(raw, dict) or raw.get("kind") != "drawing":
                         continue
                     cid = raw.get("chapter_id", group[0].chapter["chapter_id"] if len(group) == 1 else None)
-                    job = next((j for j in group if j.chapter["chapter_id"] == cid), None)
-                    if job is None or raw.get("evidence_source", "note") != "note":
+                    quote = raw.get("evidence")
+                    anchor = raw.get("anchor", quote)
+                    if (not isinstance(cid, str) or cid not in sent or raw.get("evidence_source", "note") != "note"
+                            or not isinstance(quote, str) or quote not in sent[cid]
+                            or not isinstance(anchor, str) or anchor not in sent[cid]):
                         continue
-                    # Only image placement/provenance is resolved locally. The drawing bytes,
-                    # labels, coordinates and paths must already exist in the model response.
-                    candidate = {**raw, "evidence_source":"note", "anchor":raw.get("anchor", raw.get("evidence"))}
-                    batch.apply(job, [candidate])
-                    accepted = bool(job.chapter.get("visuals"))
-                if result["visuals"] and not accepted:
+                    candidates.setdefault(cid, []).append({**raw, "evidence_source": "note",
+                                                          "anchor": anchor})
+                if result["visuals"] and not any(candidates.get(cid) for cid in sent):
                     emit(model, "saved", operation="visuals", level="warning",
-                         message="模型的图片或原文定位未通过校验，已保留正文，未使用替代图。")
+                         message="未找到可定位到本批原文的图片，已保留正文。")
             except (AppError, TimeoutError) as exc:
-                warning = "模型在配图输出上限内未画完图片，已保留正文，不会自动重试。" if isinstance(exc, AppError) and exc.code == "model_output_truncated" else "本批图片未完成，已保留笔记正文。"
+                truncated = isinstance(exc, AppError) and exc.code == "model_output_truncated"
+                warning = ("模型或当前输出设置截断了本批图解，已保留正文，不会重发本批。"
+                           if truncated else "本批图片未完成，已保留笔记正文。")
                 emit(model, "saved", operation="visuals", level="warning", message=warning)
-                if isinstance(exc, TimeoutError) or exc.code != "invalid_model_output":
+                if isinstance(exc, TimeoutError) or exc.code not in {"invalid_model_output", "model_output_truncated"}:
                     break
+        for cid, raw in candidates.items():
+            job = by_id[cid]
+            batch.apply(job, raw)
+            if not job.chapter.get("visuals"):
+                emit(model, "saved", operation="visuals", level="warning",
+                     message="模型的图片或原文定位未通过校验，已保留正文。")
         return batch.finish()
     except (DocumentStopped, TaskPaused, TaskInterrupted):
         raise
