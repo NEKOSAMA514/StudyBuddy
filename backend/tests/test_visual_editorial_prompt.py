@@ -19,3 +19,39 @@ def test_correction_and_redraw_can_drop_unhelpful_candidates():
     assert "不要因为已经尝试过绘图而必须重画" in prompt
     assert "若无，返回空数组" in prompt
     assert "不照搬旧断言，不换图种规避核查" in prompt
+
+
+def test_discovery_distinguishes_conditional_branches_from_actual_sequence():
+    prompt = visual_messages({"finished_markdown":"正文", "sources":[], "visual_plan":"discover"})[0]["content"]
+    assert "不同指标、不同条件或结果" in prompt
+    assert "只有所有阶段都实际按同一顺序发生才用 flow" in prompt
+
+
+def test_focused_feedback_identifies_exact_extraneous_and_misplaced_fields():
+    from app.analysis.visual_pass import _candidate_feedback, _candidate_result
+    from .test_trajectory_visuals import trajectory, ANCHOR, SOURCES
+    from .test_visual_note_generation import COMP, BODY
+    fig = trajectory()
+    malformed = {**fig, "interpretation": [{"label":"additional explanation"}]}
+    assert _candidate_result([malformed], ANCHOR, SOURCES) == ([], True)
+    assert "不允许的字段: interpretation" in _candidate_feedback([malformed], ANCHOR, SOURCES)
+    assert _candidate_result([fig], ANCHOR, SOURCES) == ([fig], False)
+    misplaced = {k:v for k,v in COMP.items() if k != "evidence"}
+    misplaced["cases"] = [{**c, "evidence": BODY} for c in COMP["cases"]]
+    feedback = _candidate_feedback([misplaced], BODY, [])
+    assert "缺少图级证据" in feedback and "cases[1] 存在不允许的字段: evidence" in feedback
+    assert "cases[2] 存在不允许的字段: evidence" in feedback
+    assert _candidate_result([misplaced], BODY, []) == ([], True)
+
+
+def test_flow_branch_edges_do_not_turn_into_a_linear_sequence():
+    from app.analysis.visual_pass import _candidate_feedback, _candidate_result
+    body = "For A choose B; for C choose D; for E choose F."
+    candidate = {"kind":"flow", "question":"Which option?", "anchor":body, "evidence":body,
+                 "stages":["choose B", "choose D", "choose F"], "edges":[], "title":"Branches"}
+    feedback = _candidate_feedback([candidate], body, [body])
+    assert "不允许的字段: edges, title" in feedback
+    assert "不能删掉条件改成串行图" in feedback
+    assert _candidate_result([candidate], body, [body]) == ([], True)
+    del candidate["edges"], candidate["title"]
+    assert _candidate_result([candidate], body, [body]) == ([], True)
