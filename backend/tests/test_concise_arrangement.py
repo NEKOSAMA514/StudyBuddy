@@ -184,8 +184,9 @@ def test_arranged_reader_export_marks_and_search(app, client, video_file, concis
     target = chapter["chapter_id"]
     assert len(concise_calls.bodies) == len(seen) > 1
     assert len(concise_calls.arrangements) == 1
-    assert len(concise_calls.visuals) == len(seen)
-    assert result["model_requests"] == len(concise_calls) == 2 * len(seen) + 1
+    assert len(concise_calls.visuals) == 1
+    assert len(concise_calls.visuals[0][1]["finished_markdown"]) == len(seen)
+    assert result["model_requests"] == len(concise_calls) == len(seen) + 2
     assert len(chapter["time_ranges"]) > 1
     md = client.get(base + "/notes?format=md").text
     assert md.count("归并主题") == 1 and "#source-" not in md and "#video-time-" not in md

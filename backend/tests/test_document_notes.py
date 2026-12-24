@@ -145,10 +145,8 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
         assert payload["visual_plan"] == "direct"
         assert sum(len(m["content"]) for m in sent["messages"]) <= 6000
         assert sent["max_tokens"] == min(tokens["overview"], 1500)
-        if payload.get("other_chapters"):
-            assert "placements" not in payload  # no first-chapter-only nominations
-        else:
-            assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
+        assert set(payload) == {"visual_plan", "finished_markdown", "task"}
+        assert payload["finished_markdown"] and all(payload["finished_markdown"].values())
     with app.state.sessions() as session:
         config = session.get(DocumentTask, task_id).config
         assert config["llm_input_text_limit"] == 6000
@@ -619,7 +617,7 @@ def test_outline_boundary_repair_is_counted_and_keeps_contiguous_sources(client,
     status = client.get(f"/api/v1/document-tasks/{identifier}").json()
     assert status["status"] == "succeeded" and status["request_count"] == len(document_models) == 5
     assert len(document_models.body_calls) == 4 and len(document_models.visual_calls) == 1
-    assert [c["chapter_id"] for c in document_models.visual_calls[0][1]["other_chapters"]] == ["C2"]
+    assert list(document_models.visual_calls[0][1]["finished_markdown"]) == ["C1", "C2"]
     notes = client.get(f"/api/v1/document-analyses/{identifier}").json()
     assert [i for c in notes["chapters"] for i in c["source_ids"]] == ["D1", "D2"]
 

@@ -64,8 +64,9 @@ def install_model(monkeypatch, case, kind):
             pytest.fail("Production must not make a second paid review request")
         elif "finished_markdown" in payload:
             operation = "visuals"
-            drawing = {**DRAWING, "chapter_id": payload["chapter_id"]}
-            second = {**SECOND_DRAWING, "chapter_id": payload["chapter_id"]}
+            cid, = payload["finished_markdown"]
+            drawing = {**DRAWING, "chapter_id": cid}
+            second = {**SECOND_DRAWING, "chapter_id": cid}
             if case == "grounded":
                 value = {"visuals": [drawing, second]}
             elif case == "compact":
@@ -75,7 +76,7 @@ def install_model(monkeypatch, case, kind):
             elif case == "mixed":
                 value = {"visuals": [drawing, {**second, "evidence": "Not in the note."}]}
             elif case == "legacy":
-                value = {"visuals": [{**FLOW, "chapter_id": payload["chapter_id"]}]}
+                value = {"visuals": [{**FLOW, "chapter_id": cid}]}
             elif case == "staged":
                 value = {"visuals": [{k:v for k,v in drawing.items() if k != "svg"}]}
             elif case == "empty":
@@ -188,13 +189,11 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
             assert '"visuals"' not in system and "<!-- visuals:" not in system
         elif operation == "visuals":
             assert payload["visual_plan"] == "direct"
-            assert set(payload) == {"chapter_id", "finished_markdown", "sources", "placements", "visual_plan"}
+            assert set(payload) == {"finished_markdown", "visual_plan", "task"}
             assert body["max_tokens"] <= 1500
-            assert 1 <= len(payload["placements"]) <= 8
-            assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
-            assert payload["chapter_id"] == chapter["chapter_id"]
-            assert FLOW_ANCHOR in payload["finished_markdown"] and BARS_ANCHOR in payload["finished_markdown"]
-            assert payload["sources"] == []
+            assert list(payload["finished_markdown"]) == [chapter["chapter_id"]]
+            body_text = payload["finished_markdown"][chapter["chapter_id"]]
+            assert FLOW_ANCHOR in body_text and BARS_ANCHOR in body_text
             assert '"drawing"' in system
     for fmt in ("md", "txt"):
         exported = client.get(result_uri + "/notes", params={"format":fmt})

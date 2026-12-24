@@ -405,7 +405,7 @@ def test_document_concise_api_source_export_and_default_override(client, app, co
     assert len(concise_calls.bodies) == len(concise_calls.visuals) == 1 and not concise_calls.arrangements
     result = client.get(f"/api/v1/document-analyses/{identifier}").json()
     assert result["note_style"] == "concise" and result["complete"]
-    assert concise_calls.visuals[0][1]["finished_markdown"] == result["chapters"][0]["markdown"]
+    assert list(concise_calls.visuals[0][1]["finished_markdown"].values()) == [result["chapters"][0]["markdown"]]
     ids = result["chapters"][0]["source_ids"]
     assert f"#document-unit-{ids[0]}" in result["chapters"][0]["markdown"]
     preview = client.get(f'/api/v1/documents/{doc["id"]}/content', params={"limit": 100})
@@ -490,7 +490,7 @@ def test_video_concise_api_reads_sources_and_exports_after_queue_settings_change
     assert result["note_style"] == "concise" and result["complete"], result
     assert result["model_requests"] == len(concise_calls) == 2
     assert len(concise_calls.bodies) == len(concise_calls.visuals) == 1 and not concise_calls.arrangements
-    assert concise_calls.visuals[0][1]["finished_markdown"] == result["chapters"][0]["markdown"]
+    assert list(concise_calls.visuals[0][1]["finished_markdown"].values()) == [result["chapters"][0]["markdown"]]
     assert "排队后的新偏好" not in json.dumps(concise_calls)
     assert client.get(f'/api/v1/videos/{video["id"]}/evidence?task_id={identifier}').status_code == 200
     for fmt in ["txt", "md"]:

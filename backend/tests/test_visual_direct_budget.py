@@ -32,6 +32,19 @@ def test_packets_cover_every_short_chapter_exactly_once_and_do_not_resend_transc
     assert [c["finished_markdown"] for c in [p,*p["other_chapters"]]] == [j.markdown for j in jobs]
 
 
+def test_wire_message_lists_complete_chapters_as_peers_without_duplicate_anchors():
+    from app.analysis.visual_pass import visual_messages
+    jobs = [make_job(1, "A complete first chapter."), make_job(2, "A different entire chapter.")]
+    _, packet = next(direct_packets(jobs, Meter()))
+    messages = visual_messages(packet, preference="concise")
+    data = json.loads(messages[-1]["content"])
+    assert list(data["finished_markdown"].items()) == [
+        (job.chapter["chapter_id"], job.markdown) for job in jobs]
+    assert set(data) == {"visual_plan", "finished_markdown", "task"}
+    assert list(data)[-1] == "task" and data["task"]
+    assert any("concise" in m["content"] for m in messages[:-1])
+
+
 def test_oversize_never_sent_and_long_notes_have_a_hard_packet_limit():
     jobs=[make_job(i, str(i)*5000) for i in range(9)]
     jobs.insert(0,make_job(10,"x"*20000))
