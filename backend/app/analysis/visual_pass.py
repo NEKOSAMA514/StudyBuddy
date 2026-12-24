@@ -133,12 +133,16 @@ kind 选一个最自然的表现：interpretation（跨段的概念关系、分�
 
 _KIND_MARKERS = {"compare": "① kind:", "steps": "② kind:", "flow": "· kind:\"flow\"",
                  "bars": "· kind:\"bars\"", "graph": "· kind:\"graph\"",
-                 "scene": "- kind:\"scene\"", "trajectory": "- kind:\"trajectory\"", "matrix": "- kind:\"matrix\""}
+                 "scene": "- kind:\"scene\"", "trajectory": "- kind:\"trajectory\"", "matrix": "- kind:\"matrix\"", "position": "- kind:\"position\""}
 
 MATRIX_GUIDANCE = '''- kind:"matrix", input:"原文数组或表名", rows:正整数, columns:正整数, operations:[{label,mode,evidence},...]。用于二维矩形阵列形状不变与沿一轴汇总的空间对照，不填任何单元格数值。rows/columns 必须是同一 input 原文明确写出的行列数（如尺寸表达式或几行几列），不能猜。每个 operation.label 是同一 input 的简短原文操作，逐项 evidence 必须包含 input 和 label 并明确操作；mode:"preserve" 表示逐元素或形状不变（证据须明确）；"collapse_rows" 表示跨行汇总、每列一个结果（轴0）；"collapse_columns" 表示跨列汇总、每行一个结果（轴1）。每图1–2个不同 mode，至少一个降维，不适用于排序、切片、有 keepdims 的操作。图级 evidence 用同一来源包含维数及每项原文，可用 note_ref 多个编号，不拼接引文。'''
 
 DISCOVERY_GUIDANCE += "\n当问题涉及一个有明确行列数的矩形阵列，逐元素保持形状 vs 沿一轴汇总、或比较横向/纵向汇总时，优先 kind:matrix；用格子与对齐的汇总条回答，不用文字节点复述维度。仅在实际有矩形空间关系时选择。"
 VISUAL_GUIDANCE += "\n" + MATRIX_GUIDANCE
+POSITION_GUIDANCE = '''- kind:"position", reference:"原文明示共同参照", observer:"远近比较的另一参照"|null, items:[{label,position,shape,evidence},...]。比较同一个参照下两个或多项真实空间关系。position 只能 above/below/left/right（在 reference 的相应方位），near/away（接近/偏离 reference），nearer/farther（相对于 reference 更接近或更远离 observer）。不涉及后一种关系时 observer:null。shape 只能 horizontal（横向伸长）、vertical（竖向伸长）、cluster（原文明确密集或集中区域）、unspecified（未明确形态）。每项 label 与 position、shape 必须同一段原句支持，不能将错误示例或否定作为真实位置；cluster 不画点、不填样本个数；其他只画形态符号，不画轨迹或虚构角度/距离/物理比例。2–4项，至少两种不同 position，图级 evidence 包含共同参照及每项原句，支持 note_ref 多段独立引文。'''
+DISCOVERY_GUIDANCE += "\n若正文区分相对于同一参照的空间位置，且位置或真实形状对照才可直观看到关键区别（如方位、接近/偏离、横竖形状），优先 position，而非文字关系箭头。不将抽象比喻、因果关联、普通分类当空间位置；原文明确采用空间譬喻解释机制时可画示意而非假数据。"
+VISUAL_GUIDANCE += "\n" + POSITION_GUIDANCE
+INTERPRETATION_REVIEW_GUIDANCE += "\nposition 每个 checks[].id 核实共同参照、真实方位或远近关系，以及原文明示形态；不能以实际比例或投影来解读示意图。核实是否都共享 reference，observer 仅表示另一远近参照，不暗示光路或轨迹。集中区域为轮廓符号而不是实测点数。每项都必须支持，不能用教材错误反例当真实位置。"
 INTERPRETATION_REVIEW_GUIDANCE += "\nmatrix 的输入矩形、操作及对应输出形状分别有 checks[].id，reviews 必须逐一核实原文明确提供同一个输入的有序行列数、每项操作的维度语义与作用域，不能仅依据名称。图实际画出输入和输出的矩形格子，逐元素保持格子，跨列汇总的每个结果与输入同一行对齐，跨行汇总的每个结果与输入同一列对齐；较大的维数以首尾格子和省略号标记，未填数值。若这种几何对应关系减少读者自己想象或计算的工作，可以判 diagram_clearer；它不是两句文字节点。"
 
 
@@ -155,6 +159,7 @@ _SHAPE_FIELDS = {
     "scene": {"entities": None, "frames": {"label", "evidence", "states"}},
     "trajectory": {"mode": None, "axis": None, "points": {"phase", "label", "move", "status", "evidence"}},
     "matrix": {"input": None, "rows": None, "columns": None, "operations": {"label", "mode", "evidence"}},
+    "position": {"reference": None, "observer": None, "items": {"label", "position", "shape", "evidence"}},
 }
 
 
@@ -210,7 +215,7 @@ def _shape_feedback(item, location):
             reasons.append(path + " 缺少字段: " + ", ".join(sorted(missing)) + "。")
 
     check(item, _allowed_fields(kind), location, {"kind", "question"} | set(_SHAPE_FIELDS[kind]))
-    if kind in {"compare", "flow", "bars", "steps", "trajectory", "matrix"} and not any(k in item for k in ("evidence", "source_ref", "note_ref")):
+    if kind in {"compare", "flow", "bars", "steps", "trajectory", "matrix", "position"} and not any(k in item for k in ("evidence", "source_ref", "note_ref")):
         reasons.append(location + " 缺少图级证据：evidence、source_ref 或 note_ref 三选一；不要将总证据放在 cases 或 points 中。")
     for field, keys in _SHAPE_FIELDS[kind].items():
         rows = item.get(field)
@@ -656,6 +661,8 @@ def _compact_display(figure):
         labels = [figure["axis"], *(p[key] for p in figure["points"] for key in ("phase", "label"))]
     elif kind == "matrix":
         labels = [figure["input"], *(op["label"] for op in figure["operations"])]
+    elif kind == "position":
+        labels = [figure["reference"], *(i["label"] for i in figure["items"])] + ([figure["observer"]] if figure.get("observer") else [])
     elif kind == "flow":
         labels = figure["stages"]
     elif kind == "steps":
@@ -717,7 +724,7 @@ def _candidate_feedback(raw, markdown, sources, note_passages=None):
         quote = row.get("evidence")
         if not isinstance(quote, list):
             return
-        if row.get("kind") in {"trajectory", "matrix"} and row.get("evidence_source") != "note" and "source_ref" not in row:
+        if row.get("kind") in {"trajectory", "matrix", "position"} and row.get("evidence_source") != "note" and "source_ref" not in row:
             if not exact_note_evidence(quote, sources) and not exact_note_evidence(quote, passages):
                 reasons.append(location + " 轨迹证据须逐段原样引用同一来源类型，不可拼接原句。")
             return
@@ -905,6 +912,23 @@ async def _review_reading_value(figures, job, model, rejected=None):
             if not card["context_refs"]:
                 continue
             card["points"] = [{**p, "id": f"{fid}P{n+1}"} for n,p in enumerate(figure["points"])]
+        elif kind == "position":
+            origin = figure.get("evidence_source", "material")
+            pool = job.note_passages if origin == "note" else job.sources
+            quotes = evidence_segments(figure["evidence"])
+            refs = []
+            for passage in pool:
+                for q in quotes:
+                    for match in re.finditer(re.escape(q), passage):
+                        context = passage[max(0,match.start()-140):min(len(passage),match.end()+140)]
+                        ref = contexts_by_id.setdefault(context, f"C{len(contexts_by_id)+1}")
+                        if ref not in refs:
+                            refs.append(ref)
+            if not refs:
+                continue
+            card.update(reference=figure["reference"], observer=figure.get("observer"),
+                        evidence_source=origin, context_refs=refs)
+            card["checks"] = [{**item, "id": f"{fid}S{n+1}"} for n,item in enumerate(figure["items"])]
         elif kind == "matrix":
             rows, columns = figure["rows"], figure["columns"]
             origin = figure.get("evidence_source", "material")

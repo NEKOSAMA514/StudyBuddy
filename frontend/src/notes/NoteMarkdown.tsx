@@ -12,6 +12,7 @@ import { CodeBlock } from "./CodeBlock";
 import { InlineVisual, type InlineVisualSpec } from "./InlineVisual";
 import { isTrajectorySpec } from "./Trajectory";
 import { isMatrixSpec } from "./MatrixVisual";
+import { isPositionSpec } from "./RelativePosition";
 import { inlineVisualAnchors, markdownAnchors } from "./markdownAnchors";
 
 type MarkdownTools = { mark?: (index: number) => ReactNode; jump?: (seconds: number) => void; visuals?: InlineVisualSpec[] };
@@ -38,6 +39,7 @@ function MarkdownFigure({ node }: ExtraProps) {
   const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
   if (visual?.kind === "trajectory") return isTrajectorySpec(visual) ? <InlineVisual visual={visual} /> : null;
   if (visual?.kind === "matrix") return isMatrixSpec(visual) ? <InlineVisual visual={visual} /> : null;
+  if (visual?.kind === "position") return isPositionSpec(visual) ? <InlineVisual visual={visual} /> : null;
   return visual && (visual.kind === "steps" || visual.kind === "compare" || visual.kind === "flow" || visual.kind === "bars" || visual.kind === "graph" || visual.kind === "interpretation" || visual.kind === "scene") ? <InlineVisual visual={visual} /> : null;
 }
 

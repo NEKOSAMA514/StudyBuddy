@@ -1,0 +1,12 @@
+.relative-position { --position-accent: var(--reading-link, var(--primary, #365f50)); --position-ink: var(--reading-title, var(--text, #28332c)); --position-line: var(--reading-muted, var(--text-secondary, #58635a)); }
+.position-panels { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:9px; }
+.position-panel { border:1px solid var(--reading-line,var(--border,#dce0d6)); border-radius:8px; padding:10px; min-width:0; display:flex; flex-direction:column; gap:4px; align-items:center; text-align:center; overflow-wrap:anywhere; }
+.position-panel > span,.position-footnote { color:var(--position-line); font-size:.82rem; }
+.position-reference-key { display:flex; gap:5px 10px; flex-wrap:wrap; overflow-wrap:anywhere; margin-bottom:9px; font-size:.85rem; }
+.position-drawing { max-width:100%; height:auto; overflow:visible; display:block; }
+.position-guide,.position-zone { stroke:var(--position-line); stroke-width:1.2; stroke-dasharray:3 4; fill:none; opacity:.8; }
+.position-reference { stroke:var(--position-ink); fill:var(--position-ink); stroke-width:1.5; }
+.position-shape { stroke:var(--position-accent); stroke-width:4; stroke-linecap:round; }
+.position-cluster,.position-mark { stroke:var(--position-accent); fill:color-mix(in srgb,var(--position-accent) 24%,transparent); stroke-width:2; }
+.position-ref-label,.position-direction { font-size:11px; text-anchor:middle; fill:var(--position-ink); }
+.position-footnote { margin-top:9px; }

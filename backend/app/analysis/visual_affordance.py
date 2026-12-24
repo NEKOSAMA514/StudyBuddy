@@ -1,5 +1,6 @@
 """Choose a concrete reader affordance only for an already nominated question."""
 import re
+from .position_visuals import position_question_plan
 
 # Match an actual write to a pointer field, rather than an arrow in a diagram,
 # equality/pseudocode comparison or the incidental mention of list/graph theory.
@@ -16,6 +17,9 @@ def choose_affordance(plan, markdown, placements):
     existing question to the executable steps renderer; the model still draws
     it and every original evidence, schema and reading-value check still runs.
     """
+    positioned = position_question_plan(plan, markdown, placements)
+    if positioned is not plan:
+        return positioned
     if plan["kind"] not in {"graph", "interpretation"}:
         return plan
     q = plan["question"]

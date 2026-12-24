@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 from .markdown import heading_parser, text_parser
 from .scene_visuals import grounded_scene, usable_scene
 from .matrix_visuals import matrix_grounded
+from .position_visuals import grounded_position
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Index = Annotated[int, Field(ge=0, le=3, strict=True)]
@@ -144,10 +145,26 @@ class _Matrix(_Figure):
     operations: list[_MatrixOperation] = Field(min_length=1, max_length=2)
 
 
-_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation | _Trajectory | _Matrix, Field(discriminator="kind")])
+class _RelativeItem(_Data):
+    label: Short
+    position: Literal["above", "below", "left", "right", "nearer", "farther", "near", "away"]
+    shape: Literal["horizontal", "vertical", "cluster", "unspecified"]
+    evidence: str = Field(min_length=6, max_length=300)
+
+
+class _RelativePosition(_Figure):
+    kind: Literal["position"]
+    reference: Short
+    observer: Short | None = None
+    items: list[_RelativeItem] = Field(min_length=2, max_length=4)
+
+
+_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation | _Trajectory | _Matrix | _RelativePosition, Field(discriminator="kind")])
 
 
 def _usable(spec):
+    if isinstance(spec, _RelativePosition):
+        return len({i.position for i in spec.items}) >= 2
     if isinstance(spec, _Matrix):
         return (len({op.mode for op in spec.operations}) == len(spec.operations)
                 and any(op.mode != "preserve" for op in spec.operations))
@@ -632,6 +649,8 @@ def _grounded_graph(spec, quote, verbatim=_verbatim_evidence):
 
 
 def _grounded_payload(spec, quote):
+    if isinstance(spec, _RelativePosition):
+        return grounded_position(spec, quote)
     if isinstance(spec, _Matrix):
         return matrix_grounded(spec, quote)
     if isinstance(spec, _Trajectory):
@@ -705,7 +724,7 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
             continue
         note_source = spec.evidence_source == "note"
         verbatim = _exact_evidence if note_source else _verbatim_evidence
-        if isinstance(spec, (_Trajectory, _Matrix)):
+        if isinstance(spec, (_Trajectory, _Matrix, _RelativePosition)):
             # Trajectories may integrate separated excerpts; no punctuation
             # repair or synthesis, for either note or material provenance.
             quote = exact_note_evidence(spec.evidence, note_passages if note_source else sources)

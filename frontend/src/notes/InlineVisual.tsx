@@ -8,6 +8,7 @@ import { ScenePlayer, type SceneSpec } from "./ScenePlayer";
 import { SceneMathText } from "./SceneMathText";
 import { Trajectory, type TrajectorySpec } from "./Trajectory";
 import { MatrixVisual, type MatrixSpec } from "./MatrixVisual";
+import { RelativePosition, type PositionSpec } from "./RelativePosition";
 
 type VisualOperation = { source: number; ref: number; mode: "point" | "copy"; label: string };
 
@@ -15,6 +16,7 @@ export type InlineVisualSpec =
   | SceneSpec
   | TrajectorySpec
   | MatrixSpec
+  | PositionSpec
   | {
       kind: "compare";
       anchor: string;
@@ -385,6 +387,7 @@ function Bars({ visual }: { visual: Extract<InlineVisualSpec, { kind: "bars" }> 
 }
 
 const visualLabels = {
+  position: "位置示意",
   matrix: "形状示意",
   trajectory: "轨迹图",
   scene: "动态图解",
@@ -408,6 +411,7 @@ export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
         visual.kind === "flow" ? <Flow visual={visual} /> :
         visual.kind === "trajectory" ? <Trajectory visual={visual} /> :
         visual.kind === "matrix" ? <MatrixVisual visual={visual} /> :
+        visual.kind === "position" ? <RelativePosition visual={visual} /> :
         visual.kind === "scene" ? <ScenePlayer visual={visual} /> :
         visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} evidenceSource={visual.evidence_source} /> :
         visual.kind === "interpretation" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} interpretation /> : <Bars visual={visual} />}
