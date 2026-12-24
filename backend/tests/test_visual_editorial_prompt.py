@@ -61,7 +61,9 @@ def test_editor_compares_existing_prose_not_a_newly_composed_answer():
     from app.analysis.visual_pass import interpretation_review_messages
     prompt = interpretation_review_messages({"reader_prose":"正文", "figures":[], "contexts":{}})[0]["content"]
     assert "不要把你新写的答案作为现成的替代文字" in prompt
-    assert "已有一个句子、段落、连续清单或表格，一处即可清楚得到等价答案" in prompt
+    assert "能直接读取等价答案，无需自己模拟、跟踪或对齐，而且工作量与图相当" in prompt
+    assert "同样结论出现在一处不代表工作量相当" in prompt
+    assert "即使正文在一段内完整说明各动作" in prompt and "图实际消除了这项工作" in prompt
     assert "不得因事后能写成一句就判文字更清楚" in prompt
     assert "事实分散、内容正确本身都不是收益" in prompt
     assert "平手选文字" in prompt
