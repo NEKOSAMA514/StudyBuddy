@@ -9,6 +9,7 @@ from pathlib import Path
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
 import hashlib
@@ -101,6 +102,33 @@ def classify_error(body):
     return "unspecified"
 
 
+# Separate a proposed *question* from a completed figure, even when the two
+# calls intentionally share an operation name and run concurrently on one client.
+_observed_phase = ContextVar("eval_visual_phase", default="drawing")
+
+
+def figure_outcome(events, responses, validations, reviews, persisted):
+    if persisted:
+        return "figures"
+    if events and events[-1]["http"] >= 400:
+        return "provider_failed"
+    proposed = [r for r in responses if r.get("phase") == "discovery"]
+    drawn = [r for r in responses if r.get("operation") == "visuals" and r.get("phase") != "discovery"]
+    if any(v["approved"] for v in reviews):
+        return "placement_rejected"
+    if any(v["submitted"] for v in reviews):
+        if any(v.get("review_validated") for v in validations):
+            return "review_rejected"
+        return "review_unverified"
+    if any((r.get("candidate_count") or 0) > 0 for r in drawn):
+        return "schema_or_evidence_rejected"
+    if drawn and all(r.get("candidate_count") == 0 for r in drawn):
+        return "empty_candidate"
+    if proposed and all(r.get("candidate_count") == 0 for r in proposed):
+        return "no_opportunity_selected"
+    return "no_validated_response"
+
+
 def observer(base):
     class Observed(base):
         def __init__(self, settings):
@@ -110,7 +138,7 @@ def observer(base):
         @asynccontextmanager
         async def response(self, client, payload):
             async with super().response(client, payload) as resp:
-                ev = {"operation": request_context.get()[0], "http": resp.status_code,
+                ev = {"operation": request_context.get()[0], "phase": _observed_phase.get(), "http": resp.status_code,
                       "sent_model": payload["model"], "returned_models": []}
                 self.events.append(ev)
                 if resp.status_code == 429:
@@ -153,7 +181,7 @@ def observer(base):
         async def request(self, messages, *args, **kw):
             value = await super().request(messages, *args, **kw)
             assert self.settings.llm_key not in value
-            event = {"operation":request_context.get()[0], "raw":value}
+            event = {"operation":request_context.get()[0], "phase":_observed_phase.get(), "raw":value}
             if event["operation"] == "visuals":
                 try:
                     candidate_raw = json.loads(self.unwrap(value)).get("visuals")
@@ -165,7 +193,7 @@ def observer(base):
 
         async def generate(self, operation, payload, validate):
             def observe_validate(value):
-                event = {"operation": operation}
+                event = {"operation": operation, "phase": _observed_phase.get()}
                 self.validations.append(event)
                 if isinstance(value, dict) and operation == "visuals":
                     raw = value.get("visuals")
@@ -180,7 +208,13 @@ def observer(base):
                 elif operation == "visuals_verify":
                     event["review_validated"] = True
                 return accepted
-            return await super().generate(operation, payload, observe_validate)
+            phase = ("discovery" if operation == "visuals" and payload.get("visual_plan") == "discover"
+                     else "review" if operation == "visuals_verify" else "drawing")
+            token = _observed_phase.set(phase)
+            try:
+                return await super().generate(operation, payload, observe_validate)
+            finally:
+                _observed_phase.reset(token)
     return Observed
 
 
@@ -275,19 +309,19 @@ async def run(args, manifest, cases, db):
             source_chapters = result.get("source_chapters", result["chapters"])
             target = next(ch for ch in source_chapters if ch["chapter_id"] == case["chapter_id"])
             figures = target.get("visuals", [])
-            errors = [e for e in model.events if e["http"] >= 400]
             halted = any(e["http"] == 429 for e in model.events)
-            vc = [v for v in model.validations if v["operation"] == "visuals"]
-            generated_responses = [r for r in model.responses if r["operation"] == "visuals"]
+            vc = [v for v in model.validations if v["operation"] == "visuals" and v["phase"] != "discovery"]
+            generated_responses = [r for r in model.responses if r["operation"] == "visuals" and r["phase"] != "discovery"]
+            plans = [r for r in model.responses if r["phase"] == "discovery"]
             row.update(requests=model.events, timings=timings,
+                       discovery_requests=len(plans),
+                       proposed_opportunities=sum(r.get("candidate_count") or 0 for r in plans),
                        candidates=sum(v.get("candidate_count") or 0 for v in generated_responses),
                        schema_candidates=sum(v.get("candidate_count") or 0 for v in vc),
                        legal=sum(v.get("legal_count",0) for v in vc),
                        independent_review_passed=sum(v["approved"] for v in model.review_counts),
                        persisted=len(figures),
-                       status=("provider_failed" if errors and not figures else "figures" if figures else
-                               "empty_candidate" if vc and all(v.get("candidate_count")==0 for v in vc) else
-                               "candidate_rejected" if vc else "no_validated_response"),
+                       status=figure_outcome(model.events, model.responses, model.validations, model.review_counts, len(figures)),
                        output_file=f"{label}.json", raw_generation_responses=len(generated_responses))
             dump(args.out / row["output_file"], {"task_id":case["task_id"],"source_id":case["source_id"],
                 "note":result, "events":model.events, "validations":model.validations,
