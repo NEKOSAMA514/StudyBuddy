@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import "./relationship-trace.css";
 
-export type GraphEdge = { source: string; target: string; label: string; evidence: string };
+export type GraphEdge = { source: string; target: string; label: string; evidence: string; evidence_source?: "note" };
 
 // Layout a small semantic graph, not a fixed set of named diagram templates.
 // DFS removes only feedback edges for ranking; every original edge is rendered.
@@ -190,7 +190,7 @@ function influenceTrace(edges: GraphEdge[], start: string) {
   return { distance, hops, maxHop: Math.max(0, ...hops.values()) };
 }
 
-export function RelationshipGraph({ nodes, edges, evidence, interpretation = false }: { nodes: string[]; edges: GraphEdge[]; evidence?: string; interpretation?: boolean }) {
+export function RelationshipGraph({ nodes, edges, evidence, evidenceSource, interpretation = false }: { nodes: string[]; edges: GraphEdge[]; evidence?: string; evidenceSource?: "note"; interpretation?: boolean }) {
   const marker = useId() + "-graph-arrow";
   const activeMarker = marker + "-active";
   const candidates = interpretation ? [] : nodes.filter(name => edges.some(edge => edge.source === name && isCausalEdge(edge)));
@@ -225,10 +225,11 @@ export function RelationshipGraph({ nodes, edges, evidence, interpretation = fal
   }, []);
   const { width, height, positions, routes, labels, nodeWidth, nodeHeight, allExplicit } = readableLayout(nodes, edges, available);
   const overflow = available > 0 && width > available;
+  const hasNoteEvidence = evidenceSource === "note" || (interpretation && edges.some(edge => edge.evidence_source === "note"));
   const relations = <ol className="inline-visual-graph-relations" role="list" aria-label={interpretation ? "解读关系说明" : "关系说明"}>
     {edges.map((edge, index) => <li key={index}>
       <div className="inline-visual-graph-relation"><div><strong>{edge.source}</strong><span className="inline-visual-graph-label"> {edge.label} → </span><strong>{edge.target}</strong></div>
-        <details><summary>{interpretation ? "原文依据" : "原句依据"}</summary><div>{edge.evidence}</div></details>
+        <details><summary>{hasNoteEvidence ? ((interpretation ? edge.evidence_source : evidenceSource) === "note" ? "笔记原句" : "材料原句") : interpretation ? "原文依据" : "原句依据"}</summary><div>{!hasNoteEvidence && <strong>材料原句</strong>}<div>{edge.evidence}</div></div></details>
       </div>
     </li>)}
   </ol>;
@@ -270,12 +271,12 @@ export function RelationshipGraph({ nodes, edges, evidence, interpretation = fal
             <small>按因果连接层数展开，并非真实时间或变化量；其他关系保留在图中。</small>
           </div>}
       {allExplicit ? <details className="inline-visual-graph-disclosure inline-visual-evidence">
-        <summary>查看原文依据</summary>
+        <summary>{hasNoteEvidence ? "查看图表依据" : "查看原文依据"}</summary>
         {relations}
-        {evidence && <div className="inline-visual-graph-source"><strong>图所依据的材料原句</strong><div>{evidence}</div></div>}
+        {evidence && <div className="inline-visual-graph-source"><strong>{evidenceSource === "note" ? "图所依据的笔记原句" : "图所依据的材料原句"}</strong><div>{evidence}</div></div>}
       </details> : <>
         {relations}
-        {evidence && <details className="inline-visual-evidence"><summary>查看材料原句</summary><div>{evidence}</div></details>}
+        {evidence && <details className="inline-visual-evidence"><summary>{evidenceSource === "note" ? "查看笔记原句" : "查看材料原句"}</summary><div>{evidence}</div></details>}
       </>}
     </div>
   );

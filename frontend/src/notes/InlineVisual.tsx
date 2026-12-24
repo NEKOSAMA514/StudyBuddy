@@ -15,6 +15,7 @@ export type InlineVisualSpec =
       anchor: string;
       question: string;
       evidence?: string;
+      evidence_source?: "note";
       cases: { label: string; subject: string; target: string; relation: string }[];
     }
   | {
@@ -22,6 +23,7 @@ export type InlineVisualSpec =
       anchor: string;
       question: string;
       evidence?: string;
+      evidence_source?: "note";
       nodes: string[];
       initial: (number | null)[];
       tracks: { label: string; operations: VisualOperation[] }[];
@@ -31,6 +33,7 @@ export type InlineVisualSpec =
       anchor: string;
       question: string;
       evidence?: string;
+      evidence_source?: "note";
       stages: string[];
     }
   | {
@@ -38,6 +41,7 @@ export type InlineVisualSpec =
       anchor: string;
       question: string;
       evidence?: string;
+      evidence_source?: "note";
       unit: string;
       series: { label: string; value: number }[];
     }
@@ -54,6 +58,7 @@ export type InlineVisualSpec =
       anchor: string;
       question: string;
       evidence?: string;
+      evidence_source?: "note";
       nodes: string[];
       edges: GraphEdge[];
     };
@@ -375,11 +380,11 @@ export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
         visual.kind === "compare" ? <Comparison visual={visual} /> :
         visual.kind === "flow" ? <Flow visual={visual} /> :
         visual.kind === "scene" ? <ScenePlayer visual={visual} /> :
-        visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} /> :
+        visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} evidenceSource={visual.evidence_source} /> :
         visual.kind === "interpretation" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} interpretation /> : <Bars visual={visual} />}
       {visual.kind !== "graph" && visual.kind !== "interpretation" && visual.evidence && (
         <details className="inline-visual-evidence">
-          <summary>查看材料原句</summary>
+          <summary>{visual.evidence_source === "note" ? "查看笔记原句" : "查看材料原句"}</summary>
           <div>{visual.evidence}</div>
         </details>
       )}

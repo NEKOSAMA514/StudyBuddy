@@ -7,6 +7,7 @@ export type SceneSpec = {
   anchor: string;
   question: string;
   evidence?: string;
+  evidence_source?: "note";
   entities: string[];
   frames: { label: string; evidence: string; states: (string | null)[] }[];
 };
@@ -180,7 +181,7 @@ export function ScenePlayer({ visual }: { visual: SceneSpec }) {
       )}
       <details className="inline-visual-evidence inline-visual-scene-evidence">
         <summary>查看当前观察依据</summary>
-        <div>{current.evidence}</div>
+        <div><strong>{visual.evidence_source === "note" ? "笔记原句" : "材料原句"}</strong><div>{current.evidence}</div></div>
       </details>
     </div>
   );
