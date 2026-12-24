@@ -420,6 +420,54 @@ def _duplicates_readable_order(figure, markdown):
     return False
 
 
+def _literal_prose_replica(figure, markdown):
+    """If the visible sentence *is* the labels plus punctuation, drawing it adds a task.
+
+    Match complete sentences only. Keep branches with different predicates,
+    multiple levels and pointing diagrams for their normal editorial review.
+    This applies to new suggestions, never to the stored-note reader.
+    """
+    def compact(s):
+        return re.sub(r"[\s*`]+", "", s)
+    anchor = figure.get("anchor", "")
+    local = next((b for b in re.split(r"\n\s*\n", markdown) if anchor and anchor in b), markdown if not anchor else "")
+    kind = figure["kind"]
+    if kind == "compare" and _needs_editorial_review(figure):
+        # No loop or reversed arrow; both visible cards just repeat two
+        # already-adjacent clauses. A distinct condition/qualification matters.
+        clauses = {compact(s).strip("。.!?") for s in re.split(r"[;；。\n]", local) if s.strip()}
+        for case in figure["cases"]:
+            sentence = compact(case["subject"] + case["relation"] + case["target"])
+            label = compact(case["label"])
+            forms = {label + colon + sentence for colon in (":", "：")}
+            if label == compact(case["subject"]):
+                forms.add(sentence)
+            if not forms.intersection(clauses):
+                return False
+        return True
+    separate = r"(?:[、，,；;：:]|以及|和|与|及|and|or)+"
+    if kind in {"graph", "interpretation"}:
+        edges = figure["edges"]
+        if len({(e["source"], e["label"]) for e in edges}) != 1:
+            return False
+        source, label = (re.escape(compact(edges[0][key])) for key in ("source", "label"))
+        targets = [compact(e["target"]) for e in edges]
+        # Exact target membership, independent of the generation order.
+        def matches(line):
+            m = re.fullmatch(source + label + r"[:：]?(.*)", line)
+            return bool(m and (m[1] in targets if len(targets) == 1 else sorted(re.split(separate, m[1])) == sorted(targets)))
+    elif kind == "flow":
+        stages = [re.escape(compact(stage)) for stage in figure["stages"]]
+        join = r"(?:[、，,；;:：]|接着|随后|然后|最后|再|才|后|andthen|then|finally|next|→|->)+"
+        pattern = re.compile(r"(?:首先|先|first)?" + join.join(stages))
+        def matches(line):
+            return bool(pattern.fullmatch(line))
+    else:
+        return False
+    return any(matches(compact(s)) for s in re.split(r"[。！？!?\n]|(?<!\d)\.(?:\s|$)", local)
+               if s.strip() and len(s) <= 240)
+
+
 def _display_width(text):
     # East Asian full-width characters take about twice the room of Latin
     # characters. Ignore combining marks; measure only reader-facing labels.
@@ -588,7 +636,7 @@ def _candidate_result(raw, markdown, sources, note_passages=None):
                     if not _quantitative_value(figure, focus, markdown):
                         invalid = True  # a supplied but false/unverifiable focus
                         continue
-                if not _numeric_replica(figure) and not _duplicates_readable_order(figure, markdown):
+                if not _numeric_replica(figure) and not _duplicates_readable_order(figure, markdown) and not _literal_prose_replica(figure, markdown):
                     accepted.append(figure)
         elif (isinstance(candidate.get("evidence"), str)
               and any(candidate["evidence"] in s for s in sources)):
@@ -596,7 +644,8 @@ def _candidate_result(raw, markdown, sources, note_passages=None):
             for group in _grounded_graph_groups(candidate, markdown):
                 recovered.extend(checked_visuals([group], markdown, sources))
             accepted.extend(figure for figure in recovered
-                            if _compact_display(figure) and not _numeric_replica(figure))
+                            if _compact_display(figure) and not _numeric_replica(figure)
+                            and not _literal_prose_replica(figure, markdown))
             if any(not _compact_display(figure) for figure in recovered):
                 invalid = True
             invalid = invalid or not recovered
