@@ -1,0 +1,128 @@
+.inline-visual-trajectory {
+  --trajectory-accent: var(--reading-link, var(--primary, #365f50));
+  --trajectory-line: var(--reading-line, var(--border, #dce0d6));
+  --trajectory-muted: var(--reading-muted, var(--text-secondary, #49544d));
+  padding: 16px 18px 18px;
+}
+.trajectory-meta, .trajectory-legend {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.trajectory-meta strong { color: var(--reading-title, var(--text, #242c2a)); }
+.trajectory-meta > span, .trajectory-legend, .trajectory-mobile-direction {
+  font-size: .88em;
+  color: var(--trajectory-muted);
+}
+.trajectory-legend { margin-top: 7px; }
+.trajectory-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.trajectory-legend i { width: 23px; border-top: 2px solid var(--trajectory-accent); }
+.trajectory-legend i.is-goal { border-top-style: dashed; border-color: var(--trajectory-muted); }
+.trajectory-plot-shell { margin-top: 8px; }
+.trajectory-plot { position: relative; height: 144px; }
+.is-process .trajectory-plot { height: 36px; }
+.trajectory-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.trajectory-lines.is-vertical { display: none; }
+.trajectory-lines line { stroke: var(--trajectory-accent); stroke-width: 2.5; stroke-linecap: round; }
+.trajectory-lines line.is-goal { stroke: var(--trajectory-muted); stroke-dasharray: 6 6; }
+.inline-visual .trajectory-points {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.inline-visual .trajectory-point {
+  position: absolute;
+  transform: translateX(-50%);
+  display: grid;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  text-align: center;
+}
+.trajectory-marker {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--trajectory-accent);
+  background: var(--surface, #fdfdf9);
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+}
+.trajectory-point.is-goal .trajectory-marker { border-style: dashed; border-color: var(--trajectory-muted); width: 15px; height: 15px; }
+.trajectory-event {
+  position: absolute;
+  bottom: 12px;
+  inset-inline: 4px;
+  overflow-wrap: anywhere;
+  font-size: .94em;
+  line-height: 1.4;
+  background: var(--surface, #fdfdf9);
+}
+.trajectory-point.is-below .trajectory-event { top: 12px; bottom: auto; }
+.trajectory-event strong { display: block; }
+.trajectory-goal-label { color: var(--trajectory-muted); display: block; font-size: .84em; font-weight: 650; }
+.trajectory-sr-only, .trajectory-event-phase {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.trajectory-groups {
+  display: grid;
+  gap: 8px;
+  text-align: center;
+  border-top: 1px solid var(--trajectory-line);
+  padding-top: 10px;
+}
+.trajectory-groups strong { line-height: 1.35; min-width: 0; padding: 0 4px; overflow-wrap: anywhere; }
+.trajectory-groups strong.is-group { border-bottom: 1px solid var(--trajectory-line); padding-bottom: 4px; }
+.trajectory-mobile-direction { display: none; }
+
+@container inline-visual (max-width: 560px) {
+  .inline-visual-trajectory { padding: 12px; }
+  .trajectory-plot-shell { padding-block: 0 !important; margin-top: 14px; }
+  .trajectory-plot, .is-process .trajectory-plot { height: auto; }
+  .trajectory-lines.is-horizontal { display: none; }
+  .trajectory-lines.is-vertical { display: block; width: var(--trajectory-mobile-rail, 26%); }
+  .is-process { --trajectory-mobile-rail: 13%; }
+  .inline-visual .trajectory-points { display: grid; grid-auto-rows: 1fr; }
+  .inline-visual .trajectory-point {
+    position: relative;
+    width: 100% !important;
+    left: auto !important;
+    top: auto !important;
+    transform: none;
+    grid-template-columns: var(--trajectory-mobile-rail, 26%) minmax(0, 1fr);
+    align-content: center;
+    padding: 8px 0;
+    min-height: 58px;
+    text-align: start;
+  }
+  .trajectory-marker {
+    top: 50%;
+    left: calc(var(--trajectory-mobile-rail, 26%) * var(--point-level, .5));
+  }
+  .trajectory-event {
+    position: static;
+    grid-column: 2;
+    padding-left: 8px;
+  }
+  .trajectory-event-phase:not(.is-repeated) {
+    display: block;
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    white-space: normal;
+    color: var(--trajectory-muted);
+    font-size: .86em;
+  }
+  .trajectory-groups { display: none; }
+  .trajectory-mobile-direction { display: block; margin-top: 7px; }
+}

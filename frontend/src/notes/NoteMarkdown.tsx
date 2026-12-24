@@ -10,6 +10,7 @@ import "katex/dist/katex.min.css";
 import "../styles/markdown.css";
 import { CodeBlock } from "./CodeBlock";
 import { InlineVisual, type InlineVisualSpec } from "./InlineVisual";
+import { isTrajectorySpec } from "./Trajectory";
 import { inlineVisualAnchors, markdownAnchors } from "./markdownAnchors";
 
 type MarkdownTools = { mark?: (index: number) => ReactNode; jump?: (seconds: number) => void; visuals?: InlineVisualSpec[] };
@@ -34,6 +35,7 @@ function splitHeadingTimes(children: ReactNode, times: { seconds: number; label:
 function MarkdownFigure({ node }: ExtraProps) {
   const { visuals } = useContext(MarkdownToolsContext);
   const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
+  if (visual?.kind === "trajectory") return isTrajectorySpec(visual) ? <InlineVisual visual={visual} /> : null;
   return visual && (visual.kind === "steps" || visual.kind === "compare" || visual.kind === "flow" || visual.kind === "bars" || visual.kind === "graph" || visual.kind === "interpretation" || visual.kind === "scene") ? <InlineVisual visual={visual} /> : null;
 }
 

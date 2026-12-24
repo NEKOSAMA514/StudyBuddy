@@ -6,11 +6,13 @@ import { RelationshipGraph, type GraphEdge } from "./RelationshipGraph";
 import "../styles/inline-visual.css";
 import { ScenePlayer, type SceneSpec } from "./ScenePlayer";
 import { SceneMathText } from "./SceneMathText";
+import { Trajectory, type TrajectorySpec } from "./Trajectory";
 
 type VisualOperation = { source: number; ref: number; mode: "point" | "copy"; label: string };
 
 export type InlineVisualSpec =
   | SceneSpec
+  | TrajectorySpec
   | {
       kind: "compare";
       anchor: string;
@@ -381,6 +383,7 @@ function Bars({ visual }: { visual: Extract<InlineVisualSpec, { kind: "bars" }> 
 }
 
 const visualLabels = {
+  trajectory: "轨迹图",
   scene: "动态图解",
   compare: "对照图解",
   steps: "逐步图解",
@@ -400,6 +403,7 @@ export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
       {visual.kind === "steps" ? <StepPlayer visual={visual} /> :
         visual.kind === "compare" ? <Comparison visual={visual} /> :
         visual.kind === "flow" ? <Flow visual={visual} /> :
+        visual.kind === "trajectory" ? <Trajectory visual={visual} /> :
         visual.kind === "scene" ? <ScenePlayer visual={visual} /> :
         visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} evidenceSource={visual.evidence_source} /> :
         visual.kind === "interpretation" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} interpretation /> : <Bars visual={visual} />}

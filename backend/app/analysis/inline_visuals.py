@@ -114,10 +114,39 @@ class _Scene(_Figure):
     frames: list[_Frame] = Field(min_length=2, max_length=5)
 
 
-_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation, Field(discriminator="kind")])
+class _TrajectoryPoint(_Data):
+    phase: Short
+    label: Short
+    move: Literal["start", "up", "down", "flat"]
+    status: Literal["observed", "goal"]
+    evidence: str = Field(min_length=3, max_length=300)
+
+
+class _Trajectory(_Figure):
+    kind: Literal["trajectory"]
+    mode: Literal["process", "trend"]
+    axis: Short
+    points: list[_TrajectoryPoint] = Field(min_length=2, max_length=6)
+
+
+_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation | _Trajectory, Field(discriminator="kind")])
 
 
 def _usable(spec):
+    if isinstance(spec, _Trajectory):
+        points = spec.points
+        if (points[0].status != "observed" or points[0].move != "start"
+                or any(p.move == "start" for p in points[1:])
+                or any(p.status == "goal" for p in points[:-1])
+                or len({(p.label, p.evidence) for p in points}) != len(points)):
+            return False
+        if spec.mode == "process":
+            # A process is ordered but does not assert that anything rises,
+            # falls, or has a numerical/ordinal value.
+            return all(p.move == "flat" for p in points[1:])
+        # A real observed trend can move steadily or reverse, but an aspiration
+        # alone is not evidence of movement.
+        return any(p.status == "observed" and p.move in {"up", "down"} for p in points)
     if isinstance(spec, _Scene):
         return usable_scene(spec)
     if isinstance(spec, _Compare):
@@ -585,6 +614,13 @@ def _grounded_graph(spec, quote, verbatim=_verbatim_evidence):
 
 
 def _grounded_payload(spec, quote):
+    if isinstance(spec, _Trajectory):
+        # Each point is a literal excerpt of one original passage. Display
+        # labels must also be literal; semantic review checks the shared axis,
+        # chronology, direction, and distinction between observation and goal.
+        return all(any(p.evidence in part for part in evidence_segments(quote))
+                   and p.label in p.evidence and re.search(_literal(p.label), p.evidence)
+                   for p in spec.points)
     if isinstance(spec, _Flow):
         if isinstance(quote, list):
             # Each transition must appear explicitly inside one excerpt; a gap
@@ -649,8 +685,13 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
             continue
         note_source = spec.evidence_source == "note"
         verbatim = _exact_evidence if note_source else _verbatim_evidence
-        quote = (exact_note_evidence(spec.evidence, note_passages) if note_source else
-                 verbatim(spec.evidence, sources) if isinstance(spec.evidence, str) else None)
+        if isinstance(spec, _Trajectory):
+            # Trajectories may integrate separated excerpts; no punctuation
+            # repair or synthesis, for either note or material provenance.
+            quote = exact_note_evidence(spec.evidence, note_passages if note_source else sources)
+        else:
+            quote = (exact_note_evidence(spec.evidence, note_passages) if note_source else
+                     verbatim(spec.evidence, sources) if isinstance(spec.evidence, str) else None)
         if quote is not None and _grounded_payload(spec, quote):
             value = {**spec.model_dump(exclude_defaults=True), "evidence": quote}
             if isinstance(spec, _Graph):
@@ -693,4 +734,8 @@ VISUAL_GUIDANCE += """
 
 VISUAL_GUIDANCE += """
 - kind:"scene", entities:["原文实体",...], frames:[{label,evidence,states:["原文状态",null,...]},...]。适用于同一组实体在阶段或明确条件下真正改变状态的机制，不限学科。1–5 个稳定实体、2–5 帧，states 固定与 entities 一一对应；未明确说明用 null，不推断。每帧 label 为 evidence 开头的明确顺序词（如“初始”“随后”“最后”“实验前”“实验后”“第一步”），或全部为明确条件原词（如“对…反应”“当…时”），条件与时间顺序不可混用。各帧 evidence 为总 evidence 所列段落中按顺序、不重叠的完整原句片段；每个非空状态必须是同一片段中“实体:状态”“实体为状态”“实体+状态”“对实体+状态”这类明确、独立的原文分句，可呈现原文明确的前置动作（如“升高温度”），保留完整动作、条件和否定，不能从其他实体或其他阶段借状态。相邻帧至少一实体两个已知状态不同；只列流程、定义、静态关系或无法核对状态时不用 scene。
+"""
+
+VISUAL_GUIDANCE += """
+- kind:"trajectory", mode:"process"|"trend", axis, points:[{phase,label,move,status,evidence},...]（2–6 点）。同一维度的有源阶段或定性变化：process 仅表达有据的经历/发展顺序，首点 "start"，后续一律 "flat"，不暗示高低；trend 首点 "start"，后续 "up"|"down"|"flat" 相对前点表示定性趋势，实际观察必须至少一次升降，允许持续同向或转折，不虚构数值、比例或时间间隔。首点 status:"observed"，可选末尾 "goal" 只表示未实现意向，不计为实际趋势。phase 可连续复用，label 照录原文，各点 evidence 必须出现于总 evidence 的单个原文片段内，原始材料或可见笔记可用多段独立引文，不拼接。顺序、变化方向、目标归属均须有上下文依据；不同对象、地区、单位或孤立事实不能当作连续趋势。只罗列事件而不能提供理解价值时省略。
 """

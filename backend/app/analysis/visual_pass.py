@@ -28,7 +28,7 @@ INTERPRETATION_GUIDANCE += """
 SELECTION_GUIDANCE = '''
 先以读者视角通读正文，再决定是否画图。只有图的空间关系、连线、分支或状态变化能让读者直接看出原本需要来回推想的关键区别，才值得绘制。
 想象删掉图后再读正文：若一读就懂，图只会增加阅读步骤，返回空数组。不要先找素材形态再硬凑图题；材料分散、人物分工、因素汇合或有先后顺序本身都不是画图理由。
-先不看题材和图名，找出一个具体阅读动作：要沿哪条路径追出一个结果？要按同一条件对齐哪几项差异？哪几项共同限制一个选择？分散的细节是否构成转折或例外？正文能直接回答就不必画；逐句容易但仍需跨段对照、推算或取舍时，让最简的图代做这一步。不要按材料类别固定套某一种图，也无需让读者再读一次全部解释。
+先不看题材和图名，找出一个具体阅读动作：要沿哪条路径追出一个结果？要按同一条件对齐哪几项差异？哪几项共同限制一个选择？分散的细节是否构成转折或例外？正文能直接回答就不必画；逐句容易但仍需跨段对照、推算或取舍时，让最简的图代做这一步。不要按材料类别固定套某一种图，也无需让读者再读一次全部解释。若有横跨阶段的实际事件需对齐，轨迹可呈现过程或同口径的变化趋势；不是所有先后都叫趋势，也不是所有材料都要轨迹图。
 节点应是可独立识别的实体、状态或概念；边应是它们之间真正的关系，而不是把一句话拆成主谓宾、连接语或同义复述，再沿箭头拼读。无法一眼呈现比文字更清楚的结构或区别，就省图。
 '''
 
@@ -45,11 +45,12 @@ INTERPRETATION_REVIEW_GUIDANCE = """
 不要按图种放行。和原文比较：同尺度长短或零线、同步切换的状态、箭头去向、并排的位置等，实际替读者省去了哪一步比较、计算、对齐或查找？需要读完相同的字、逐张点开再自己拼，判 text_clearer，即便数据全对。反过来，句子本身不难，但排在一起能当场看出跨句区别，也可以判 diagram_clearer。
 不要只比答案长度。问题若在问机制或过程，一句正确结论不等于解释了中间是怎么变的；反之，若正文已经把这点讲透，不要因为有变化就画。只有实际图形让读者直接获得一种文字不易看出的区别、分布、变化或易混去向时，判 diagram_clearer。图本身没回答问题、还要靠原始引文补机制，判 unclear。平手选文字。
 另外，对 interpretation 的每条边，逐一核对 source → label → target 是否被自身 evidence 实质支持，context_refs 仅核对所选来源上下文。标注 evidence_source=note 的边，以所引笔记原句为证据，不要求在原始材料再逐字复现；其他段落/其他边不能替缺失引文补证。保留条件、否定、概率、个案及观点归属。图题预设、并列当因果或组合造成误解，相关边判 false。
-只返回 JSON：{"editorial":[{"id":"F1","plain_answer":"一句直接答案，不写评语","verdict":"text_clearer"}],"reviews":[{"id":"F1E1","supported":true}]}。每个图 id、每个待核验边 id 各一次；没有待核验边则 reviews=[]。不改图。"""
+只返回 JSON：{"editorial":[{"id":"F1","plain_answer":"一句直接答案，不写评语","verdict":"text_clearer"}],"reviews":[{"id":"F1E1","supported":true}]}。每个图 id、每个待核验边或轨迹点 id 各一次；没有待核验项则 reviews=[]。不改图。"""
 
 
 INTERPRETATION_REVIEW_GUIDANCE += """
-evidence 为数组时每段都是独立笔记引文，核对完整证据是否支持本边，不得拼接词句推断因果，忽略限定或混淆对象。
+对 trajectory，每点 id（如 F1P1）在 reviews 中逐一返回 supported。context_refs 给出原文上下文；候选排列不能自证先后。process 核实每个阶段、事件的归属和顺序；trend 另核实相邻观测是同一维度、变化方向有证据，不能跨对象、口径或单位拼成趋势。仅举例列出的不同情况不是连续观测。后续目标不是既成结果。定性线只编码方向、不编码幅度。即使逐点真实，若线或分组并未省掉一项对照或推理，仍判文字更清楚。
+evidence 为数组时每段都是所选来源的独立引文，核对完整证据是否支持本边，不得拼接词句推断因果，忽略限定或混淆对象。
 """
 
 
@@ -486,6 +487,8 @@ def _compact_display(figure):
         labels = [*figure["nodes"], *(e["label"] for e in figure["edges"])]
     elif kind == "compare":
         labels = [value for case in figure["cases"] for value in case.values()]
+    elif kind == "trajectory":
+        labels = [figure["axis"], *(p[key] for p in figure["points"] for key in ("phase", "label"))]
     elif kind == "flow":
         labels = figure["stages"]
     elif kind == "steps":
@@ -546,6 +549,10 @@ def _candidate_feedback(raw, markdown, sources, note_passages=None):
     def excerpt_feedback(row, location):
         quote = row.get("evidence")
         if not isinstance(quote, list):
+            return
+        if row.get("kind") == "trajectory" and row.get("evidence_source") != "note" and "source_ref" not in row:
+            if not exact_note_evidence(quote, sources) and not exact_note_evidence(quote, passages):
+                reasons.append(location + " 轨迹证据须逐段原样引用同一来源类型，不可拼接原句。")
             return
         if row.get("evidence_source") == "material" or "source_ref" in row:
             reasons.append(location + " evidence 数组仅可引用笔记；引用材料时使用真实单段原文或 source_ref。")
@@ -708,6 +715,28 @@ async def _review_reading_value(figures, job, model, rejected=None):
                 for op in track["operations"]:
                     state[op["source"]] = op["ref"] if op["mode"] == "point" else state[op["ref"]]
                 card["end_states"].append({n: nodes[t] for n,t in zip(nodes,state) if t is not None})
+        elif kind == "trajectory":
+            card.update(mode=figure["mode"], axis=figure["axis"], evidence_source=figure.get("evidence_source", "material"))
+            pool = job.note_passages if card["evidence_source"] == "note" else job.sources
+            quotes = {p["evidence"] for p in figure["points"]}
+            contexts = []
+            for passage in pool:
+                # Keep real local qualifiers and chronology, not only the model's
+                # selected words or the order in which it proposed the points.
+                spans = sorted((max(0, m.start()-140), min(len(passage), m.end()+140))
+                               for q in quotes for m in re.finditer(re.escape(q), passage))
+                merged = []
+                for left, right in spans:
+                    if merged and merged[-1][1] >= left:
+                        merged[-1][1] = max(merged[-1][1], right)
+                    else:
+                        merged.append([left, right])
+                contexts.extend(passage[a:b] for a, b in merged)
+            card["context_refs"] = [contexts_by_id.setdefault(s, f"C{len(contexts_by_id)+1}")
+                                    for s in dict.fromkeys(contexts)]
+            if not card["context_refs"]:
+                continue
+            card["points"] = [{**p, "id": f"{fid}P{n+1}"} for n,p in enumerate(figure["points"])]
         else:
             card["nodes"] = figure["nodes"]
             card["edges"] = []
@@ -744,10 +773,12 @@ async def _review_reading_value(figures, job, model, rejected=None):
         return []
     payload = {"chapter_id": job.chapter["chapter_id"], "reader_prose": job.markdown,
                "figures": list(candidates.values()), "contexts": {k: v for v, k in contexts_by_id.items()}}
-    edge_ids = {e["id"] for g in candidates.values() for e in g.get("edges", ()) if "id" in e}
+    def required_checks(card):
+        return [row for key in ("edges", "points") for row in card.get(key, ()) if "id" in row]
+    check_ids = {r["id"] for card in candidates.values() for r in required_checks(card)}
     def validate(value):
         value = VisualReviews.model_validate(value).model_dump()
-        for entries, expected in ((value["reviews"], edge_ids), (value["editorial"], set(candidates))):
+        for entries, expected in ((value["reviews"], check_ids), (value["editorial"], set(candidates))):
             if len(entries) != len(expected) or {e["id"] for e in entries} != expected:
                 raise ValueError("visual_review_ids_must_match")
         return value
@@ -759,13 +790,13 @@ async def _review_reading_value(figures, job, model, rejected=None):
         supported = {e["id"] for e in result["reviews"] if e["supported"]}
         approved = set()
         for fid in useful:
-            edges = [e for e in candidates[fid].get("edges", ()) if "id" in e]
-            if all(e["id"] in supported for e in edges):
+            checks = required_checks(candidates[fid])
+            if all(e["id"] in supported for e in checks):
                 approved.add(fid)
-            elif rejected is not None and any(e["id"] in supported for e in edges):
+            elif candidates[fid]["kind"] == "interpretation" and rejected is not None and any(e["id"] in supported for e in checks):
                 # Redraw only a useful question with a partial factual defect.
                 rejected.extend({k: e[k] for k in ("source", "label", "target", "evidence", "evidence_source") if k in e}
-                                for e in edges if e["id"] not in supported)
+                                for e in checks if e["id"] not in supported)
         return [v for i, v in enumerate(figures) if f"F{i+1}" in approved]
     except (DocumentStopped, TaskPaused, TaskInterrupted):
         raise
