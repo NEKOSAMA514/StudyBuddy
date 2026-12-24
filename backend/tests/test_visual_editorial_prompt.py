@@ -55,3 +55,26 @@ def test_flow_branch_edges_do_not_turn_into_a_linear_sequence():
     assert _candidate_result([candidate], body, [body]) == ([], True)
     del candidate["edges"], candidate["title"]
     assert _candidate_result([candidate], body, [body]) == ([], True)
+
+
+def test_editor_compares_existing_prose_not_a_newly_composed_answer():
+    from app.analysis.visual_pass import interpretation_review_messages
+    prompt = interpretation_review_messages({"reader_prose":"正文", "figures":[], "contexts":{}})[0]["content"]
+    assert "不要把你新写的答案作为现成的替代文字" in prompt
+    assert "已有一个句子、段落、连续清单或表格，一处即可清楚得到等价答案" in prompt
+    assert "不得因事后能写成一句就判文字更清楚" in prompt
+    assert "事实分散、内容正确本身都不是收益" in prompt
+    assert "平手选文字" in prompt
+    assert "候选排列不能自证先后" in prompt
+    assert '"verdict":"text_clearer"' not in prompt
+    assert '"supported":true' not in prompt
+    assert "diagram_clearer=图更清楚" in prompt and "text_clearer=现有文字更清楚或等价" in prompt
+    assert "unclear=图无法清楚答题" in prompt and "不支持为 false" in prompt
+
+
+def test_trajectory_focus_requires_consistent_axis_and_meaningful_phase_markers():
+    prompt = visual_messages({"finished_markdown":"正文", "sources":[],
+                              "visual_plan":{"kind":"trajectory"}})[0]["content"]
+    assert "axis 是整图始终一致的对象或维度" in prompt
+    assert "不混入另一维度的旁支或为凑点列出事件" in prompt
+    assert "phase 用这些原有标记" in prompt
