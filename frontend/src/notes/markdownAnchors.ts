@@ -1,4 +1,6 @@
 import type { Element, Root } from "hast";
+import type { InlineVisualSpec } from "./InlineVisual";
+import { positionReplacementSource } from "./RelativePosition";
 
 // 为每份 Markdown 的标题和脚注添加独立作用域，避免锚点相互冲突。
 export function markdownAnchors(prefix: string, numberedHeadings = false, headingOffset = 0) {
@@ -54,18 +56,42 @@ export function markdownAnchors(prefix: string, numberedHeadings = false, headin
 }
 
 /** Place each figure after its source block, without splitting the Markdown or renumbering headings. */
-export function inlineVisualAnchors(markdown: string, visuals: { anchor: string }[]) {
-  const anchors = visuals.map(({ anchor }, index) => {
+export function inlineVisualAnchors(markdown: string, visuals: InlineVisualSpec[]) {
+  const anchors = visuals.map((visual, index) => {
+    const {anchor}=visual;
     const start = anchor ? markdown.indexOf(anchor) : -1;
-    return start >= 0 && markdown.lastIndexOf(anchor) === start ? { start, end: start + anchor.length, index } : null;
+    const replacement=visual.kind==="position" && visual.presentation!==undefined;
+    if (replacement && !positionReplacementSource(visual)) return null;
+    return start >= 0 && markdown.lastIndexOf(anchor) === start ? { start, end: start + anchor.length, index, replacement } : null;
   });
   return () => (tree: Root) => {
     tree.children = tree.children.flatMap(child => {
       if (child.type !== "element" || !["p", "ul", "ol", "table", "blockquote", "pre"].includes(child.tagName)) return [child];
       const { start, end } = child.position || {};
       const figures: Element[] = [];
-      for (const a of anchors) if (a && start?.offset != null && end?.offset != null && start.offset <= a.start && a.end <= end.offset)
-        figures.push({ type: "element", tagName: "figure", properties: { dataInlineVisual: a.index }, children: [] });
+      const matches=anchors.filter(a=>a && start?.offset!=null && end?.offset!=null && start.offset<=a.start && a.end<=end.offset);
+      const replacements=matches.filter(a=>a?.replacement);
+      for (const a of matches) if (a && !a.replacement)
+        figures.push({ type:"element", tagName:"figure", properties:{dataInlineVisual:a.index},children:[] });
+      // Only replace a unique, complete plain-text range in a top-level p.
+      // If the browser parser cannot prove the range exactly, show the original
+      // as usual and do not append a duplicate intended for replacement.
+      if (child.tagName==="p" && replacements.length===1 && replacements[0]) {
+        const a=replacements[0];
+        const preceding=markdown.slice(start?.offset ?? 0,a.start).trimEnd();
+        if (!preceding || /[。！？.!?]$/.test(preceding)) {
+          const i=child.children.findIndex(n=>n.type==="text" && n.position?.start.offset!=null && n.position?.end.offset!=null && n.position.start.offset<=a.start && a.end<=n.position.end.offset && markdown.slice(n.position.start.offset,n.position.end.offset)===n.value);
+          const text=child.children[i];
+          if (text?.type==="text" && text.position?.start.offset!=null) {
+            const left=a.start-text.position.start.offset, right=a.end-text.position.start.offset;
+            const before=[...child.children.slice(0,i),{type:"text" as const,value:text.value.slice(0,left)}];
+            const after=[{type:"text" as const,value:text.value.slice(right)},...child.children.slice(i+1)];
+            const meaningful=(nodes:Element["children"])=>nodes.some(n=>n.type!=="text"||!!n.value.trim());
+            const alternate:Element={type:"element",tagName:"figure",properties:{dataInlineVisual:a.index,dataVisualReplacement:true},children:[]};
+            return [...(meaningful(before)?[{...child,children:before}]:[]),alternate,...(meaningful(after)?[{...child,children:after}]:[]),...figures];
+          }
+        }
+      }
       return [child, ...figures];
     });
   };

@@ -399,12 +399,12 @@ const visualLabels = {
   interpretation: "解读关系图",
 } satisfies Record<InlineVisualSpec["kind"], string>;
 
-export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
+export function InlineVisual({ visual, hideEvidence = false }: { visual: InlineVisualSpec; hideEvidence?: boolean }) {
   return (
     <figure key={JSON.stringify(visual)} className="inline-visual" data-visual-kind={visual.kind} aria-label={visual.question}>
       <figcaption className="inline-visual-caption">
         <div className="inline-visual-kicker">{visualLabels[visual.kind]}</div>
-        <div className="inline-visual-question">{visual.kind === "scene" ? <SceneMathText text={visual.question} /> : visual.question}</div>
+        {visual.kind !== "position" && <div className="inline-visual-question">{visual.kind === "scene" ? <SceneMathText text={visual.question} /> : visual.question}</div>}
       </figcaption>
       {visual.kind === "steps" ? <StepPlayer visual={visual} /> :
         visual.kind === "compare" ? <Comparison visual={visual} /> :
@@ -415,7 +415,7 @@ export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
         visual.kind === "scene" ? <ScenePlayer visual={visual} /> :
         visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} evidenceSource={visual.evidence_source} /> :
         visual.kind === "interpretation" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} interpretation /> : <Bars visual={visual} />}
-      {visual.kind !== "graph" && visual.kind !== "interpretation" && visual.evidence && (
+      {!hideEvidence && visual.kind !== "graph" && visual.kind !== "interpretation" && visual.evidence && (
         <details className="inline-visual-evidence">
           <summary>{visual.evidence_source === "note" ? "查看笔记原句" : "查看材料原句"}</summary>
           <VisualEvidence evidence={visual.evidence} />

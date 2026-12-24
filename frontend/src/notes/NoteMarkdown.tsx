@@ -1,4 +1,4 @@
-import { Children, cloneElement, createContext, isValidElement, useContext, useId, useRef, type ComponentPropsWithoutRef, type ReactNode, type MouseEvent } from "react";
+import { Children, cloneElement, createContext, isValidElement, useContext, useId, useRef, useState, type ComponentPropsWithoutRef, type ReactNode, type MouseEvent } from "react";
 import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
@@ -12,7 +12,7 @@ import { CodeBlock } from "./CodeBlock";
 import { InlineVisual, type InlineVisualSpec } from "./InlineVisual";
 import { isTrajectorySpec } from "./Trajectory";
 import { isMatrixSpec } from "./MatrixVisual";
-import { isPositionSpec } from "./RelativePosition";
+import { isPositionSpec, positionReplacementSource, type PositionSpec } from "./RelativePosition";
 import { inlineVisualAnchors, markdownAnchors } from "./markdownAnchors";
 
 type MarkdownTools = { mark?: (index: number) => ReactNode; jump?: (seconds: number) => void; visuals?: InlineVisualSpec[] };
@@ -34,12 +34,26 @@ function splitHeadingTimes(children: ReactNode, times: { seconds: number; label:
 }
 
 // Keep the figure component type stable when the library polls or the reader re-renders.
+function PositionAlternate({visual,source}:{visual:PositionSpec;source:string}) {
+  const [showOriginal,setShowOriginal]=useState(false);
+  const target=useId();
+  return <div className="inline-visual-alternate">
+    <div id={target}>{showOriginal ? <p className="inline-visual-original">{source}</p> : <InlineVisual visual={visual} hideEvidence />}</div>
+    <button type="button" className="inline-visual-alternate-toggle" aria-controls={target} aria-pressed={showOriginal} onClick={()=>setShowOriginal(v=>!v)}>{showOriginal ? "看图" : "查看这两句原文"}</button>
+  </div>;
+}
 function MarkdownFigure({ node }: ExtraProps) {
   const { visuals } = useContext(MarkdownToolsContext);
   const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
   if (visual?.kind === "trajectory") return isTrajectorySpec(visual) ? <InlineVisual visual={visual} /> : null;
   if (visual?.kind === "matrix") return isMatrixSpec(visual) ? <InlineVisual visual={visual} /> : null;
-  if (visual?.kind === "position") return isPositionSpec(visual) ? <InlineVisual visual={visual} /> : null;
+  if (visual?.kind === "position") {
+    if (node?.properties.dataVisualReplacement) {
+      const source=positionReplacementSource(visual);
+      return source ? <PositionAlternate key={source} visual={visual} source={source} /> : null;
+    }
+    return isPositionSpec(visual) ? <InlineVisual visual={visual} /> : null;
+  }
   return visual && (visual.kind === "steps" || visual.kind === "compare" || visual.kind === "flow" || visual.kind === "bars" || visual.kind === "graph" || visual.kind === "interpretation" || visual.kind === "scene") ? <InlineVisual visual={visual} /> : null;
 }
 

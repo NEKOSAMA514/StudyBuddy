@@ -17,19 +17,22 @@ test("relative location and cluster regions are independently drawn without fict
   await dialog.getByRole('button',{name:'生成笔记',exact:true}).click();
   await expect(page.locator('#document-notes .note-markdown').first()).toBeVisible({timeout:25000});
   let replay=base;
+  let replayMarkdown=base.anchor;
   let snapshot:Promise<any>|undefined;
   await page.route(/\/api\/v1\/document-analyses\/[^/?]+$/,async route=>{
     // Cache immutable JSON, not an APIResponse that can be disposed when
     // polling or a reload overlaps the browser context teardown.
     snapshot ??= route.fetch({maxRetries:2}).then(response=>response.json());
     const result=structuredClone(await snapshot);
-    result.chapters[0].markdown=replay.anchor;result.chapters[0].visuals=[replay];
+    result.chapters[0].markdown=replayMarkdown;result.chapters[0].visuals=[replay];
     await route.fulfill({json:result});
   });
   await page.reload();
   const f=page.locator('figure[data-visual-kind="position"]');
   await expect(f).toBeVisible();
-  await expect(f).toContainText('在标杆上方');
+  await expect(f.locator('svg[data-position="above"]')).toHaveAttribute('aria-label',/在标杆上方/);
+  expect(await f.innerText()).not.toContain('在标杆上方');
+  expect(await f.innerText()).not.toContain(base.question);
   const near=f.locator('svg[data-position="nearer"] .position-shape');
   const above=f.locator('svg[data-position="above"] .position-shape');
   expect(await near.evaluate(el=>el.getAttribute('y1')===el.getAttribute('y2'))).toBe(true);
@@ -37,14 +40,61 @@ test("relative location and cluster regions are independently drawn without fict
   await f.screenshot({path:test.info().outputPath('position-desktop.png'),animations:'disabled'});
   await page.setViewportSize({width:375,height:812});
   expect(await f.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  const panels=f.locator('.position-panel');
+  const first=await panels.nth(0).boundingBox(), second=await panels.nth(1).boundingBox();
+  expect(first && second && Math.abs(first.y-second.y)<2 && second.x>first.x).toBe(true);
   await f.screenshot({path:test.info().outputPath('position-mobile.png'),animations:'disabled'});
   replay={...base,reference:'中心',observer:undefined,items:[{label:'甲组',position:'away',shape:'cluster',evidence:'甲组密集且偏离中心。'},{label:'乙组',position:'near',shape:'cluster',evidence:'乙组集中在中心附近。'}]};
   await page.reload();
   await expect(f.locator('.position-cluster')).toHaveCount(2);
   expect(await f.locator('.position-cluster').evaluateAll(nodes=>nodes.every(n=>n.getAttribute('rx')===nodes[0].getAttribute('rx')&&n.getAttribute('ry')===nodes[0].getAttribute('ry')))).toBe(true);
   await expect(f.locator('.position-mark')).toHaveCount(0);
-  await expect(f).toContainText('不是测量点');
+  await expect(f).toContainText('非实测点');
   await f.screenshot({path:test.info().outputPath('cluster-mobile.png'),animations:'disabled'});
   replay={...base,observer:undefined};await page.reload();
   await expect(f).toHaveCount(0);
+
+  // A server-certified exact, plain-text sentence range is rendered in place;
+  // emphasis and additional explanation on either side must remain visible.
+  const source=base.items.map(i=>i.evidence).join('');
+  const prefix='前面的解释。**重要术语**。';
+  const suffix='后面的适用条件仍然必须阅读。';
+  replay={...base,anchor:source,presentation:{mode:'replace',source}};
+  replayMarkdown=prefix+source+suffix;
+  await page.setViewportSize({width:1280,height:871});
+  await page.reload();
+  const context=page.locator('#document-notes .note-markdown').first();
+  await expect(f).toHaveCount(1);
+  await expect(context.getByText('重要术语',{exact:true})).toBeVisible();
+  await expect(context).toContainText(suffix);
+  expect(await context.innerText()).not.toContain(source);
+  const alternate=context.locator('.inline-visual-alternate');
+  await expect(alternate).toHaveCount(1);
+  await expect(alternate.locator('.inline-visual-evidence')).toHaveCount(0);
+  await context.screenshot({path:test.info().outputPath('replace-desktop-context.png'),animations:'disabled'});
+  await page.setViewportSize({width:375,height:812});
+  expect(await alternate.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  await context.screenshot({path:test.info().outputPath('replace-mobile-context.png'),animations:'disabled'});
+  await alternate.getByRole('button',{name:'查看这两句原文'}).click();
+  await expect(context.getByText(source,{exact:true})).toBeVisible();
+  await expect(f).toHaveCount(0);
+  await context.screenshot({path:test.info().outputPath('replace-original-context.png'),animations:'disabled'});
+  await page.waitForTimeout(2600);
+  await expect(context.getByText(source,{exact:true})).toBeVisible();
+  await alternate.getByRole('button',{name:'看图'}).click();
+  await expect(f).toHaveCount(1);
+  expect(await context.innerText()).not.toContain(source);
+  await page.reload();
+  await expect(f).toHaveCount(1);
+  await expect(context).toContainText(suffix);
+
+  // Duplicated, stale, or arbitrary source metadata never hides prose or
+  // appends a second visual intended as a replacement.
+  replayMarkdown=prefix+source+suffix+'\n\n'+source;
+  await page.reload(); await expect(f).toHaveCount(0);
+  await expect(context).toContainText(source);
+  replayMarkdown=prefix+source+suffix;
+  replay={...replay,anchor:source+suffix,presentation:{mode:'replace',source:source+suffix}};
+  await page.reload(); await expect(f).toHaveCount(0);
+  await expect(context).toContainText(source+suffix);
 });
