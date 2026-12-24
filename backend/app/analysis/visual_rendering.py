@@ -67,6 +67,8 @@ def reader_rendering(figure):
         return {"layout": "同一轴标注阶段及事件，连续同名阶段合并分组；过程节点共线只表达先后，趋势实际线段按定性方向改变高低而不是幅度；末尾目标用虚线和未实现标记，窄屏纵排。"}
     if kind == "flow":
         return {"layout": "仅为编号阶段文字及相邻箭头，无分支、无额外状态或数据编码。"}
+    if kind == "matrix":
+        return {"layout": "矩形格子显示原始行列及形状；collapse_columns 每一行对应右侧一个结果，collapse_rows 每一列对应下方一个结果，preserve 保留布局。超过5的轴取首2与末1并标省略号，明示实际尺寸，不填入虚构数据。"}
     if kind in {"graph", "interpretation"}:
         return {"layout": "节点和有标签的实际方向箭头组成关系图，共享节点位置；阅读器可能需要横向滚动，关系及证据详情可展开。"}
     return {}

@@ -15,6 +15,7 @@ from .markdown import heading_parser
 from .matrix_visuals import matrix_note_candidate
 from .schemas import VisualReviews
 from .visual_rendering import reader_rendering
+from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
 
 log = logging.getLogger("studybuddy")
@@ -48,7 +49,7 @@ INTERPRETATION_REVIEW_GUIDANCE = """
 不要按图种放行。和原文比较：同尺度长短或零线、同步切换的状态、沿同一对象对齐的阶段、箭头去向、并排的位置等，实际替读者省去了哪一步比较、计算、对齐或查找？需要读完相同的字、逐张点开再自己拼，判 text_clearer，即便数据全对。问题若在问机制或过程，一句正确结论不等于解释了中间是怎么变的；即使正文在一段内完整说明各动作，若读者还要自己模拟多对象变化或对齐同步结果，而图实际消除了这项工作，可判 diagram_clearer。图只逐项重抄、没有这项实质收益则判 text_clearer。图本身没回答问题、还要靠原始引文补机制，判 unclear。平手选文字。
 rendering 按图 id 描述真实阅读器的排版和确定性绘制结果，不是材料证据，也不是推荐保留图的理由。评估时把这些可见信息计入阅读动作。例如，双轨同一步固定位置的箭头差异、自指和无连接标记，以及选择共同步骤后直接看到的真实状态，可省去读者逐条模拟赋值；若实际两轨无有意义区别、单轨简单文字已经清楚，仍可拒绝。不要假设未显示的全局可达性或把所有阶段默认同时显示。其他图型也只比较实际画出的内容与正文。
 另外，对 interpretation 的每条边，逐一核对 source → label → target 是否被自身 evidence 实质支持，context_refs 仅核对所选来源上下文。标注 evidence_source=note 的边，以所引笔记原句为证据，不要求在原始材料再逐字复现；其他段落/其他边不能替缺失引文补证。保留条件、否定、概率、个案及观点归属。图题预设、并列当因果或组合造成误解，相关边判 false。
-只返回 JSON 对象，顶层字段为 editorial、reviews 两个数组。editorial 每项字段：id（对应图）、plain_answer（直接答案，不写评语）、verdict（三个枚举值中据实际判断选择一个：diagram_clearer=图更清楚，text_clearer=现有文字更清楚或等价，unclear=图无法清楚答题）。reviews 每项字段：id（对应边或轨迹点）、supported（JSON 布尔值，证据完整支持为 true，不支持为 false）。每个图 id、每个待核验边或轨迹点 id 各一次；没有待核验项则 reviews=[]。不改图。"""
+""" + COMPARISON_GUIDANCE
 
 
 INTERPRETATION_REVIEW_GUIDANCE += """
@@ -957,8 +958,7 @@ async def _review_reading_value(figures, job, model, rejected=None):
             if len(card["edges"]) != len(figure["edges"]):
                 continue
         candidates[fid] = card
-        if view := reader_rendering(figure):
-            rendering[fid] = view
+        rendering[fid] = {**reader_rendering(figure), "visible_marks": sorted(visible_marks(card))}
     if not candidates:
         return []
     payload = {"chapter_id": job.chapter["chapter_id"], "reader_prose": job.markdown,
@@ -972,6 +972,9 @@ async def _review_reading_value(figures, job, model, rejected=None):
         for entries, expected in ((value["reviews"], check_ids), (value["editorial"], set(candidates))):
             if len(entries) != len(expected) or {e["id"] for e in entries} != expected:
                 raise ValueError("visual_review_ids_must_match")
+        for decision in value["editorial"]:
+            decision["verdict"] = derive_editorial(decision, candidates[decision["id"]], job.markdown,
+                                                    note_evidence_passages(job.markdown))
         return value
     try:
         if model.input_characters("visuals_verify", payload) > model.settings.llm_input_text_limit:

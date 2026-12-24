@@ -99,10 +99,11 @@ def test_only_independent_complete_acceptance_persists_figure(reply, keep):
                 assert all(edge["evidence"] in payload["contexts"][i] for i in edge["context_refs"])
             if reply is None:
                 raise TimeoutError()
-            return validate({"reviews": reply, "editorial": [
+            from .visual_review_fakes import observed_review
+            return validate(observed_review({"reviews": reply, "editorial": [
                 {"id": "F1", "plain_answer": ANCHOR, "verdict": "diagram_clearer"},
                 {"id": "F2", "plain_answer": "Collect, then review, then publish.", "verdict": "diagram_clearer"},
-            ]})
+            ]}, payload))
 
     note = {"complete": True, "chapters": [{"chapter_id": "C1", "markdown": BODY, "source_ids": ["u1", "u2", "u3"]}]}
     records = [{"id": f"u{i+1}", "text": text} for i, text in enumerate(SOURCES)]

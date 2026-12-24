@@ -6,6 +6,7 @@ import pytest
 
 from app.analysis.visual_pass import _review_reading_value
 from app.analysis.visual_material import VisualJob
+from .visual_review_fakes import observed_review
 
 
 SOURCE = "The lab technician supplies the sterile container and the receptionist completes the cover sheet."
@@ -36,7 +37,7 @@ class Reviewer:
     async def generate(self, operation, payload, validate):
         assert operation == "visuals_verify"
         self.calls.append(payload)
-        return validate(self.result)
+        return validate(observed_review(self.result, payload))
 
 
 @pytest.mark.parametrize("verdict", ["text_clearer", "unclear"])

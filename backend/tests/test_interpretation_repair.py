@@ -32,11 +32,12 @@ def execute(revision, *, first=(True, False), verify_new=True, too_large=False):
             if first is None:
                 raise TimeoutError()
             flags=first if len(self.calls)==2 else [verify_new]*len(payload["figures"][0]["edges"])
-            return validate({"reviews":[{"id":edge["id"],"supported":flag}
+            from .visual_review_fakes import observed_review
+            return validate(observed_review({"reviews":[{"id":edge["id"],"supported":flag}
                     for edge,flag in zip(payload["figures"][0]["edges"], flags,strict=True)],
                 "editorial": [{"id": candidate["id"],
                                "plain_answer": "Uncertainty can encourage curiosity and return.",
-                               "verdict": "diagram_clearer"}]})
+                               "verdict": "diagram_clearer"}]}, payload))
     model=Model()
     original={"complete":True,"chapters":[{"chapter_id":"1","markdown":BODY,"source_ids":["a","b"]}]}
     sources=[{"id":"a","text":FIRST},{"id":"b","text":SECOND}]

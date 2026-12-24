@@ -70,8 +70,9 @@ def test_editor_compares_existing_prose_not_a_newly_composed_answer():
     assert "候选排列不能自证先后" in prompt
     assert '"verdict":"text_clearer"' not in prompt
     assert '"supported":true' not in prompt
-    assert "diagram_clearer=图更清楚" in prompt and "text_clearer=现有文字更清楚或等价" in prompt
-    assert "unclear=图无法清楚答题" in prompt and "不支持为 false" in prompt
+    assert "不输出主观的 verdict" in prompt
+    assert "prose_actions" in prompt and "diagram_actions" in prompt
+    assert "prose_quotes" in prompt and "diagram_marks" in prompt
 
 
 def test_trajectory_focus_requires_consistent_axis_and_meaningful_phase_markers():

@@ -30,10 +30,29 @@ class VisualReview(Record):
     supported: bool = Field(strict=True)
 
 
+ReadingAction = Literal["read", "locate", "align", "simulate", "calculate", "trace", "select_view", "unknown"]
+
+
+class ReadingComparison(Record):
+    prose_actions: list[ReadingAction] = Field(min_length=1, max_length=7)
+    prose_quotes: list[Annotated[str, Field(min_length=6, max_length=300, strict=True)]] = Field(min_length=1, max_length=4)
+    prose_task: str = Field(min_length=1, max_length=180, strict=True)
+    diagram_actions: list[ReadingAction] = Field(min_length=1, max_length=7)
+    diagram_marks: list[Annotated[str, Field(min_length=1, max_length=96, strict=True)]] = Field(max_length=8)
+    encoding: Literal["position", "connection", "state", "scale", "shape", "phase", "text_only", "unknown"]
+    diagram_task: str = Field(min_length=1, max_length=180, strict=True)
+    complete: bool = Field(strict=True)
+    extra_effort: bool = Field(strict=True)
+    misleading: bool = Field(strict=True)
+
+
 class EditorialDecision(Record):
     id: str = Field(min_length=2, max_length=3, strict=True)
     plain_answer: str = Field(min_length=1, max_length=240, strict=True)
-    verdict: Literal["text_clearer", "unclear", "diagram_clearer"]
+    # Old diagnostic/replay files can still be parsed; only a complete new
+    # comparison can authorize a fresh figure in the product.
+    verdict: Literal["text_clearer", "unclear", "diagram_clearer"] | None = None
+    comparison: ReadingComparison | None = None
 
 
 class VisualReviews(Record):

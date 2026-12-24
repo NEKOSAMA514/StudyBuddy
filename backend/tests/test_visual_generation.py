@@ -106,7 +106,8 @@ def install_model(monkeypatch, case, kind):
                            else "diagram_clearer"} for figure in payload["figures"]]
             if case == "mixed_incomplete_review":
                 decisions.pop()
-            value = {"reviews": reviews, "editorial": decisions}
+            from .visual_review_fakes import observed_review
+            value = observed_review({"reviews": reviews, "editorial": decisions}, payload)
         elif "finished_markdown" in payload:
             operation = "visuals"
             attempt = sum(op == "visuals" for op, _, _ in calls) + 1

@@ -82,8 +82,9 @@ def test_mixed_review_uses_each_edges_chosen_provenance_without_second_raw_match
             assert a["evidence_source"] == "note" and "evidence_source" not in b
             assert [payload["contexts"][k] for k in a["context_refs"]] == [BODY]
             assert [payload["contexts"][k] for k in b["context_refs"]] == [second]
-            return validate({"editorial":[{"id":"F1","plain_answer":"The request stays local.","verdict":"diagram_clearer"}],
-                             "reviews":[{"id":"F1E1","supported":True},{"id":"F1E2","supported":True}]})
+            from .visual_review_fakes import observed_review
+            return validate(observed_review({"editorial":[{"id":"F1","plain_answer":"The request stays local.","verdict":"diagram_clearer"}],
+                             "reviews":[{"id":"F1E1","supported":True},{"id":"F1E2","supported":True}]}, payload))
     assert asyncio.run(_review_reading_value([fig],VisualJob({"chapter_id":"C"},BODY,(second,)),Model())) == [fig]
 
 
@@ -127,8 +128,9 @@ def test_disjoint_interpretation_quote_review_receives_each_original_and_context
             assert edge["evidence"] == [one,two]
             contexts = [payload["contexts"][key] for key in edge["context_refs"]]
             assert all(any(part in context for context in contexts) for part in (one,two))
-            return validate({"editorial":[{"id":"F1","plain_answer":"Not sufficient.","verdict":"diagram_clearer"}],
-                             "reviews":[{"id":"F1E1","supported":False}]})
+            from .visual_review_fakes import observed_review
+            return validate(observed_review({"editorial":[{"id":"F1","plain_answer":"Not sufficient.","verdict":"diagram_clearer"}],
+                             "reviews":[{"id":"F1E1","supported":False}]}, payload))
     assert asyncio.run(_review_reading_value([fig],VisualJob({"chapter_id":"C"},md,()),Model())) == []
 
 
