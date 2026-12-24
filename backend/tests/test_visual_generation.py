@@ -169,6 +169,10 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     assert "chapters" in operations[:first_visual] if style == "detailed" else "concise" in operations[:first_visual]
     expected_visuals = (["visuals", "visuals_verify"] if case.startswith("interpretation") else
                         ["visuals"] * (2 if case in ("ungrounded", "invalid", "corrected") else 1))
+    if case == "interpretation_rejected":
+        # Partial denial warrants one redraw, but the provider repeats exactly
+        # the rejected relation, so no second verification or diagram is allowed.
+        expected_visuals = ["visuals", "visuals_verify", "visuals"]
     assert operations[first_visual:] == expected_visuals
     if style == "detailed":
         assert "overview" in operations[:first_visual]
@@ -178,7 +182,12 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
         if operation in ("concise", "chapters"):
             assert '"visuals"' not in system and "<!-- visuals:" not in system
         elif operation == "visuals":
-            assert set(payload) == {"chapter_id", "finished_markdown", "sources", "placements"}
+            keys = {"chapter_id", "finished_markdown", "sources", "placements"}
+            if "unsupported_relations" in payload:
+                assert case == "interpretation_rejected"
+                assert payload["unsupported_relations"] == [INTERPRETATION["edges"][1]]
+                keys.add("unsupported_relations")
+            assert set(payload) == keys
             assert 1 <= len(payload["placements"]) <= 8
             assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
             assert payload["chapter_id"] == chapter["chapter_id"]
