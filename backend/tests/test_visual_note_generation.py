@@ -77,3 +77,40 @@ def test_long_question_correction_identifies_title_not_a_missing_note_citation()
     assert _candidate_result([fig], BODY, []) == ([], True)
     feedback = _candidate_feedback([fig], BODY, [])
     assert "question 太长" in feedback and "不删改已匹配证据" in feedback
+
+
+def test_disjoint_interpretation_quote_review_receives_each_original_and_context():
+    one, two = "Search may enable Cache.", "Cache applies only to local traffic."
+    md = BODY + "\n\n" + one + "\n\nOther content.\n\n" + two
+    fig = {"kind":"interpretation","question":"When can cache help?","anchor":BODY,
+           "nodes":["Search","Cache"],"edges":[
+               {"source":"Search","target":"Cache","label":"may enable","evidence_source":"note","evidence":[one,two]}]}
+    assert _candidate_result([fig],md,[]) == ([fig],False)
+    wrong = {**fig,"edges":[{**fig["edges"][0],"label":"enable"}]}
+    assert _candidate_result([wrong],md,[]) == ([],True)
+    class Model:
+        settings = SimpleNamespace(llm_input_text_limit=10000)
+        def input_characters(self, _, payload): return 100
+        async def generate(self, operation, payload, validate):
+            edge, = payload["figures"][0]["edges"]
+            assert edge["evidence"] == [one,two]
+            contexts = [payload["contexts"][key] for key in edge["context_refs"]]
+            assert all(any(part in context for context in contexts) for part in (one,two))
+            return validate({"editorial":[{"id":"F1","plain_answer":"Not sufficient.","verdict":"diagram_clearer"}],
+                             "reviews":[{"id":"F1E1","supported":False}]})
+    assert asyncio.run(_review_reading_value([fig],VisualJob({"chapter_id":"C"},md,()),Model())) == []
+
+
+def test_array_feedback_names_missing_excerpt_indexes_without_echoing_contents():
+    from app.analysis.visual_pass import _candidate_feedback
+    other = "Another sentence found only in material."
+    figure = {**COMP, "evidence_source":"note", "evidence":[BODY,other,"not present"]}
+    feedback = _candidate_feedback([figure],BODY,[other])
+    assert "第2、3段" in feedback and "finished_markdown / note_excerpts" in feedback
+    assert other not in feedback and "not present" not in feedback
+    edge = {"source":"laptop","target":"phone","label":"relates","evidence_source":"note","evidence":[other,BODY]}
+    interpretation = {"kind":"interpretation","question":"Where does the request go?","anchor":BODY,
+                      "nodes":["laptop","phone"],"edges":[edge]}
+    feedback = _candidate_feedback([interpretation],BODY,[other])
+    assert "第1图第1边" in feedback and "第1段" in feedback
+    assert other not in feedback

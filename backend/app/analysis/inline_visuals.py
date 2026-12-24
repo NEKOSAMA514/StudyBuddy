@@ -21,8 +21,13 @@ class _Placement(_Data):
     anchor: str = Field(min_length=6, max_length=180)
 
 
+EvidenceText = Annotated[str, StringConstraints(min_length=6, max_length=300)]
+Excerpt = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Evidence = EvidenceText | Annotated[list[Excerpt], Field(min_length=2, max_length=12)]
+
+
 class _Figure(_Placement):
-    evidence: str = Field(min_length=6, max_length=300)
+    evidence: Evidence
     evidence_source: Literal["material", "note"] = "material"
 
 
@@ -81,6 +86,7 @@ class _Edge(_Data):
 
 
 class _InterpretationEdge(_Edge):
+    evidence: Evidence
     evidence_source: Literal["material", "note"] = "material"
 
 
@@ -261,7 +267,21 @@ def _verbatim_evidence(quote, sources):
 
 def _exact_evidence(quote, sources):
     """Note citations do not inherit the OCR punctuation/whitespace repair."""
-    return quote if any(quote in source for source in sources) else None
+    return quote if isinstance(quote, str) and any(quote in source for source in sources) else None
+
+
+def evidence_segments(quote):
+    return quote if isinstance(quote, list) else [quote]
+
+
+def exact_note_evidence(quote, sources):
+    """Validate every excerpt independently; never claim a synthetic concatenation."""
+    if isinstance(quote, list):
+        if (not 2 <= len(quote) <= 12 or any(not isinstance(q, str) or not 1 <= len(q) <= 300 or not q.strip() for q in quote)
+                or sum(map(len, quote)) < 6 or len(set(quote)) != len(quote)):
+            return None
+        return quote if all(_exact_evidence(q, sources) for q in quote) else None
+    return _exact_evidence(quote, sources)
 
 
 def note_evidence_passages(markdown):
@@ -352,9 +372,9 @@ def note_evidence_passages(markdown):
 def note_visual_evidence_present(visual, passages):
     """Check only note provenance when moving an already validated figure."""
     if visual.get("kind") == "interpretation":
-        return all(edge.get("evidence_source") != "note" or _exact_evidence(edge["evidence"], passages)
+        return all(edge.get("evidence_source") != "note" or exact_note_evidence(edge["evidence"], passages)
                    for edge in visual["edges"])
-    return visual.get("evidence_source") != "note" or bool(_exact_evidence(visual["evidence"], passages))
+    return visual.get("evidence_source") != "note" or bool(exact_note_evidence(visual["evidence"], passages))
 
 
 def _literal(text, *, start_boundary=True):
@@ -376,7 +396,7 @@ _TRANSITION = re.compile(
 )
 
 
-def _grounded_flow(spec, quote):
+def _grounded_flow(spec, quote, *, ordinal_offset=0):
     end = 0
     for index, stage in enumerate(spec.stages):
         match = re.search(_literal(stage), quote[end:])
@@ -388,7 +408,7 @@ def _grounded_flow(spec, quote):
             if len(re.findall(r"[-=]+>|[→⇒➜⟶]", gap)) > 1:
                 return False  # do not omit an explicit intervening stage
             if not (_TRANSITION.search(gap)
-                    or re.search(r"(?:^|[\s；;。])\(?%d[.)、：:]" % (index + 1), gap)):
+                    or re.search(r"(?:^|[\s；;。])\(?%d[.)、：:]" % (index + 1 + ordinal_offset), gap)):
                 return False
         end += match.end()
     return True
@@ -511,7 +531,7 @@ def _directed_edge(edge, nodes, quote, *, allow_additive=True):
 def _grounded_graph(spec, quote, verbatim=_verbatim_evidence):
     originals = []
     for edge in spec.edges:
-        original = verbatim(edge.evidence, [quote])
+        original = verbatim(edge.evidence, evidence_segments(quote))
         if original is None:
             return None
         originals.append(original)
@@ -566,8 +586,24 @@ def _grounded_graph(spec, quote, verbatim=_verbatim_evidence):
 
 def _grounded_payload(spec, quote):
     if isinstance(spec, _Flow):
+        if isinstance(quote, list):
+            # Each transition must appear explicitly inside one excerpt; a gap
+            # between excerpts is not itself a transition.
+            return all(any(_grounded_flow(spec.model_copy(update={"stages": [a, b]}), part, ordinal_offset=i)
+                           for part in quote) for i, (a, b) in enumerate(zip(spec.stages, spec.stages[1:])))
         return _grounded_flow(spec, quote)
     if isinstance(spec, _Bars):
+        if isinstance(quote, list):
+            for point in spec.series:
+                matches = [part for part in quote if _grounded_bars(
+                    spec.model_copy(update={"series": [point]}), part)]
+                if len(matches) != 1:
+                    return False
+                # No conflicting value or unit for the same literal category.
+                if any(part not in matches and re.search(_literal(point.label) + r"\s*(?:[:：=]|为|是|约|达(?:到)?|\|)?\s*" + _NUMBER, part)
+                       for part in quote):
+                    return False
+            return True
         return _grounded_bars(spec, quote)
     return True
 
@@ -607,14 +643,14 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
             # Each edge has its own original quote; never join independent passages.
             # This is structural/source verification, not semantic approval. New
             # interpretations must additionally pass the independent model review.
-            if all(len(edge.evidence) >= 6 and _exact_evidence(edge.evidence,
-                   note_passages if edge.evidence_source == "note" else sources)
-                   for edge in spec.edges):
+            if all(exact_note_evidence(edge.evidence, note_passages) if edge.evidence_source == "note"
+                   else _exact_evidence(edge.evidence, sources) for edge in spec.edges):
                 accepted.append(spec.model_dump(exclude_defaults=True))
             continue
         note_source = spec.evidence_source == "note"
         verbatim = _exact_evidence if note_source else _verbatim_evidence
-        quote = verbatim(spec.evidence, note_passages if note_source else sources)
+        quote = (exact_note_evidence(spec.evidence, note_passages) if note_source else
+                 verbatim(spec.evidence, sources) if isinstance(spec.evidence, str) else None)
         if quote is not None and _grounded_payload(spec, quote):
             value = {**spec.model_dump(exclude_defaults=True), "evidence": quote}
             if isinstance(spec, _Graph):
@@ -636,25 +672,25 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
 
 
 VISUAL_GUIDANCE = """正文生成完成后，独立请求可选讲解图。只为正文中最值得可视化的问题选择图形：同一实体随条件改变用 scene；同一初态的赋值轨迹用 steps；非线性影响用 graph。先问删除图后会更难看清什么，再选表达。不重复正文，不编造实例、设备、数据、关系或阶段。
-每图提供 question（读者的问题，4–96 字）、section（对应正文唯一小标题的显示文字，不带 # 或来源链接）或 anchor（正文独一无二的原样文字，6–180 字）、evidence（来自原始材料或已完成笔记可见正文的一段连续原文，6–300 字，不拼接不改写）。引用笔记须写 evidence_source:"note"，不要求引文同时存在于原材料；引用材料则省略该字段。以下“原文”均指所选证据原文。compare 仅用于没有实际操作过程的静态情境；steps 用于有明确初态和逐步操作的状态变化。
+每图提供 question（读者的问题，4–96 字）、section（对应正文唯一小标题的显示文字，不带 # 或来源链接）或 anchor（正文独一无二的原样文字，6–180 字）、evidence（原始材料的一段原文，或已完成笔记可见正文的一段字符串或2–12段字符串数组，每段非空、最多300字，合计至少6字，不拼接不改写）。引用笔记须写 evidence_source:"note"，不要求引文同时存在于原材料；引用材料则省略该字段。以下“原文”均指所选证据原文。compare 仅用于没有实际操作过程的静态情境；steps 用于有明确初态和逐步操作的状态变化。
 ① kind:"compare", cases:[{label,subject,relation,target},{label,subject,relation,target}]。两组分别是场景、起点、关系、终点。自指示例：若甲终端查的是甲终端自身，写 subject:"甲终端",target:"甲终端"；不要把地址或动作当作起点。不同接收者则分别写出各自真实的起点和终点。
 ② kind:"steps", nodes:不重名的2–4个节点名, initial:按nodes顺序列出各节点起初所指的节点名或null, tracks:[{label,operations:[{source,ref,mode,label}]}]。节点是被指向的实体，不是字段：用对象名，不要把对象与它的引用字段拆成两个节点。source、ref 使用 nodes 中的原名。mode:"point" 是把 source 指向 ref 本身，"copy" 是把 ref 此刻所指的目标赋给 source。用简短的原操作作label；对比两种顺序时从同一初态给出两条等长轨迹，每条1–4步。未说明或不能推出的关系不添加；正文独立可读。"""
 
 
 VISUAL_GUIDANCE += """
 本次为正文完成后的独立可选图解请求，只返回 JSON 对象 {"visuals":[...]}；最多两张，没有合适图解时返回 {"visuals":[]}。笔记正文可同时用于定位插入处和提供独立证据；不得引用隐藏标记、被删除的段落或其他图。保留上述 compare、steps，另支持：
-· kind:"flow", stages:["阶段一","阶段二","阶段三"]：3–6 个不同的简短阶段，按证据原文的实际连续先后顺序逐字选取；evidence 必须是一段完整的可引用原文，包含全部阶段且有明确箭头、先后词或编号证明顺序。普通并列清单不画流程。
-· kind:"bars", unit:"共同单位", series:[{"label":"类别甲","value":12},{"label":"类别乙","value":8}]：2–6 个不同类别，一个类别对应一个原文明确的有限数值，至少一个非零，允许正负数；value 为 JSON 数字，不得写字符串，不得估算、换算、补零、混用量纲、改变正负号或错配数值。evidence 必须同时包含每个类别及其紧邻的数字和相同单位（或原文明示共同单位的无单位数值），使用原文中的准确标签与单位；证据无明确数字或对应关系则不要画。
+· kind:"flow", stages:["阶段一","阶段二","阶段三"]：3–6 个不同的简短阶段，按证据原文的实际连续先后顺序逐字选取；每对相邻阶段均需在某段证据原文中有明确箭头、先后词或编号证明顺序。普通并列清单不画流程。
+· kind:"bars", unit:"共同单位", series:[{"label":"类别甲","value":12},{"label":"类别乙","value":8}]：2–6 个不同类别，一个类别对应一个原文明确的有限数值，至少一个非零，允许正负数；value 为 JSON 数字，不得写字符串，不得估算、换算、补零、混用量纲、改变正负号或错配数值。每个类别及其紧邻的数字和相同单位必须出现在某一段 evidence 中（或原文明示共同单位的无单位数值），使用原文中的准确标签与单位；证据无明确数字或对应关系则不要画。
 对 Markdown 表格，若行或列共用单位，evidence 须逐字复制完整小表（包含栏目、分隔行、数据行）；label 与 unit 照抄原表，不自行美化单位或化学式，数值逐格对应。
-对于 sources 中可完整支撑本图的短材料（6–300 字），优先只给 source_ref（原样填写 R 编号），程序会逐字显示那一条原始材料，无须重抄。长材料仍给 evidence（逐字摘取连续文字）。笔记证据直接给 evidence_source:"note" 与逐字 evidence，无须 R 编号；可以原样引用同章连续可见的多个段落或列表，不跳过中间内容，不把分散文字拼接成一句。只选能支持图中关键区别的证据。
+对于 sources 中可完整支撑本图的短材料（6–300 字），优先只给 source_ref（原样填写 R 编号），程序会逐字显示那一条原始材料，无须重抄。长材料仍给 evidence（逐字摘取连续文字）。笔记证据直接给 evidence_source:"note" 与逐字 evidence，无须 R 编号；可跨段、跨章逐段原样引用，不把分散文字拼接成一句。只选能支持图中关键区别的证据。
 每张图必须有真实证据，优先正文实有的唯一 section 或原样 anchor，不修改正文。
 """
 
 
 VISUAL_GUIDANCE += """
-· kind:"graph"，nodes:["原文节点甲","原文节点乙",...]（2–8 个不同节点），edges:[{source,target,label,evidence},...]（1–12 条方向关系）。适合非线性分支、汇合、分类、依赖或循环；不强制固定节点数和布局。source/target 必须是 nodes 中的原文名称，label 为原文中的实际连接词或箭头，保留必要限定和否定；每条 edge.evidence 是图的 evidence 内连续原文，缺省则继承整段；必须明确支持该边的方向及关系。可引用同一句并列分类作为多条不同边的依据，如“甲包括乙、丙”支持两条“包括”边，nodes 需含甲乙丙；括号内举例不要当成分类。原文明确给出下一层实例或汇合后的关系、且能增进理解时优先展开；并列关系不必强凑深度。节点用完整的原文状态表达，保留动词、条件与否定。不可只根据三个词都出现就建边，不要跨句拼接、漏掉关系词前的限定，不能有自环、孤立节点或重复方向边。普通连续顺序用 flow；同一实体在条件切换时改变状态用 scene；compare 只对照两个不同起点或目标的静态关系；数表默认不画。
+· kind:"graph"，nodes:["原文节点甲","原文节点乙",...]（2–8 个不同节点），edges:[{source,target,label,evidence},...]（1–12 条方向关系）。适合非线性分支、汇合、分类、依赖或循环；不强制固定节点数和布局。source/target 必须是 nodes 中的原文名称，label 为原文中的实际连接词或箭头，保留必要限定和否定；每条 edge.evidence 是图的 evidence 某一段内的原文，单字符串时缺省可继承整段；必须明确支持该边的方向及关系。可引用同一句并列分类作为多条不同边的依据，如“甲包括乙、丙”支持两条“包括”边，nodes 需含甲乙丙；括号内举例不要当成分类。原文明确给出下一层实例或汇合后的关系、且能增进理解时优先展开；并列关系不必强凑深度。节点用完整的原文状态表达，保留动词、条件与否定。不可只根据三个词都出现就建边，不要跨句拼接、漏掉关系词前的限定，不能有自环、孤立节点或重复方向边。普通连续顺序用 flow；同一实体在条件切换时改变状态用 scene；compare 只对照两个不同起点或目标的静态关系；数表默认不画。
 """
 
 VISUAL_GUIDANCE += """
-- kind:"scene", entities:["原文实体",...], frames:[{label,evidence,states:["原文状态",null,...]},...]。适用于同一组实体在阶段或明确条件下真正改变状态的机制，不限学科。1–5 个稳定实体、2–5 帧，states 固定与 entities 一一对应；未明确说明用 null，不推断。每帧 label 为 evidence 开头的明确顺序词（如“初始”“随后”“最后”“实验前”“实验后”“第一步”），或全部为明确条件原词（如“对…反应”“当…时”），条件与时间顺序不可混用。各帧 evidence 为总 evidence 中按顺序、不重叠的连续完整原句片段；每个非空状态必须是同一片段中“实体:状态”“实体为状态”“实体+状态”“对实体+状态”这类明确、独立的原文分句，可呈现原文明确的前置动作（如“升高温度”），保留完整动作、条件和否定，不能从其他实体或其他阶段借状态。相邻帧至少一实体两个已知状态不同；只列流程、定义、静态关系或无法核对状态时不用 scene。
+- kind:"scene", entities:["原文实体",...], frames:[{label,evidence,states:["原文状态",null,...]},...]。适用于同一组实体在阶段或明确条件下真正改变状态的机制，不限学科。1–5 个稳定实体、2–5 帧，states 固定与 entities 一一对应；未明确说明用 null，不推断。每帧 label 为 evidence 开头的明确顺序词（如“初始”“随后”“最后”“实验前”“实验后”“第一步”），或全部为明确条件原词（如“对…反应”“当…时”），条件与时间顺序不可混用。各帧 evidence 为总 evidence 所列段落中按顺序、不重叠的完整原句片段；每个非空状态必须是同一片段中“实体:状态”“实体为状态”“实体+状态”“对实体+状态”这类明确、独立的原文分句，可呈现原文明确的前置动作（如“升高温度”），保留完整动作、条件和否定，不能从其他实体或其他阶段借状态。相邻帧至少一实体两个已知状态不同；只列流程、定义、静态关系或无法核对状态时不用 scene。
 """

@@ -10,7 +10,7 @@ from fractions import Fraction
 from time import monotonic
 
 from .activity import emit
-from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, note_evidence_passages
+from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, note_evidence_passages, evidence_segments, exact_note_evidence
 from .markdown import heading_parser
 from .schemas import VisualReviews
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
@@ -19,7 +19,7 @@ log = logging.getLogger("studybuddy")
 
 INTERPRETATION_GUIDANCE = '''
 - kind:"interpretation", nodes:["概括节点",...], edges:[{source,target,label,evidence,source_ref?},...]。
-这是解读关系图，适合访谈、叙事、评论等分散论述中的关系，而不要求原文逐字出现节点及谓词。仅在能回答实质阅读问题时选用。2–8 个相连节点、1–12 条不同方向关系；source/target 必须是 nodes 中的名称，label 保留材料条件、否定、可能性和发言者立场。不要把同时出现、先后发生或相关推成因果。每条边各自提供真实连续的证据原句 evidence（6–300 字，可引笔记或材料），仅材料可附 R 编号 source_ref；各边可分别取证，禁止拼接、补写原句；不提供图级 evidence。不支持的关系不要画。仍使用 question 及 anchor_ref 或 section 指定图的位置。原文关系清晰时优先 graph。
+这是解读关系图，适合访谈、叙事、评论等分散论述中的关系，而不要求原文逐字出现节点及谓词。仅在能回答实质阅读问题时选用。2–8 个相连节点、1–12 条不同方向关系；source/target 必须是 nodes 中的名称，label 保留材料条件、否定、可能性和发言者立场。不要把同时出现、先后发生或相关推成因果。每条边各自提供evidence（材料为一段原文，笔记可用一段原文或2–12段原样字符串数组，每段非空、最多300字，合计至少6字），仅材料可附 R 编号 source_ref；各边可分别取证，禁止拼接、补写原句；不提供图级 evidence。不支持的关系不要画。仍使用 question 及 anchor_ref 或 section 指定图的位置。原文关系清晰时优先 graph。
 '''
 
 INTERPRETATION_GUIDANCE += """
@@ -33,7 +33,7 @@ SELECTION_GUIDANCE = '''
 
 CORRECTION_GUIDANCE = ("未匹配正文锚点、证据引文或图种字段。先重新评估选题的阅读价值："
     "若正文已经容易理解，或图只将句子拆框，直接返回空数组；无需补画或修补旧图。"
-    "确有解释价值才选正文中真实的 section 或 anchor_ref，并按所选图种提供笔记或材料中的连续证据原句（材料可使用 source_ref）。"
+    "确有解释价值才选正文中真实的 section 或 anchor_ref，并按所选图种提供笔记中的逐段原样引用或材料中的单段原句（材料可使用 source_ref）。"
     "不同对象、地区、群体或口径不可强串为时间轴；只有同一实体确实改变状态才用 scene。"
     "缩短图题和标签，保留条件、否定、概率及观点归属；不可把举例或估计写成一般事实。")
 
@@ -44,6 +44,11 @@ INTERPRETATION_REVIEW_GUIDANCE = """
 仅当读者能借实际的分布或连线直接追踪一个易混的去向、影响路径、依赖或阻断，且用简单文字不容易同样看出来时，判 diagram_clearer。图本身没回答问题、还要靠原始引文补机制，判 unclear。平手选文字。
 另外，对 interpretation 的每条边，逐一核对 source → label → target 是否被自身 evidence 实质支持，context_refs 仅核对所选来源上下文。标注 evidence_source=note 的边，以所引笔记原句为证据，不要求在原始材料再逐字复现；其他段落/其他边不能替缺失引文补证。保留条件、否定、概率、个案及观点归属。图题预设、并列当因果或组合造成误解，相关边判 false。
 只返回 JSON：{"editorial":[{"id":"F1","plain_answer":"一句直接答案，不写评语","verdict":"text_clearer"}],"reviews":[{"id":"F1E1","supported":true}]}。每个图 id、每个待核验边 id 各一次；没有待核验边则 reviews=[]。不改图。"""
+
+
+INTERPRETATION_REVIEW_GUIDANCE += """
+evidence 为数组时每段都是独立笔记引文，核对完整证据是否支持本边，不得拼接词句推断因果，忽略限定或混淆对象。
+"""
 
 
 def interpretation_review_messages(payload):
@@ -155,7 +160,9 @@ def _evidence_origin(row, sources, passages):
             return False
     elif "source_ref" not in row:
         quote = row.get("evidence")
-        if isinstance(quote, str) and quote and not any(quote in s for s in sources) and any(quote in p for p in passages):
+        if isinstance(quote, list) and exact_note_evidence(quote, passages):
+            row["evidence_source"] = "note"
+        elif isinstance(quote, str) and quote and not any(quote in s for s in sources) and any(quote in p for p in passages):
             row["evidence_source"] = "note"
     return True
 
@@ -216,6 +223,11 @@ def _resolve_source_refs(raw, sources, markdown="", note_passages=None):
         if row.get("kind") == "graph" and isinstance(edges, list) and 1 <= len(edges) <= 12:
             if "evidence" not in row:
                 row["evidence"] = _graph_evidence(edges, pool)
+                if row["evidence"] is None and row.get("evidence_source") == "note":
+                    quotes = list(dict.fromkeys(e["evidence"] for e in edges
+                                                if isinstance(e, dict) and isinstance(e.get("evidence"), str)))
+                    if exact_note_evidence(quotes, passages):
+                        row["evidence"] = quotes
             if isinstance(row.get("evidence"), str):
                 # Sharing a passage does not prove an edge: the directed-clause
                 # checker below still runs independently for every relation.
@@ -372,15 +384,21 @@ def _supported_compare_conditions(figure):
         return True
     a, b = figure["cases"]
     compact = lambda s: re.sub(r"\s+", "", s).casefold()
-    quote = compact(figure["evidence"])
+    quotes = [compact(part) for part in evidence_segments(figure["evidence"])]
     # An unattributed "this one / that one" excerpt with neither case named
     # cannot explain which real entity each outcome belongs to.
-    if any(not any(compact(c[k]) in quote for k in ("subject", "label")) for c in (a,b)):
+    if any(not any(compact(c[k]) in quote for quote in quotes for k in ("subject", "label")) for c in (a,b)):
         return False
+    if isinstance(figure["evidence"], list):
+        # Each case's endpoints must be confirmed together by an excerpt, not
+        # assembled from unrelated lines. Preserve the stricter condition check.
+        if not all(any(compact(c["subject"]) in quote and compact(c["target"]) in quote
+                       for quote in quotes) for c in (a, b)):
+            return False
     if a["subject"] != b["subject"] or a["target"] == b["target"]:
         return True
     # When one object has two different outcomes, its conditions carry the meaning.
-    return all(compact(c["label"]) in quote and compact(c["target"]) in quote for c in (a, b))
+    return all(any(compact(c["label"]) in quote and compact(c["target"]) in quote for quote in quotes) for c in (a, b))
 
 
 def _duplicates_readable_order(figure, markdown):
@@ -447,14 +465,14 @@ def _dropped_literal_qualifier(figure):
     english = r"\b(?:may|might|could|perhaps|possibly|usually|sometimes|often|never|not)\s+"
     for edge in figure["edges"]:
         label = edge["label"]
-        quote = edge["evidence"]
+        quotes = evidence_segments(edge["evidence"])
         literal = re.escape(label)
         # If the unqualified expression occurs elsewhere too, don't infer its
         # scope here; the independent reviewer receives all containing context.
-        if quote.casefold().count(label.casefold()) != 1:
+        if sum(quote.casefold().count(label.casefold()) for quote in quotes) != 1:
             continue
-        match = re.search(r"(" + chinese + r"|" + english + r")\s*" + literal,
-                          quote, re.IGNORECASE)
+        match = next((m for quote in quotes if (m := re.search(
+            r"(" + chinese + r"|" + english + r")\s*" + literal, quote, re.IGNORECASE))), None)
         if match:
             qualifier = match.group(1).strip().casefold()
             endpoints = (edge["source"].casefold(), edge["target"].casefold())
@@ -474,9 +492,26 @@ def _candidate_feedback(raw, markdown, sources, note_passages=None):
     reasons = []
     passages = note_evidence_passages(markdown) if note_passages is None else note_passages
     refs = {f"R{i+1}": text for i, text in enumerate(sources)}
+
+    def excerpt_feedback(row, location):
+        quote = row.get("evidence")
+        if not isinstance(quote, list):
+            return
+        if row.get("evidence_source") == "material" or "source_ref" in row:
+            reasons.append(location + " evidence 数组仅可引用笔记；引用材料时使用真实单段原文或 source_ref。")
+            return
+        missing = [str(j) for j, part in enumerate(quote, 1)
+                   if not isinstance(part, str) or not part.strip() or not any(part in passage for passage in passages)]
+        if missing:
+            reasons.append(location + " evidence 第" + "、".join(missing) +
+                           "段未在 finished_markdown / note_excerpts 可见笔记中逐字出现；只从这些字段逐段原样摘取，或改用真实单材料引文。")
+        elif not exact_note_evidence(quote, passages):
+            reasons.append(location + " evidence 须为2–12个非空、不重复的原样字符串，每段最多300字、合计至少6字。")
+
     for i, item in enumerate(raw[:2], 1):
         if not isinstance(item, dict):
             continue
+        excerpt_feedback(item, f"第{i}图")
         question = item.get("question")
         if isinstance(question, str) and _display_width(question) > 56:
             reasons.append(f"第{i}图 question 太长（显示宽度{_display_width(question)}，上限56）。"
@@ -510,6 +545,9 @@ def _candidate_feedback(raw, markdown, sources, note_passages=None):
             if not isinstance(edge, dict):
                 continue
             ref, quote = edge.get("source_ref"), edge.get("evidence")
+            if isinstance(quote, list):
+                excerpt_feedback(edge, f"第{i}图第{j}边")
+                continue
             if "source_ref" in edge and (not isinstance(ref, str) or ref not in refs):
                 reasons.append(f"第{i}图第{j}边的 source_ref 不在候选 R 编号中。")
             elif isinstance(ref, str) and ref in refs:
@@ -517,7 +555,8 @@ def _candidate_feedback(raw, markdown, sources, note_passages=None):
                     reasons.append(f"第{i}图第{j}边 evidence 不是对应 R 的逐字原文；短来源只填 source_ref。")
                 elif "evidence" not in edge and not 6 <= len(refs[ref]) <= 300:
                     reasons.append(f"第{i}图第{j}边来源长度超限；另选短 R 或按该 R 逐字摘录6–300字。")
-            elif not isinstance(quote, str) or not any(quote in text for text in (*sources, *passages)):
+            elif (not exact_note_evidence(quote, passages) if isinstance(quote, list)
+                  else not isinstance(quote, str) or not any(quote in text for text in (*sources, *passages))):
                 reasons.append(f"第{i}图第{j}边 evidence 未在材料或笔记可见正文逐字出现；材料可使用短 source_ref。")
     return " ".join(reasons[:8])
 
@@ -619,14 +658,15 @@ async def _review_reading_value(figures, job, model, rejected=None):
                     if edge.get("evidence_source") == "note":
                         visible["evidence_source"] = "note"
                         pool = job.note_passages
-                    contexts = list(dict.fromkeys(s for s in pool if quote in s))
+                    quotes = evidence_segments(quote)
+                    contexts = list(dict.fromkeys(s for s in pool if any(q in s for q in quotes)))
                     if edge.get("evidence_source") == "note":
                         # A contiguous readable run can be a chapter long. Give
                         # each occurrence local context rather than duplicating
                         # the whole note alongside the finished reader prose.
                         contexts = list(dict.fromkeys(
                             s[max(0, m.start()-180):m.end()+180]
-                            for s in contexts for m in re.finditer(re.escape(quote), s)))
+                            for s in contexts for q in quotes for m in re.finditer(re.escape(q), s)))
                     if not contexts:
                         break
                     refs = []

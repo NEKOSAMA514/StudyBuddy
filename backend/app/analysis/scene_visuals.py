@@ -126,20 +126,30 @@ def usable_scene(spec):
 def grounded_scene(spec, quote, verbatim):
     originals = []
     end = 0
+    previous_part = -1
+    excerpts = quote if isinstance(quote, list) else [quote]
     conditional = all(_CONDITION.fullmatch(f.label) for f in spec.frames)
     formulas = [_math_condition(f.label) for f in spec.frames]
     math_conditions = (all(formulas) and len({f[0] for f in formulas}) == 1
                        and len({f[1:] for f in formulas}) == len(formulas))
     for index, frame in enumerate(spec.frames):
-        original = verbatim(frame.evidence, [quote])
-        if original is None or quote.count(original) != 1 or (not conditional and not math_conditions and not _ordered_label(frame.label, index)):
+        original = verbatim(frame.evidence, excerpts)
+        matching = [i for i, part in enumerate(excerpts) if original is not None and original in part]
+        if (len(matching) != 1 or excerpts[matching[0]].count(original) != 1
+                or (not conditional and not math_conditions and not _ordered_label(frame.label, index))):
             return None
-        start = quote.index(original)
-        gap = quote[end:start]
-        if start < end or (index and any(c not in _BOUNDARY and not c.isspace() for c in gap)):
+        part_index = matching[0]
+        if part_index < previous_part:
             return None
+        same_part = part_index == previous_part
+        passage = excerpts[part_index]
+        start = passage.index(original)
+        gap = passage[end:start] if same_part else passage[:start]
+        if (same_part and start < end) or (index and any(c not in _BOUNDARY and not c.isspace() for c in gap)):
+            return None
+        previous_part = part_index
         end = start + len(original)
-        tail = quote[end:].lstrip(" \t\r")
+        tail = passage[end:].lstrip(" \t\r")
         if tail and original[-1] not in _BOUNDARY and tail[0] not in _BOUNDARY:
             return None
         # Binding starts at the phase literal; never omit an inserted modal,

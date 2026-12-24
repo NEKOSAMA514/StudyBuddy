@@ -164,3 +164,76 @@ def test_arranged_video_uses_all_retained_sections_never_omitted_content():
     assert saved["chapters"][0]["visuals"] == [FIGURE]
     catalog = section_catalog(saved["source_chapters"], evidence, arrangement=plan)
     assert assemble(plan, catalog)[1] == saved["chapters"]
+
+
+def test_disjoint_note_quotes_roundtrip_and_reject_fabrication_or_wrong_origin():
+    parts = ["Collect -> Review", "Review -> Publish"]
+    figure = {**FIGURE, "evidence": parts}
+    note = {"note_style": "detailed", "chapters": [
+        {"chapter_id":"C1", "markdown":ANCHOR, "source_ids":[]},
+        {"chapter_id":"C2", "markdown":parts[0] + "\n\nUnrelated discussion.", "source_ids":[]},
+        {"chapter_id":"C3", "markdown":parts[1], "source_ids":[]}]}
+    batch = visual_jobs(note, [], "document")
+    batch.apply(batch.jobs[0], [figure])
+    saved = json.loads(json.dumps(batch.finish()))
+    assert saved["chapters"][0]["visuals"] == [figure]
+    check = visual_jobs(saved, [], "document")
+    check.apply(check.jobs[0], saved["chapters"][0]["visuals"])
+    assert check.finish() == saved
+    body = ANCHOR + "\n\n" + "\n\nOther words.\n\n".join(parts)
+    for evidence in (["Collect -> Review", "Review -> Invented"], ["Collect -> Review", "Review -> PublisH"], ["Collect -> Review", "Collect -> Review"], "Collect -> Review -> Publish", ["Collect", "Review", "Publish"]):
+        assert not checked_visuals([{**figure, "evidence":evidence}], body, [])
+    assert not checked_visuals([{**figure,"evidence_source":"material"}], body, parts)
+    hidden = body + "\n\n<!-- A hidden claim. -->"
+    assert not checked_visuals([{**figure, "evidence":[parts[0], "A hidden claim."]}], hidden, [])
+
+
+def test_disjoint_graph_and_bars_check_each_relation_and_value_independently():
+    one, two = "Collect enables Review.", "Review enables Publication."
+    body = ANCHOR + "\n\n" + one + "\n\nOther topic.\n\n" + two
+    graph = {"kind":"graph", "question":"How do stages relate?", "anchor":ANCHOR,
+             "nodes":["Collect","Review","Publication"], "evidence_source":"note", "evidence":[one,two],
+             "edges":[{"source":"Collect","target":"Review","label":"enables","evidence":one},
+                      {"source":"Review","target":"Publication","label":"enables","evidence":two}]}
+    assert checked_visuals([graph],body,[]) == [graph]
+    wrong = deepcopy(graph)
+    wrong["edges"][0]["evidence"] = one + two
+    assert not checked_visuals([wrong],body,[])
+    wrong = deepcopy(graph)
+    wrong["edges"][1]["label"] = "does not enable"
+    assert not checked_visuals([wrong],body,[])
+    bars = {"kind":"bars","question":"Which takes longer?","anchor":ANCHOR,"unit":"s",
+            "evidence_source":"note","evidence":["Alpha: 12 s","Beta: 8 s"],
+            "series":[{"label":"Alpha","value":12},{"label":"Beta","value":8}]}
+    body = ANCHOR + "\n\nAlpha: 12 s\n\nOther content.\n\nBeta: 8 s."
+    assert checked_visuals([bars],body,[]) == [bars]
+    for invalid in (["Alpha: 12", "Beta: 8 s"],["Alpha: 12 s","Beta: 8 ms"],["Alpha: 12 s","Beta: 8 s","Beta: 9 s"]):
+        assert not checked_visuals([{**bars,"evidence":invalid}],body+"\n\nBeta: 8 ms.\n\nBeta: 9 s.",[])
+
+
+def test_disjoint_scene_keeps_frame_binding_and_interpretation_allows_short_exact_excerpts():
+    first, second = "first: Search is pending", "then: Search is complete, Cache is populated"
+    body = ANCHOR + "\n\n" + first + "\n\nSeparate discussion.\n\n" + second
+    scene = {"kind":"scene","question":"How do states change?","anchor":ANCHOR,"evidence":[first,second],
+             "evidence_source":"note","entities":["Search","Cache"],"frames":[
+                 {"label":"first","evidence":first,"states":["pending",None]},
+                 {"label":"then","evidence":second,"states":["complete","populated"]}]}
+    assert checked_visuals([scene],body,[]) == [scene]
+    wrong = deepcopy(scene)
+    wrong["evidence"].reverse()
+    assert not checked_visuals([wrong],body,[])
+    edge = {"source":"Search","target":"Cache","label":"enables","evidence_source":"note","evidence":["Search","Cache"]}
+    fig = {"kind":"interpretation","question":"How are they related?","anchor":ANCHOR,
+           "nodes":["Search","Cache"],"edges":[edge]}
+    assert checked_visuals([fig],body,[]) == [fig]  # structural proof only; semantic review required
+    wrong = deepcopy(fig)
+    wrong["edges"][0]["evidence"]=["Search","missing"]
+    assert not checked_visuals([wrong],body,[])
+
+
+def test_disjoint_numbered_flow_matches_real_transition_ordinals():
+    one, two = "1. Collect\n2. Review", "2. Review\n3. Publish"
+    body = ANCHOR + "\n\n" + one + "\n\nAdditional explanation.\n\n" + two
+    assert checked_visuals([{**FIGURE,"evidence":[one,two]}],body,[])
+    wrong = two.replace("3. Publish", "2. Publish")
+    assert not checked_visuals([{**FIGURE,"evidence":[one,wrong]}],body+"\n\n"+wrong,[])
