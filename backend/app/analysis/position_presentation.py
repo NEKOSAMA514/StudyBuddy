@@ -16,6 +16,64 @@ _CLAUSE = re.compile(rf"(?P<label>{_NAME})(?:(?:在|位于|处于)(?P<reference>
                      r"[，,](?:并且|并|且)(?P<shape>横向拉长|横向伸长|呈横线|为横线|竖向拉长|竖向伸长|呈竖线|为竖线)[；。]")
 _CARDINAL = {"上方":"above", "上面":"above", "下方":"below", "下面":"below", "左侧":"left", "左边":"left", "左方":"left",
              "右侧":"right", "右边":"right", "右方":"right"}
+POSITION_COMPARISON_QUESTION = "两种集中范围相对共同参照的位置有何不同？"
+
+
+def _plain_text_range(source, markdown, require_sentence_start=False):
+    if not 6 <= len(source) <= 180 or markdown.count(source) != 1:
+        return False
+    start = markdown.index(source)
+    offsets = list(accumulate(map(len, markdown.splitlines(keepends=True)), initial=0))
+    tokens = heading_parser.parse(markdown)
+    for index, token in enumerate(tokens):
+        if token.type != "paragraph_open" or token.level != 0 or not token.map:
+            continue
+        left, right = offsets[token.map[0]], offsets[token.map[1]]
+        if not left <= start < start+len(source) <= right:
+            continue
+        prefix = markdown[left:start].rstrip()
+        if require_sentence_start and prefix and prefix[-1] not in "。！？":
+            return False
+        inline = tokens[index+1]
+        return inline.type == "inline" and any(c.type == "text" and source in c.content for c in inline.children or ())
+    return False
+
+
+def position_comparison_source(figure, markdown):
+    """Prove two adjacent conditional cases for ordinal, complementary marks.
+
+    The prose stays fully visible. The drawing conveys only the common spatial
+    distinction, not the consequences encoded in the original conditions.
+    """
+    if figure.get("kind") != "position" or figure.get("evidence_source") != "note" or figure.get("observer") is not None:
+        return None
+    reference, items = figure.get("reference"), figure.get("items")
+    if (not isinstance(reference, str) or not re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9_]{1,40}", reference)
+            or not isinstance(items, list) or len(items) != 2 or {i.get("position") for i in items} != {"near", "away"}
+            or any(i.get("shape") != "cluster" for i in items)):
+        return None
+    r = re.escape(reference)
+    near = (rf"(?P<entity>{_NAME})(?:集中在|密集在){r}(?:附近|周围)|"
+            rf"(?P<entity2>{_NAME})(?:很密集|密集|集中|彼此接近)(?:且|而且|并)(?:整体)?(?:靠近|接近){r}(?:附近|周围)?")
+    away = rf"(?P<entity>{_NAME})(?:很密集|密集|集中|彼此接近)(?:但|却|而|且)(?:整体)?(?:偏离|远离){r}"
+    entities, excerpts = [], []
+    for index, item in enumerate(items):
+        quote, label = item.get("evidence"), item.get("label")
+        if not isinstance(quote, str) or not isinstance(label, str):
+            return None
+        case = re.fullmatch(r"(?:若|如果|当)([^；。！？\n]+?)[，,](?:则|说明|表明|意味着)([^；。！？\n]+)([；。])", quote)
+        if not case or case[2] != label or (index == 1 and case[3] != "。"):
+            return None
+        match = re.fullmatch(near if item["position"] == "near" else away, case[1])
+        if not match:
+            return None
+        entity = match.groupdict().get("entity") or match.groupdict().get("entity2")
+        if not entity or re.search(r"不|未|可能|通常|若|如果|当|有时|仅|只|和|与|同时", entity):
+            return None
+        entities.append(entity)
+        excerpts.append(quote)
+    source = "".join(excerpts)
+    return source if len(set(entities)) == 1 and _plain_text_range(source, markdown) else None
 
 
 def _parse_position_clause(quote):
@@ -118,23 +176,4 @@ def replacement_source(figure, markdown):
             return None
         clauses.append(quote)
     source = "".join(clauses)
-    if not 6 <= len(source) <= 180 or markdown.count(source) != 1:
-        return None
-    start = markdown.index(source)
-    offsets = list(accumulate(map(len, markdown.splitlines(keepends=True)), initial=0))
-    tokens = heading_parser.parse(markdown)
-    for index, token in enumerate(tokens):
-        if token.type != "paragraph_open" or token.level != 0 or not token.map:
-            continue
-        left, right = offsets[token.map[0]], offsets[token.map[1]]
-        if not left <= start < start+len(source) <= right:
-            continue
-        prefix = markdown[left:start].rstrip()
-        if prefix and prefix[-1] not in "。！？":
-            return None  # e.g. attribution/qualification introduced by a colon
-        # Frontend can split an actual plain text child without removing any
-        # neighboring emphasis, link, math, heading, list or code content.
-        inline = tokens[index+1]
-        if inline.type == "inline" and any(child.type == "text" and source in child.content for child in inline.children or ()):
-            return source
-    return None
+    return source if _plain_text_range(source, markdown, require_sentence_start=True) else None

@@ -13,6 +13,7 @@ COMPARISON_GUIDANCE = '''不输出主观的 verdict，改做可核查的阅读�
 
 COMPARISON_GUIDANCE += """
 replacement_candidates 若提供某个图 ID 的精确原句，另在该图 comparison 返回 replacement_covers（布尔值）：只有图本身直观、完整地呈现这段原句的每条事实、方向、对象和形态，且没有丢失条件、限定和上下文含义，才为 true；否则 false。选择 P 引文覆盖两项完整原句，并在 M 标记中包含两个实际图对象标签，证明你比较的是这两项。它是可逆图文原位二选一，不是允许重复附图，不能改原句，也不能用图题或展开证据补足缺失内容。未提供该图候选时省略此字段。
+若 figure.presentation.mode 为 compare，正文两条连续条件、结论均完整保留；第一种/第二种以正文先后对应，图只回答两组位置的局部区别。checks 的原结论标签用于核对真实条件和对应关系，不是画面印出的文字。按相邻正文与实际小图的联合阅读工作正常判定，不因省掉长标签或存在几何标记自动保留；不允许折叠正文。
 """
 
 
@@ -25,6 +26,8 @@ def visible_marks(card):
     if isinstance(card, dict):
         if card.get("kind") == "position":
             result = {card["reference"]}
+            if card.get("presentation", {}).get("mode") == "compare":
+                return result | {"第一种", "第二种"}
             if card.get("observer"):
                 result.add(card["observer"])
             for row in card["checks"]:

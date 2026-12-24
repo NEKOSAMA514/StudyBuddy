@@ -18,7 +18,7 @@ from .visual_affordance import choose_affordance
 from .schemas import EditorialDecision, VisualReview, VisualReviews
 from .visual_rendering import reader_rendering
 from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks, review_mark_refs, review_prose_refs
-from .position_presentation import position_note_candidate, replacement_source
+from .position_presentation import position_note_candidate, replacement_source, position_comparison_source, POSITION_COMPARISON_QUESTION
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
 
 log = logging.getLogger("studybuddy")
@@ -667,7 +667,8 @@ def _compact_display(figure):
     elif kind == "matrix":
         labels = [figure["input"], *(op["label"] for op in figure["operations"])]
     elif kind == "position":
-        labels = [figure["reference"], *(i["label"] for i in figure["items"])] + ([figure["observer"]] if figure.get("observer") else [])
+        labels = ([figure["reference"], "第一种", "第二种"] if figure.get("presentation", {}).get("mode") == "compare"
+                  else [figure["reference"], *(i["label"] for i in figure["items"])] + ([figure["observer"]] if figure.get("observer") else []))
     elif kind == "flow":
         labels = figure["stages"]
     elif kind == "steps":
@@ -823,6 +824,13 @@ def _candidate_result(raw, markdown, sources, note_passages=None, note_refs=None
                 direct = checked_visuals([repaired], markdown, sources, note_passages=passages)
         if direct:
             for figure in direct:
+                comparison_source = position_comparison_source(figure, markdown)
+                if comparison_source:
+                    intended = {**figure, "question":POSITION_COMPARISON_QUESTION, "anchor":comparison_source,
+                                "presentation":{"mode":"compare", "source":comparison_source}}
+                    normalized = checked_visuals([intended], markdown, sources, note_passages=passages)
+                    if normalized:
+                        figure = normalized[0]
                 if not _compact_display(figure) or _dropped_literal_qualifier(figure):
                     invalid = True  # retry with shorter wording, never truncate an assertion
                     continue
@@ -944,6 +952,8 @@ async def _review_reading_value(figures, job, model, rejected=None):
             card.update(reference=figure["reference"], observer=figure.get("observer"),
                         evidence_source=origin, context_refs=refs)
             card["checks"] = [{**item, "id": f"{fid}S{n+1}"} for n,item in enumerate(figure["items"])]
+            if figure.get("presentation", {}).get("mode") == "compare":
+                card["presentation"] = figure["presentation"]
         elif kind == "matrix":
             rows, columns = figure["rows"], figure["columns"]
             origin = figure.get("evidence_source", "material")
