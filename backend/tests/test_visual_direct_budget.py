@@ -85,7 +85,7 @@ def test_invalid_or_rate_limited_drawing_never_resends_or_loses_prose(monkeypatc
             return await illustrate_note(n,[],"document",m,{})
     assert asyncio.run(go())==n
     assert len(sent)==1 and sent[0]["max_tokens"]==output
-    assert sent[0]["thinking"]=={"type":"disabled"}
+    assert "thinking" not in sent[0] and "enable_thinking" not in sent[0]
 
 @pytest.mark.parametrize("reply", ["drawing", "missing", "foreign_chapter", "wrong_quote", "old_layout"])
 def test_packet_saves_only_authored_svg_with_its_actual_chapter(reply):
@@ -144,3 +144,35 @@ def test_multiple_valid_drawings_in_one_response_survive_invalid_first_and_later
     assert len(m.calls) > 1
     assert "".join(t for group in m.calls for t in group) == note["chapters"][0]["markdown"]
     assert [f["anchor"] for f in res["chapters"][0]["visuals"]] == texts
+
+@pytest.mark.parametrize("kind,endpoint", [
+    ("document", "https://api-inference.modelscope.cn/v1"),
+    ("video", "https://api.deepseek.com/v1"),
+    ("video", "https://api.deepseek.com"),
+])
+def test_drawing_inherits_deepseek_mode_instead_of_selecting_it(monkeypatch, kind, endpoint):
+    from app.documents.model import DocumentModelClient
+    quote = "The downstream branch joins the upstream branch at the gate."
+    svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 40'><path d='M 5 5 L 40 20 L 75 20 M 5 35 L 40 20' stroke='#145678' fill='none'/></svg>"
+    reply = {"visuals": [{"kind": "drawing", "chapter_id": "C1", "question": "Where do the two paths join?",
+                          "evidence": quote, "svg": svg}]}
+    sent = []
+    async def respond(req):
+        body = json.loads(req.content)
+        sent.append(body)
+        assert not ({"thinking", "enable_thinking", "reasoning_effort"} & body.keys())
+        # Synthetic transport metadata and final content are separate. The image must
+        # be the supplied final SVG, never an inferred picture or private trace.
+        data = {"choices": [{"delta": {"content": json.dumps(reply)}, "finish_reason": "stop"}]}
+        wire = "data: " + json.dumps(data) + "\n\ndata: [DONE]\n\n"
+        return httpx.Response(200, text=wire)
+    original=httpx.AsyncClient
+    monkeypatch.setattr(httpx,"AsyncClient",lambda **kw:original(transport=httpx.MockTransport(respond),**kw))
+    async def run():
+        settings = Settings(llm_key="fake", llm_stream=True, llm_base_url=endpoint,
+                            llm_model="deepseek-ai/DeepSeek-V4.1-Flash-1017")
+        async with (DocumentModelClient if kind=="document" else ModelClient)(settings) as model:
+            return await illustrate_note({"complete":True,"chapters":[{"chapter_id":"C1","markdown":quote,"evidence_ids":[]}]},
+                                         [], kind, model, {})
+    result = asyncio.run(run())
+    assert len(sent)==1 and result["chapters"][0]["visuals"][0]["svg"]==svg

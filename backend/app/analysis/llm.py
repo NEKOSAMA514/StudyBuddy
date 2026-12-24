@@ -144,12 +144,6 @@ class ModelClient:
             payload["enable_thinking"] = False
         retry_delay = self.settings.llm_request_interval_seconds
         optional_figure = request_context.get()[0] in {"visuals", "visuals_verify"}
-        # DeepSeek V4 defaults to thinking, which competes with the finite
-        # output allowance. Request direct JSON only on its known routes;
-        # never change other providers, the global profile or prose generation.
-        if (optional_figure and self.settings.llm_model.casefold().removeprefix("deepseek-ai/").startswith("deepseek-v4")
-                and self.settings.llm_base_url.rstrip("/") in {"https://api-inference.modelscope.cn/v1", "https://api.deepseek.com", "https://api.deepseek.com/v1"}):
-            payload["thinking"] = {"type":"disabled"}
         attempts = 1 if optional_figure else 3
         for attempt in range(attempts):
             self.check_stop()
