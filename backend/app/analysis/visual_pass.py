@@ -1122,7 +1122,16 @@ def _grams(text):
 
 def visual_payload(job, model):
     base = {"chapter_id": job.chapter["chapter_id"], "finished_markdown": "", "sources": []}
-    available = model.settings.llm_input_text_limit - model.input_characters("visuals", base)
+    limit = model.settings.llm_input_text_limit
+    available = limit - model.input_characters("visuals", base)
+    # Reserve room for later drawing at normal limits. On a tight snapshot,
+    # the optional all-types instructions must not prevent the much shorter
+    # first-stage discovery request. Each subsequent plan has its own check.
+    def discovery_size(payload):
+        return model.input_characters("visuals", {**payload, "visual_plan": "discover"})
+    tight = available < 256
+    if tight:
+        available = limit - discovery_size(base)
     if available < 24:
         return None
     sources = list(dict.fromkeys(s for s in job.sources if len(s.strip()) >= 6))
@@ -1171,8 +1180,19 @@ def visual_payload(job, model):
         if score < .15:
             break
         extra = {**payload, "note_excerpts": [*payload.get("note_excerpts", ()), passage]}
-        if model.input_characters("visuals", extra) <= model.settings.llm_input_text_limit:
+        if (discovery_size(extra) if tight else model.input_characters("visuals", extra)) <= limit:
             payload = extra
+    # JSON quoting, placements and source indices count against the real request.
+    # Drop a trailing source excerpt instead of sending an over-budget first job.
+    while discovery_size(payload) > limit:
+        if payload.get("note_excerpts"):
+            payload["note_excerpts"].pop()
+        elif payload["sources"]:
+            payload["sources"].pop()
+        elif len(payload["finished_markdown"]) > 6:
+            payload["finished_markdown"] = payload["finished_markdown"][:max(6, len(payload["finished_markdown"]) // 2)]
+        else:
+            return None
     return payload
 
 

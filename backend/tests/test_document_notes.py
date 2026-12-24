@@ -146,7 +146,10 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
     for c in completed["chapters"]:
         visible.update(note_evidence_passages(c["markdown"]))
     for request, payload in document_models.visual_calls:
-        keys = {"chapter_id", "finished_markdown", "sources", "placements"}
+        # With a 6000-character snapshot the first real, bounded request still
+        # reaches discovery. The fixture returns no plans, so no drawing follows.
+        assert payload["visual_plan"] == "discover"
+        keys = {"chapter_id", "finished_markdown", "sources", "placements", "visual_plan"}
         if "note_excerpts" in payload:
             assert 1 <= len(payload["note_excerpts"]) <= 3
             assert all(excerpt in visible for excerpt in payload["note_excerpts"])
