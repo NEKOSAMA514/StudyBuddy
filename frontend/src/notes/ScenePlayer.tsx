@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from "react";
+import type { Evidence } from "./VisualEvidence";
 import { useVisualPlayback } from "./useVisualPlayback";
 import { SceneMathText } from "./SceneMathText";
 
@@ -6,7 +7,7 @@ export type SceneSpec = {
   kind: "scene";
   anchor: string;
   question: string;
-  evidence?: string;
+  evidence?: Evidence;
   evidence_source?: "note";
   entities: string[];
   frames: { label: string; evidence: string; states: (string | null)[] }[];

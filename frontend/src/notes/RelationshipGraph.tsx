@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import "./relationship-trace.css";
+import { VisualEvidence, hasEvidence, type Evidence } from "./VisualEvidence";
 
-export type GraphEdge = { source: string; target: string; label: string; evidence: string; evidence_source?: "note" };
+export type GraphEdge = { source: string; target: string; label: string; evidence: Evidence; evidence_source?: "note" };
 
 // Layout a small semantic graph, not a fixed set of named diagram templates.
 // DFS removes only feedback edges for ranking; every original edge is rendered.
@@ -167,7 +168,7 @@ function readableLayout(nodes: string[], edges: GraphEdge[], available: number) 
 // Do not infer causation from taxonomy, examples, generic arrows or order.
 function isCausalEdge(edge: GraphEdge) {
   return /^(?:(?:直接|间接|进一步|可能|会|可|从而|进而|因此|因而)*(?:导致|引起|造成|诱发|促进|促使|抑制|阻碍|影响|驱动|触发|加剧|缓解|决定)|(?:causes?|leads to|results in|triggers?|drives?|inhibits?|promotes?|affects?))$/i.test(edge.label.trim().replace(/[：:。]$/, ""))
-    && !!edge.evidence.trim();
+    && hasEvidence(edge.evidence);
 }
 
 // A causal hop counts connections, not elapsed time. Traverse each edge
@@ -190,7 +191,7 @@ function influenceTrace(edges: GraphEdge[], start: string) {
   return { distance, hops, maxHop: Math.max(0, ...hops.values()) };
 }
 
-export function RelationshipGraph({ nodes, edges, evidence, evidenceSource, interpretation = false }: { nodes: string[]; edges: GraphEdge[]; evidence?: string; evidenceSource?: "note"; interpretation?: boolean }) {
+export function RelationshipGraph({ nodes, edges, evidence, evidenceSource, interpretation = false }: { nodes: string[]; edges: GraphEdge[]; evidence?: Evidence; evidenceSource?: "note"; interpretation?: boolean }) {
   const marker = useId() + "-graph-arrow";
   const activeMarker = marker + "-active";
   const candidates = interpretation ? [] : nodes.filter(name => edges.some(edge => edge.source === name && isCausalEdge(edge)));
@@ -229,7 +230,7 @@ export function RelationshipGraph({ nodes, edges, evidence, evidenceSource, inte
   const relations = <ol className="inline-visual-graph-relations" role="list" aria-label={interpretation ? "解读关系说明" : "关系说明"}>
     {edges.map((edge, index) => <li key={index}>
       <div className="inline-visual-graph-relation"><div><strong>{edge.source}</strong><span className="inline-visual-graph-label"> {edge.label} → </span><strong>{edge.target}</strong></div>
-        <details><summary>{hasNoteEvidence ? ((interpretation ? edge.evidence_source : evidenceSource) === "note" ? "笔记原句" : "材料原句") : interpretation ? "原文依据" : "原句依据"}</summary><div>{!hasNoteEvidence && <strong>材料原句</strong>}<div>{edge.evidence}</div></div></details>
+        <details><summary>{hasNoteEvidence ? ((interpretation ? edge.evidence_source : evidenceSource) === "note" ? "笔记原句" : "材料原句") : interpretation ? "原文依据" : "原句依据"}</summary><div>{!hasNoteEvidence && <strong>材料原句</strong>}<VisualEvidence evidence={edge.evidence} /></div></details>
       </div>
     </li>)}
   </ol>;
@@ -273,10 +274,10 @@ export function RelationshipGraph({ nodes, edges, evidence, evidenceSource, inte
       {allExplicit ? <details className="inline-visual-graph-disclosure inline-visual-evidence">
         <summary>{hasNoteEvidence ? "查看图表依据" : "查看原文依据"}</summary>
         {relations}
-        {evidence && <div className="inline-visual-graph-source"><strong>{evidenceSource === "note" ? "图所依据的笔记原句" : "图所依据的材料原句"}</strong><div>{evidence}</div></div>}
+        {evidence && <div className="inline-visual-graph-source"><strong>{evidenceSource === "note" ? "图所依据的笔记原句" : "图所依据的材料原句"}</strong><VisualEvidence evidence={evidence} /></div>}
       </details> : <>
         {relations}
-        {evidence && <details className="inline-visual-evidence"><summary>{evidenceSource === "note" ? "查看笔记原句" : "查看材料原句"}</summary><div>{evidence}</div></details>}
+        {evidence && <details className="inline-visual-evidence"><summary>{evidenceSource === "note" ? "查看笔记原句" : "查看材料原句"}</summary><VisualEvidence evidence={evidence} /></details>}
       </>}
     </div>
   );

@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { VisualEvidence, type Evidence } from "./VisualEvidence";
 import { useVisualPlayback } from "./useVisualPlayback";
 import type { KeyboardEvent } from "react";
 import { RelationshipGraph, type GraphEdge } from "./RelationshipGraph";
@@ -14,7 +15,7 @@ export type InlineVisualSpec =
       kind: "compare";
       anchor: string;
       question: string;
-      evidence?: string;
+      evidence?: Evidence;
       evidence_source?: "note";
       cases: { label: string; subject: string; target: string; relation: string }[];
     }
@@ -22,7 +23,7 @@ export type InlineVisualSpec =
       kind: "steps";
       anchor: string;
       question: string;
-      evidence?: string;
+      evidence?: Evidence;
       evidence_source?: "note";
       nodes: string[];
       initial: (number | null)[];
@@ -32,7 +33,7 @@ export type InlineVisualSpec =
       kind: "flow";
       anchor: string;
       question: string;
-      evidence?: string;
+      evidence?: Evidence;
       evidence_source?: "note";
       stages: string[];
     }
@@ -40,7 +41,7 @@ export type InlineVisualSpec =
       kind: "bars";
       anchor: string;
       question: string;
-      evidence?: string;
+      evidence?: Evidence;
       evidence_source?: "note";
       unit: string;
       series: { label: string; value: number }[];
@@ -57,7 +58,7 @@ export type InlineVisualSpec =
       kind: "graph";
       anchor: string;
       question: string;
-      evidence?: string;
+      evidence?: Evidence;
       evidence_source?: "note";
       nodes: string[];
       edges: GraphEdge[];
@@ -87,6 +88,15 @@ function isDetached(baseline: (number | null)[], refs: (number | null)[], index:
   return (baseline[index] != null || baseline.includes(index)) && refs[index] == null && !refs.includes(index);
 }
 
+function pointerDimensions(nodes: string[], labelSize?: number) {
+  const longest = Math.max(1, labelSize ?? 1, ...nodes.map((name) => Array.from(name).length));
+  const nodeWidth = Math.max(64, Math.min(150, longest * 13 + 20));
+  const nodeHeight = Math.max(44, 18 * Math.ceil(longest / Math.max(1, Math.floor((nodeWidth - 16) / 14))) + 16);
+  const gap = 32;
+  const width = Math.max(232, nodes.length * nodeWidth + (nodes.length - 1) * gap + 16);
+  return { nodeWidth, nodeHeight, gap, width };
+}
+
 function ArrowDiagram({
   nodes,
   refs,
@@ -107,11 +117,7 @@ function ArrowDiagram({
   const id = useId();
   const marker = id + "-arrow";
   const highlight = id + "-highlight";
-  const longest = Math.max(1, labelSize ?? 1, ...nodes.map((name) => Array.from(name).length));
-  const nodeWidth = Math.max(64, Math.min(150, longest * 13 + 20));
-  const nodeHeight = Math.max(44, 18 * Math.ceil(longest / Math.max(1, Math.floor((nodeWidth - 16) / 14))) + 16);
-  const gap = 32;
-  const width = Math.max(232, nodes.length * nodeWidth + (nodes.length - 1) * gap + 16);
+  const { nodeWidth, nodeHeight, gap, width } = pointerDimensions(nodes, labelSize);
   const left = (width - (nodes.length * nodeWidth + (nodes.length - 1) * gap)) / 2;
   const x = (index: number) => left + index * (nodeWidth + gap) + nodeWidth / 2;
 
@@ -153,7 +159,7 @@ function ArrowDiagram({
       <svg
         className="inline-visual-svg"
         viewBox={`0 0 ${width} ${height}`}
-        style={{ width, minWidth: Math.ceil(width * .85) }}
+        style={{ width, minWidth: Math.ceil(width * (nodes.length === 3 ? .72 : .85)) }}
         aria-hidden="true"
         focusable="false"
       >
@@ -235,6 +241,20 @@ function Comparison({ visual }: { visual: Extract<InlineVisualSpec, { kind: "com
 function StepPlayer({ visual }: { visual: StepsSpec }) {
   const count = Math.max(0, ...visual.tracks.map((track) => track.operations.length));
   const { index: step, playing, reduced, select: setStep, togglePlay } = useVisualPlayback(initialStep(visual, count), count);
+  const panels = useRef<HTMLDivElement>(null);
+  const [panelWidth, setPanelWidth] = useState(0);
+  useLayoutEffect(() => {
+    const element = panels.current!;
+    const update = () => setPanelWidth(element.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // Keep two routes side by side only when the complete drawings fit at
+  // readable scale. Otherwise stack the same synchronized routes.
+  const required = 2 * (Math.ceil(pointerDimensions(visual.nodes).width * .85) + 33);
+  const stacked = panelWidth > 0 && panelWidth < Math.max(601, required);
   // Reserve the greatest routing space used by either track at any step, so
   // nodes stay in exactly the same locations while comparing the operations.
   const lanes = { top: 0, bottom: 0 };
@@ -261,14 +281,15 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
 
   return (
     <>
-      {!reduced && count > 0 && (
-        <div className="inline-visual-step-playback">
+      <div className="inline-visual-step-playback">
+        {!reduced && count > 0 && (
           <button type="button" className="inline-visual-scene-play" onClick={togglePlay} aria-label={playing ? "暂停指针步骤" : "播放指针步骤"}>
             <span aria-hidden="true">{playing ? "⏸" : "▶"}</span> {playing ? "暂停" : "播放"}
           </button>
-          <span className="inline-visual-scene-progress">{step + 1} / {count + 1}</span>
-        </div>
-      )}
+        )}
+        {visual.tracks.length > 1 && <span className="inline-visual-step-context">{visual.tracks.length === 2 ? "两种" : `${visual.tracks.length} 种`}方案 · 同一步对照</span>}
+        <span className="inline-visual-scene-progress inline-visual-step-position">{step === 0 ? "初始状态" : `第 ${step} 步`} / 共 {count} 步</span>
+      </div>
       <div className="inline-visual-controls" role="group" aria-label="选择共同演示步骤">
         {Array.from({ length: count + 1 }, (_, index) => (
           <button type="button" key={index} aria-pressed={step === index} onClick={() => setStep(index)} onKeyDown={(event) => handleKeys(event, index)}>
@@ -276,13 +297,13 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
           </button>
         ))}
       </div>
-      <div className="inline-visual-panels" aria-live={playing ? "off" : "polite"} aria-atomic="true">
+      <div ref={panels} className={"inline-visual-panels inline-visual-step-panels" + (stacked ? " is-stacked" : "")} aria-live={playing ? "off" : "polite"} aria-atomic="true">
         {visual.tracks.map((track, index) => {
           const operation = step > 0 ? track.operations[step - 1] : undefined;
           const refs = states[index];
           return (
             <div className="inline-visual-panel" key={index} data-track={index + 1}>
-              <div className="inline-visual-panel-title"><span className="inline-visual-track-index" aria-hidden="true">{index + 1}</span>{track.label}</div>
+              <div className="inline-visual-panel-title">{track.label}</div>
               <div className="inline-visual-operation">{operation ? operation.label : step === 0 ? "尚未执行" : "已完成，保持当前状态"}</div>
               <ArrowDiagram nodes={visual.nodes} refs={refs} active={operation?.source} baseline={step > 0 ? visual.initial : undefined} lanes={lanes} />
               <div className="inline-visual-state">
@@ -385,7 +406,7 @@ export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
       {visual.kind !== "graph" && visual.kind !== "interpretation" && visual.evidence && (
         <details className="inline-visual-evidence">
           <summary>{visual.evidence_source === "note" ? "查看笔记原句" : "查看材料原句"}</summary>
-          <div>{visual.evidence}</div>
+          <VisualEvidence evidence={visual.evidence} />
         </details>
       )}
     </figure>

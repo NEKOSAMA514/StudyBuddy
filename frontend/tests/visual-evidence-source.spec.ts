@@ -19,7 +19,7 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
 
   const oldCompare = fixture.visuals[0];
   const noteCompare = { ...oldCompare, question: "Note comparison", anchor: "Comparison note anchor", evidence: "Comparison note evidence", evidence_source: "note" };
-  const noteSteps = { ...fixture.visuals[1], question: "Note steps", anchor: "Steps note anchor", evidence: "Steps note evidence", evidence_source: "note" };
+  const noteSteps = { ...fixture.visuals[1], question: "Note steps", anchor: "Steps note anchor", evidence: ["Steps note evidence", "A separate steps excerpt"], evidence_source: "note" };
   const noteFlow = { kind: "flow", question: "Note flow", anchor: "Flow note anchor", evidence: "Flow note evidence", evidence_source: "note", stages: ["Collect", "Submit"] };
   const noteBars = { kind: "bars", question: "Note bars", anchor: "Bars note anchor", evidence: "Bars note evidence", evidence_source: "note", unit: "s", series: [{ label: "A", value: 2 }, { label: "B", value: 3 }] };
   const noteScene = {
@@ -27,18 +27,18 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
     entities: ["Pressure"], frames: [{ label: "Start", evidence: "Pressure is steady.", states: ["Unchanged"] }, { label: "End", evidence: "Pressure increases.", states: ["Increases"] }],
   };
   const noteGraph = {
-    kind: "graph", question: "Note graph", anchor: "Graph note anchor", evidence: "Graph note evidence", evidence_source: "note",
+    kind: "graph", question: "Note graph", anchor: "Graph note anchor", evidence: ["Graph note evidence", "A separate graph excerpt"], evidence_source: "note",
     nodes: ["A", "B"], edges: [{ source: "A", target: "B", label: "leads to", evidence: "A leads to B." }],
   };
   const mixed = {
     kind: "interpretation", question: "Mixed evidence graph", anchor: "Mixed relationship anchor",
     nodes: ["A", "B", "C"], edges: [
       { source: "A", target: "B", label: "contains", evidence: "A contains B in the material." },
-      { source: "B", target: "C", label: "contains", evidence: "B contains C in the note.", evidence_source: "note" },
+      { source: "B", target: "C", label: "contains", evidence: ["B contains C in the note.", "Another independent note excerpt."], evidence_source: "note" },
     ],
   };
   const visuals = [oldCompare, noteCompare, noteSteps, noteFlow, noteBars, noteScene, noteGraph, mixed];
-  const markdown = visuals.map(v => v.anchor).concat(visuals.filter(v => v.evidence_source === "note").map(v => v.evidence), noteScene.frames.map(f => f.evidence), mixed.edges[1].evidence, noteGraph.edges[0].evidence).join("\n\n");
+  const markdown = visuals.map(v => v.anchor).concat(visuals.filter(v => v.evidence_source === "note").flatMap(v => v.evidence), noteScene.frames.map(f => f.evidence), mixed.edges[1].evidence, noteGraph.edges[0].evidence).flat().join("\n\nUnrelated paragraph.\n\n");
   // Replay the persisted API shape through the actual document reader; no cloud model call.
   await page.route(/\/api\/v1\/document-analyses\/[^/?]+$/, async route => {
     const response = await route.fetch({ maxRetries: 2 });
@@ -53,10 +53,12 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
   for (const v of [oldCompare, noteCompare, noteSteps, noteFlow, noteBars, noteScene]) {
     const disclosure = figure(v.question).locator(":scope > details.inline-visual-evidence");
     await expect(disclosure).not.toHaveAttribute("open", "");
-    await expect(disclosure.getByText(v.evidence, { exact: true })).toBeHidden();
+    for (const part of [v.evidence].flat()) await expect(disclosure.getByText(part, { exact: true })).toBeHidden();
     await disclosure.locator("summary").click();
     await expect(disclosure.locator("summary")).toHaveText(v.evidence_source === "note" ? "\u67e5\u770b\u7b14\u8bb0\u539f\u53e5" : "\u67e5\u770b\u6750\u6599\u539f\u53e5");
-    await expect(disclosure.getByText(v.evidence, { exact: true })).toBeVisible();
+    for (const part of [v.evidence].flat()) await expect(disclosure.getByText(part, { exact: true })).toBeVisible();
+    if (Array.isArray(v.evidence)) await expect(disclosure.locator(".inline-visual-evidence-excerpt")).toHaveText(v.evidence);
+    else await expect(disclosure.locator(".inline-visual-evidence-excerpt")).toHaveCount(0);
     await disclosure.locator("summary").click();
   }
   await figure(noteScene.question).getByRole("button", { name: /Start/ }).click();
@@ -71,6 +73,7 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
   await expect(graphDetails).not.toHaveAttribute("open", "");
   await graphDetails.locator(":scope > summary").click();
   await expect(graphDetails.getByText("\u56fe\u6240\u4f9d\u636e\u7684\u7b14\u8bb0\u539f\u53e5")).toBeVisible();
+  await expect(graphDetails.locator(".inline-visual-graph-source .inline-visual-evidence-excerpt")).toHaveText(noteGraph.evidence);
   await graphDetails.locator("li summary").click();
   await expect(graphDetails.locator("li summary")).toHaveText("\u7b14\u8bb0\u539f\u53e5");
   await expect(graphDetails.getByText(noteGraph.edges[0].evidence, { exact: true })).toBeVisible();
@@ -85,14 +88,15 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
   await expect(rows.nth(0).locator("summary")).toHaveText("\u6750\u6599\u539f\u53e5");
   await expect(rows.nth(1).locator("summary")).toHaveText("\u7b14\u8bb0\u539f\u53e5");
   for (const [i, e] of mixed.edges.entries()) {
-    await expect(rows.nth(i).getByText(e.evidence, { exact: true })).toBeHidden();
+    for (const part of [e.evidence].flat()) await expect(rows.nth(i).getByText(part, { exact: true })).toBeHidden();
     await rows.nth(i).locator("summary").click();
-    await expect(rows.nth(i).getByText(e.evidence, { exact: true })).toBeVisible();
+    for (const part of [e.evidence].flat()) await expect(rows.nth(i).getByText(part, { exact: true })).toBeVisible();
+    if (Array.isArray(e.evidence)) await expect(rows.nth(i).locator(".inline-visual-evidence-excerpt")).toHaveText(e.evidence);
   }
   await page.setViewportSize({ width: 1280, height: 1200 });
   await mixGraph.screenshot({ path: test.info().outputPath("mixed-expanded.png") });
   await page.setViewportSize({ width: 375, height: 1000 });
   await page.waitForTimeout(400);
-  await expect(rows.nth(1).getByText(mixed.edges[1].evidence, { exact: true })).toBeVisible();
+  for (const part of mixed.edges[1].evidence) await expect(rows.nth(1).getByText(part, { exact: true })).toBeVisible();
   await mixGraph.screenshot({ path: test.info().outputPath("mixed-mobile.png") });
 });
