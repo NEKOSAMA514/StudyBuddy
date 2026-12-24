@@ -63,12 +63,20 @@ def install_model(monkeypatch, case, kind):
                        if m["role"] == "user" and m["content"].startswith("{"))
         if "figures" in payload:
             operation = "visuals_verify"
-            assert len(body["messages"]) == 2
+            previous = sum(op == "visuals_verify" for op, _, _ in calls)
+            if case == "mixed_incomplete_review" and previous:
+                assert previous == 1
+                assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "user"]
+                prior = json.loads(body["messages"][2]["content"])
+                assert [d["id"] for d in prior["editorial"]] == ["F1"]
+                assert "visual_review_ids_must_match" in body["messages"][3]["content"]
+            else:
+                assert len(body["messages"]) == 2
             assert FLOW_ANCHOR in payload["reader_prose"] and BARS_ANCHOR in payload["reader_prose"]
             assert "finished_markdown" not in payload and "unsupported_relations" not in payload
-            figure, = payload["figures"]
-            assert figure["id"] == "F1"
             if case.startswith("interpretation"):
+                figure, = payload["figures"]
+                assert figure["id"] == "F1"
                 assert figure["kind"] == "interpretation"
                 assert figure["edges"][0]["id"] == "F1E1"
                 assert all(edge["evidence"] in payload["contexts"][ref]
@@ -79,19 +87,31 @@ def install_model(monkeypatch, case, kind):
                 reviews = [{"id":"F1E1", "supported":True},
                            {"id":"F1E2", "supported":case == "interpretation"}]
             else:
-                assert case in ("grounded", "corrected", "flow_text_clearer", "flow_provider_error")
-                assert figure["kind"] == "flow" and figure["stages"] == FLOW["stages"]
+                assert case in ("grounded", "corrected", "flow_text_clearer", "flow_provider_error",
+                                "bars_text_clearer", "mixed_incomplete_review")
+                flow, bars = payload["figures"]
+                assert flow == {"id": "F1", "kind": "flow", "question": FLOW["question"],
+                                "anchor": FLOW_ANCHOR, "stages": FLOW["stages"]}
+                assert bars == {"id": "F2", "kind": "bars", "question": BARS["question"],
+                                "anchor": BARS_ANCHOR, "unit": BARS["unit"], "series": BARS["series"]}
+                assert payload["contexts"] == {}
                 if case == "flow_provider_error":
                     calls.append((operation, body, payload))
                     return httpx.Response(403, json={"error":{"message":"Access denied"}})
                 reviews = []
-            value = {"reviews": reviews, "editorial": [{
-                "id": figure["id"], "plain_answer": "Collect data, validate it, then publish the report.",
-                "verdict": "text_clearer" if case == "flow_text_clearer" else "diagram_clearer"}]}
+            decisions = [{
+                "id": figure["id"], "plain_answer": "A concise independent answer.",
+                "verdict": "text_clearer" if (case == "flow_text_clearer" and figure["kind"] == "flow"
+                                               or case == "bars_text_clearer" and figure["kind"] == "bars")
+                           else "diagram_clearer"} for figure in payload["figures"]]
+            if case == "mixed_incomplete_review":
+                decisions.pop()
+            value = {"reviews": reviews, "editorial": decisions}
         elif "finished_markdown" in payload:
             operation = "visuals"
             attempt = sum(op == "visuals" for op, _, _ in calls) + 1
-            if case in ("grounded", "flow_text_clearer", "flow_provider_error") or case == "corrected" and attempt == 2:
+            if case in ("grounded", "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
+                        "mixed_incomplete_review") or case == "corrected" and attempt == 2:
                 value = {"visuals": [FLOW, BARS_WITH_FOCUS]}
             elif case.startswith("interpretation"):
                 value = {"visuals": [INTERPRETATION]}
@@ -145,7 +165,8 @@ def install_model(monkeypatch, case, kind):
 
 @pytest.mark.parametrize("case", ["grounded", "empty", "replica", "ungrounded", "invalid", "corrected", "provider_error",
                                   "interpretation", "interpretation_rejected", "interpretation_provider_error",
-                                  "flow_text_clearer", "flow_provider_error"])
+                                  "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
+                                  "mixed_incomplete_review"])
 @pytest.mark.parametrize("style", ["concise", "detailed"])
 @pytest.mark.parametrize("kind", ["document", "video"])
 def test_figures_generated_after_completed_note_in_real_pipeline(
@@ -180,9 +201,11 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
         assert chapter.get("visuals") == [FLOW, BARS], [(op, payload) for op, _, payload in calls]
     elif case == "interpretation":
         assert chapter.get("visuals") == [INTERPRETATION], [(op, payload) for op, _, payload in calls]
-    elif case.startswith("flow_"):
-        # Independent review failure or insufficient editorial value does not remove a valid mechanical chart.
+    elif case == "flow_text_clearer":
+        # A separately approved useful chart survives another figure's normal omission.
         assert chapter.get("visuals") == [BARS]
+    elif case == "bars_text_clearer":
+        assert chapter.get("visuals") == [FLOW]
     else:
         assert "visuals" not in chapter
 
@@ -190,7 +213,11 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     first_visual = operations.index("visuals")
     assert "chapters" in operations[:first_visual] if style == "detailed" else "concise" in operations[:first_visual]
     expected_visuals = ["visuals"] * (2 if case in ("ungrounded", "invalid", "corrected") else 1)
-    if case.startswith(("interpretation", "flow_")) or case in ("grounded", "corrected"):
+    if case.startswith(("interpretation", "flow_")) or case in (
+            "grounded", "corrected", "bars_text_clearer", "mixed_incomplete_review"):
+        expected_visuals += ["visuals_verify"]
+    if case == "mixed_incomplete_review":
+        # One schema correction is allowed; a second incomplete verdict approves nothing.
         expected_visuals += ["visuals_verify"]
     if case == "interpretation_rejected":
         # Partial denial warrants one redraw, but the provider repeats exactly

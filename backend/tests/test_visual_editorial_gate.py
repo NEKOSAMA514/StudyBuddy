@@ -78,10 +78,70 @@ def test_ordinary_division_of_labour_cannot_bypass_omission_as_side_by_side_card
 
 
 @pytest.mark.parametrize("targets", [("A", "B"), ("B", "A")])
-def test_self_and_reversed_routes_keep_their_distinct_visual_geometry(targets):
+@pytest.mark.parametrize("verdict", ["diagram_clearer", "text_clearer", None])
+def test_self_and_reversed_routes_have_to_prove_their_visual_value(targets, verdict):
     figure = {"kind": "compare", "question": "Where does the same request go?", "anchor": BODY,
               "cases": [{"label": label, "subject": label, "relation": "goes to", "target": target}
                         for label, target in zip(("A", "B"), targets)]}
-    model = Reviewer(None)
-    assert asyncio.run(_review_reading_value([figure], JOB, model)) == [figure]
-    assert model.calls == []
+    model = Reviewer(None if verdict is None else {
+        "reviews": [], "editorial": [editorial("F1", verdict)]})
+    expected = [figure] if verdict == "diagram_clearer" else []
+    assert asyncio.run(_review_reading_value([figure], JOB, model)) == expected
+    payload, = model.calls
+    assert payload["figures"] == [{"id": "F1", "kind": "compare",
+                                   "question": figure["question"], "anchor": BODY,
+                                   "cases": figure["cases"]}]
+    assert payload["contexts"] == {}
+
+
+STEPS = {"kind": "steps", "question": "Which links are reassigned?", "anchor": BODY,
+         "evidence": SOURCE, "nodes": ["A", "B", "N"], "initial": [1, None, None],
+         "tracks": [{"label": "Insert", "operations": [
+             {"source": 2, "ref": 0, "mode": "copy", "label": "N.next = A.next"},
+             {"source": 0, "ref": 2, "mode": "point", "label": "A.next = N"}]}]}
+SCENE = {"kind": "scene", "question": "When does the pump change state?", "anchor": BODY,
+         "evidence": SOURCE, "entities": ["pump", "valve"], "frames": [
+             {"label": "Initially", "states": ["closed", "open"], "evidence": SOURCE},
+             {"label": "Later", "states": ["open", None], "evidence": SOURCE}]}
+BARS = {"kind": "bars", "question": "What is the difference?", "anchor": BODY,
+        "evidence": SOURCE, "unit": "ms",
+        "series": [{"label": "A", "value": 0}, {"label": "B", "value": 12.5}]}
+
+
+@pytest.mark.parametrize("figure,fields", [
+    (STEPS, {**{k: STEPS[k] for k in ("nodes", "initial", "tracks")},
+             "end_states": [{"A": "N", "N": "B"}]}),
+    (SCENE, {"entities": SCENE["entities"], "frames": [
+        {k: frame[k] for k in ("label", "states")} for frame in SCENE["frames"]]}),
+    (BARS, {k: BARS[k] for k in ("unit", "series")}),
+])
+@pytest.mark.parametrize("verdict", ["diagram_clearer", "text_clearer"])
+def test_mechanical_renderers_require_review_of_only_reader_visible_data(figure, fields, verdict):
+    model = Reviewer({"reviews": [], "editorial": [editorial("F1", verdict)]})
+    expected = [figure] if verdict == "diagram_clearer" else []
+    assert asyncio.run(_review_reading_value([figure], JOB, model)) == expected
+    payload, = model.calls
+    assert payload["figures"] == [{"id": "F1", "kind": figure["kind"],
+                                   "question": figure["question"], "anchor": BODY, **fields}]
+    assert payload["contexts"] == {}  # no raw source or generation-only fields
+
+
+@pytest.mark.parametrize("winner,loser", [(STEPS, BARS), (BARS, SCENE), (SCENE, STEPS)])
+def test_mixed_mechanical_figures_receive_independent_decisions_in_one_batch(winner, loser):
+    model = Reviewer({"reviews": [], "editorial": [
+        editorial("F2", "text_clearer"), editorial("F1", "diagram_clearer")]})
+    assert asyncio.run(_review_reading_value([winner, loser], JOB, model)) == [winner]
+    payload, = model.calls
+    assert [f["kind"] for f in payload["figures"]] == [winner["kind"], loser["kind"]]
+    incomplete = Reviewer({"reviews": [], "editorial": [editorial("F1", "diagram_clearer")]})
+    assert asyncio.run(_review_reading_value([winner, loser], JOB, incomplete)) == []
+
+
+def test_steps_and_interpretation_both_receive_review_but_only_interpretation_needs_edge_verdicts():
+    model = Reviewer({"reviews": [{"id": "F2E1", "supported": True}],
+                      "editorial": [editorial("F1", "text_clearer"), editorial("F2", "diagram_clearer")]})
+    assert asyncio.run(_review_reading_value([STEPS, CARD], JOB, model)) == [CARD]
+    payload, = model.calls
+    assert payload["figures"][0]["tracks"] == STEPS["tracks"]
+    assert payload["figures"][1]["edges"][0]["id"] == "F2E1"
+    assert payload["contexts"] == {"C1": SOURCE}
