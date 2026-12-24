@@ -111,6 +111,14 @@ def position_note_candidate(plan, markdown, placements):
     offsets = list(accumulate(map(len, markdown.splitlines(keepends=True)), initial=0))
     starts = [offsets[t.map[0]] for t in heading_parser.parse(markdown) if t.type == "heading_open" and t.level == 0 and t.map]
     section = markdown[max([p for p in starts if p <= at], default=0):min([p for p in starts if p > at], default=len(markdown))]
+    candidates = list(literal_position_figures(section, markdown))
+    if len(candidates) != 1 or not all(item["label"] in question for item in candidates[0]["items"]):
+        return None
+    return candidates[0]
+
+
+def literal_position_figures(section, markdown):
+    """Yield only exact, independently reversible pairs, never a paraphrase."""
     sentences = list(re.finditer(r"[^。！？\r\n]+[。！？]", section))
     pairs = []
     for index, match in enumerate(sentences):
@@ -120,7 +128,6 @@ def position_note_candidate(plan, markdown, placements):
             pairs.append((left+"；", right))
         elif text.endswith("。") and index+1 < len(sentences) and match.end() == sentences[index+1].start():
             pairs.append((text, sentences[index+1].group().strip()))
-    candidates = []
     for quotes in pairs:
         parsed = [_parse_position_clause(q) for q in quotes]
         if not all(parsed):
@@ -136,10 +143,7 @@ def position_note_candidate(plan, markdown, placements):
         if observers:
             candidate["observer"] = next(iter(observers))
         if replacement_source(candidate, markdown) == candidate["anchor"]:
-            candidates.append(candidate)
-    if len(candidates) != 1 or not all(item["label"] in question for item in candidates[0]["items"]):
-        return None
-    return candidates[0]
+            yield candidate
 
 
 def replacement_source(figure, markdown):

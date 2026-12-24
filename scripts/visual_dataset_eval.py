@@ -28,7 +28,8 @@ from app.settings.model_profiles import load_profiles, activate, task_model_conf
 from app.util.private_storage import read_private_json
 from app.errors import AppError
 from app.analysis.llm import request_context
-from app.analysis.visual_pass import illustrate_note, _review_reading_value, visual_payload
+from app.analysis.visual_pass import illustrate_note, _review_reading_value, lossless_position
+from app.analysis.visual_direct import direct_packets
 from app.analysis.visual_material import visual_jobs
 from app.videos.model import ModelClient
 from app.documents.model import DocumentModelClient
@@ -278,7 +279,7 @@ def input_hashes(args, manifest, cases, db):
         note,records=load_case(db,args.data,case)
         job=scoped_jobs(case["chapter_id"])(note,records,case["kind"]).jobs[0]
         model=(ModelClient if case["kind"]=="video" else DocumentModelClient)(settings)
-        payload=visual_payload(job,model)
+        payload = None if lossless_position(job) else next((p for _, p in direct_packets([job], model)), None)
         values.append({"split":split,"task_id":case["task_id"],"chapter_id":case["chapter_id"],
                        "markdown_sha256":digest(job.markdown),"sources_sha256":canonical_hash(job.sources),
                        "note_passages_sha256":canonical_hash(job.note_passages),
@@ -309,8 +310,8 @@ async def run(args, manifest, cases, db):
             model = observer(ModelClient if case["kind"] == "video" else DocumentModelClient)(settings)
             timings = {}
             async with model:
-                async def observe_review(figures, job, active_model, rejected=None):
-                    approved = await _review_reading_value(figures, job, active_model, rejected)
+                async def observe_review(figures, job, active_model, rejected=None, **kwargs):
+                    approved = await _review_reading_value(figures, job, active_model, rejected, **kwargs)
                     model.review_counts.append({"submitted":len(figures), "approved":len(approved),
                                                 "figures":figures})
                     return approved
@@ -332,7 +333,8 @@ async def run(args, manifest, cases, db):
                        proposed_opportunities=sum(r.get("proposal_count", 0) for r in plans),
                        candidates=early_count+sum(v.get("candidate_count") or 0 for v in generated_responses),
                        schema_candidates=sum(v.get("candidate_count") or 0 for v in vc),
-                       legal=early_legal+sum(v.get("legal_count",0) for v in vc),
+                       legal=sum(v["submitted"] for v in model.review_counts),
+                       local_lossless=sum(1 for f in figures if not model.events and f.get("presentation", {}).get("mode") == "replace"),
                        submitted_to_review=sum(v["submitted"] for v in model.review_counts),
                        independent_review_passed=sum(v["approved"] for v in model.review_counts),
                        persisted=len(figures), persisted_modes=persisted_modes(figures),

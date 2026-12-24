@@ -143,7 +143,15 @@ class ModelClient:
         if self.settings.llm_provider == "bailian":
             payload["enable_thinking"] = False
         retry_delay = self.settings.llm_request_interval_seconds
-        for attempt in range(3):
+        optional_figure = request_context.get()[0] in {"visuals", "visuals_verify"}
+        # DeepSeek V4 defaults to thinking, which competes with the finite
+        # output allowance. Request direct JSON only on its known routes;
+        # never change other providers, the global profile or prose generation.
+        if (optional_figure and self.settings.llm_model.casefold().removeprefix("deepseek-ai/").startswith("deepseek-v4")
+                and self.settings.llm_base_url.rstrip("/") in {"https://api-inference.modelscope.cn/v1", "https://api.deepseek.com", "https://api.deepseek.com/v1"}):
+            payload["thinking"] = {"type":"disabled"}
+        attempts = 1 if optional_figure else 3
+        for attempt in range(attempts):
             self.check_stop()
             context = activity_context.get()
             if context is not None:
@@ -202,7 +210,7 @@ class ModelClient:
             except AppError as exc:
                 # 只重试请求边界上的上游错误；配置错误、长度拆分和正文校验另行处理。
                 unfinished = exc.code == "model_incomplete" and exc.details.get("reason") == "generation_incomplete"
-                if attempt == 2 or (exc.code not in REQUEST_RETRY_ERRORS and not unfinished):
+                if attempt + 1 == attempts or (exc.code not in REQUEST_RETRY_ERRORS and not unfinished):
                     raise
                 reference = None
                 message = (f"模型输出被平台拦截，{retry_delay}秒后重试。" if exc.code == "model_output_filtered"
@@ -217,7 +225,7 @@ class ModelClient:
                 code = ("model_timeout" if isinstance(exc, httpx.TimeoutException) else
                         "model_response_invalid" if isinstance(exc, httpx.DecodingError) else "model_network_error")
                 reason = transport_reason(exc)
-                if attempt == 2 or reason == "tls_certificate":
+                if attempt + 1 == attempts or reason == "tls_certificate":
                     raise AppError(code, "模型请求失败；识别结果已保存，请查看错误报告。", reason=reason) from exc
                 reference = None
                 if self.diagnostics:
@@ -338,6 +346,8 @@ class ModelClient:
     async def generate(self, operation, payload, validate):
         ids = [item["chapter_id"] for item in payload.get("chapters", [])] if operation == "chapters" else [
             payload["chapter"]["chapter_id"]] if operation == "extract" else [payload["chapter_id"]] if operation in {"visuals", "visuals_verify"} else []
+        if operation == "visuals" and payload.get("visual_plan") == "direct":
+            ids.extend(row["chapter_id"] for row in payload.get("other_chapters", ()))
         token = request_context.set((operation, ids))
         activity_token = activity_context.set({"request_id": uuid.uuid4().hex, "operation": operation, "chapter_ids": ids})
         try:
@@ -368,6 +378,8 @@ class ModelClient:
                 parsed = self.schemas[operation].model_validate_json(self.unwrap(content)).model_dump()
                 return validate(parsed) or parsed
             except (ValidationError, ValueError) as exc:
+                if operation in {"visuals", "visuals_verify"}:
+                    raise AppError("invalid_model_output", "Optional illustration did not validate.") from exc
                 if repair:
                     raise AppError("invalid_model_output", "模型结构无效，修正一次后仍失败。") from exc
                 messages = self._repair_messages(operation, payload, messages, content, exc)
@@ -402,6 +414,9 @@ class ModelClient:
 
     async def stage_request(self, operation, messages):
         output = self.settings.llm_output_tokens["chapters" if operation == "concise" else "overview" if operation in {"visuals", "visuals_verify"} else operation]
+        if operation in {"visuals", "visuals_verify"}:
+            from .visual_direct import OUTPUT_LIMIT
+            output = min(output, OUTPUT_LIMIT)
         try:
             return await self.request(messages, max_tokens=output,
                                       **({"json_mode": False} if operation == "chapters" else {}))

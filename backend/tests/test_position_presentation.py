@@ -141,22 +141,17 @@ def test_nonmatching_or_ambiguous_position_plans_do_not_create_candidates(plan, 
     assert position_note_candidate(plan, body, {}) is None
 
 
-def test_model_discovery_then_local_position_still_requires_independent_review():
+def test_exact_lossless_pair_is_illustrated_without_a_provider_request():
     from types import SimpleNamespace
     from app.analysis.visual_pass import illustrate_note
-    class Model(PositionEditor):
+    class Model:
         settings = SimpleNamespace(llm_input_text_limit=20000, llm_section_concurrency=1)
         def check_stop(self): pass
-        async def generate(self, operation, payload, validate):
-            self.calls.append(operation)
-            if operation == "visuals":
-                assert payload["visual_plan"] == "discover"
-                return validate({"visuals":[PLAN]})
-            return await super().generate(operation, payload, validate)
+        def input_characters(self, *args): return 100
+        async def generate(self, *args): raise AssertionError("should not contact the provider")
     note = {"complete":True, "chapters":[{"chapter_id":"C1", "markdown":BODY}]}
-    for supported in (True, False):
-        model = Model(supported=supported)
-        result = asyncio.run(illustrate_note(note, [], "document", model, {}))
-        assert model.calls == ["visuals", "visuals_verify"]  # no second copy request
-        assert result["chapters"][0]["markdown"] == BODY
-        assert bool(result["chapters"][0].get("visuals")) == supported
+    result = asyncio.run(illustrate_note(note, [], "document", Model(), {}))
+    chapter, = result["chapters"]
+    assert chapter["markdown"] == BODY
+    fig, = chapter["visuals"]
+    assert fig["items"] == FIGURE["items"] and fig["presentation"] == {"mode":"replace","source":SOURCE}

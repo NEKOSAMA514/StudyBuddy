@@ -138,26 +138,14 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
     for request, payload in document_models.body_calls:
         operation = "outline" if "anchors" in payload else "chapters" if "chapters" in payload else "overview"
         assert json.loads(request.content)["max_tokens"] == tokens[operation]
-    # Extra citation candidates are optional but may only come from the note actually saved.
-    from app.analysis.inline_visuals import note_evidence_passages
-    from app.analysis.visual_material import note_metadata_passages
-    completed = client.get(f"/api/v1/document-analyses/{task_id}").json()
-    visible = set(note_metadata_passages(completed))
-    for c in completed["chapters"]:
-        visible.update(note_evidence_passages(c["markdown"]))
+    assert 1 <= len(document_models.visual_calls) <= 2
     for request, payload in document_models.visual_calls:
-        # With a 6000-character snapshot the first real, bounded request still
-        # reaches discovery. The fixture returns no plans, so no drawing follows.
-        assert payload["visual_plan"] == "discover"
-        keys = {"chapter_id", "finished_markdown", "sources", "placements", "visual_plan"}
-        if "note_excerpts" in payload:
-            assert 1 <= len(payload["note_excerpts"]) <= 3
-            assert all(excerpt in visible for excerpt in payload["note_excerpts"])
-            keys.add("note_excerpts")
-        assert set(payload) == keys
-        assert 1 <= len(payload["placements"]) <= 8
+        # Whole chapters are packed within the saved small input budget.
+        sent = json.loads(request.content)
+        assert payload["visual_plan"] == "direct"
+        assert sum(len(m["content"]) for m in sent["messages"]) <= 6000
+        assert sent["max_tokens"] == min(tokens["overview"], 1500)
         assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
-        assert json.loads(request.content)["max_tokens"] == tokens["overview"]
     with app.state.sessions() as session:
         config = session.get(DocumentTask, task_id).config
         assert config["llm_input_text_limit"] == 6000
@@ -626,8 +614,9 @@ def test_outline_boundary_repair_is_counted_and_keeps_contiguous_sources(client,
     document_models.hook = wrong_first
     app.state.document_pipeline.run(identifier)
     status = client.get(f"/api/v1/document-tasks/{identifier}").json()
-    assert status["status"] == "succeeded" and status["request_count"] == len(document_models) == 6
-    assert len(document_models.body_calls) == 4 and len(document_models.visual_calls) == 2
+    assert status["status"] == "succeeded" and status["request_count"] == len(document_models) == 5
+    assert len(document_models.body_calls) == 4 and len(document_models.visual_calls) == 1
+    assert [c["chapter_id"] for c in document_models.visual_calls[0][1]["other_chapters"]] == ["C2"]
     notes = client.get(f"/api/v1/document-analyses/{identifier}").json()
     assert [i for c in notes["chapters"] for i in c["source_ids"]] == ["D1", "D2"]
 

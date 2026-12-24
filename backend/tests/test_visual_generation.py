@@ -112,12 +112,9 @@ def install_model(monkeypatch, case, kind):
             operation = "visuals"
             attempt = sum(op == "visuals" for op, _, _ in calls) + 1
             if case == "staged":
-                plan = payload["visual_plan"]
-                if plan == "discover":
-                    value = {"visuals": [{"kind": f["kind"], "question": f["question"], "anchor": f["anchor"]}
-                                         for f in (FLOW, BARS)]}
-                else:
-                    value = {"visuals": [FLOW if plan["kind"] == "flow" else BARS_WITH_FOCUS]}
+                # A plan is not a drawing; it cannot trigger another paid draw.
+                value = {"visuals": [{"kind": f["kind"], "question": f["question"], "anchor": f["anchor"]}
+                                     for f in (FLOW, BARS)]}
             elif case in ("grounded", "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
                         "mixed_incomplete_review") or case == "corrected" and attempt == 2:
                 value = {"visuals": [FLOW, BARS_WITH_FOCUS]}
@@ -205,7 +202,7 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     chapter, = result["chapters"]
     assert FLOW_ANCHOR in chapter["markdown"] and BARS_ANCHOR in chapter["markdown"]
     assert "<!-- visuals:" not in chapter["markdown"]
-    if case in ("grounded", "staged", "corrected"):
+    if case == "grounded":
         assert chapter.get("visuals") == [FLOW, BARS], [(op, payload) for op, _, payload in calls]
     elif case == "interpretation":
         assert chapter.get("visuals") == [INTERPRETATION], [(op, payload) for op, _, payload in calls]
@@ -220,16 +217,10 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     operations = [op for op, _, _ in calls]
     first_visual = operations.index("visuals")
     assert "chapters" in operations[:first_visual] if style == "detailed" else "concise" in operations[:first_visual]
-    expected_visuals = ["visuals"] * (2 if case in ("ungrounded", "invalid", "corrected") else 1)
-    if case == "staged":
-        expected_visuals += ["visuals", "visuals"]
+    expected_visuals = ["visuals"]
     if case.startswith(("interpretation", "flow_")) or case in (
-            "grounded", "staged", "corrected", "bars_text_clearer", "mixed_incomplete_review"):
+            "grounded", "bars_text_clearer", "mixed_incomplete_review"):
         expected_visuals += ["visuals_verify"]
-    if case == "interpretation_rejected":
-        # Partial denial warrants one redraw, but the provider repeats exactly
-        # the rejected relation, so no second verification or diagram is allowed.
-        expected_visuals = ["visuals", "visuals_verify", "visuals"]
     assert operations[first_visual:] == expected_visuals
     if style == "detailed":
         assert "overview" in operations[:first_visual]
@@ -239,32 +230,9 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
         if operation in ("concise", "chapters"):
             assert '"visuals"' not in system and "<!-- visuals:" not in system
         elif operation == "visuals":
-            keys = {"chapter_id", "finished_markdown", "sources", "placements"}
-            if "note_excerpts" in payload:
-                from app.analysis.inline_visuals import note_evidence_passages
-                from app.analysis.visual_material import note_metadata_passages
-                visible = set(note_metadata_passages(result))
-                for c in result["chapters"]:
-                    visible.update(note_evidence_passages(c["markdown"]))
-                assert 1 <= len(payload["note_excerpts"]) <= 3
-                assert all(excerpt in visible for excerpt in payload["note_excerpts"])
-                keys.add("note_excerpts")
-            if "unsupported_relations" in payload:
-                assert case == "interpretation_rejected"
-                assert payload["unsupported_relations"] == [INTERPRETATION["edges"][1]]
-                keys.add("unsupported_relations")
-            else:
-                keys.add("visual_plan")
-                if isinstance(payload["visual_plan"], dict):
-                    keys.add("note_refs")
-                    assert case == "staged"
-                    assert f'kind:"{payload["visual_plan"]["kind"]}"' in system
-                    other = "bars" if payload["visual_plan"]["kind"] == "flow" else "flow"
-                    assert f'kind:"{other}"' not in system
-                else:
-                    assert payload["visual_plan"] == "discover"
-                    assert "不写图的字段" in system
-            assert set(payload) == keys
+            assert payload["visual_plan"] == "direct"
+            assert set(payload) == {"chapter_id", "finished_markdown", "sources", "placements", "visual_plan"}
+            assert body["max_tokens"] <= 1500
             assert 1 <= len(payload["placements"]) <= 8
             assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
             assert payload["chapter_id"] == chapter["chapter_id"]
