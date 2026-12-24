@@ -128,7 +128,13 @@ kind 选一个最自然的表现：interpretation（跨段的概念关系、分�
 
 _KIND_MARKERS = {"compare": "① kind:", "steps": "② kind:", "flow": "· kind:\"flow\"",
                  "bars": "· kind:\"bars\"", "graph": "· kind:\"graph\"",
-                 "scene": "- kind:\"scene\"", "trajectory": "- kind:\"trajectory\""}
+                 "scene": "- kind:\"scene\"", "trajectory": "- kind:\"trajectory\"", "matrix": "- kind:\"matrix\""}
+
+MATRIX_GUIDANCE = '''- kind:"matrix", input:"原文数组或表名", rows:正整数, columns:正整数, operations:[{label,mode,evidence},...]。用于二维矩形阵列形状不变与沿一轴汇总的空间对照，不填任何单元格数值。rows/columns 必须是同一 input 原文明确写出的行列数（如尺寸表达式或几行几列），不能猜。每个 operation.label 是同一 input 的简短原文操作，逐项 evidence 必须包含 input 和 label 并明确操作；mode:"preserve" 表示逐元素或形状不变（证据须明确）；"collapse_rows" 表示跨行汇总、每列一个结果（轴0）；"collapse_columns" 表示跨列汇总、每行一个结果（轴1）。每图1–2个不同 mode，至少一个降维，不适用于排序、切片、有 keepdims 的操作。图级 evidence 用同一来源包含维数及每项原文，可用 note_ref 多个编号，不拼接引文。'''
+
+DISCOVERY_GUIDANCE += "\n当问题涉及一个有明确行列数的矩形阵列，逐元素保持形状 vs 沿一轴汇总、或比较横向/纵向汇总时，优先 kind:matrix；用格子与对齐的汇总条回答，不用文字节点复述维度。仅在实际有矩形空间关系时选择。"
+VISUAL_GUIDANCE += "\n" + MATRIX_GUIDANCE
+INTERPRETATION_REVIEW_GUIDANCE += "\nmatrix 的输入矩形、操作及对应输出形状分别有 checks[].id，reviews 必须逐一核实原文明确提供同一个输入的有序行列数、每项操作的维度语义与作用域，不能仅依据名称。图实际画出输入和输出的矩形格子，逐元素保持格子，跨列汇总的每个结果与输入同一行对齐，跨行汇总的每个结果与输入同一列对齐；较大的维数以首尾格子和省略号标记，未填数值。若这种几何对应关系减少读者自己想象或计算的工作，可以判 diagram_clearer；它不是两句文字节点。"
 
 
 # Generation-only shapes. The persisted schemas and semantic checks remain the
@@ -143,6 +149,7 @@ _SHAPE_FIELDS = {
     "interpretation": {"nodes": None, "edges": {"source", "target", "label"} | _ORIGIN_KEYS},
     "scene": {"entities": None, "frames": {"label", "evidence", "states"}},
     "trajectory": {"mode": None, "axis": None, "points": {"phase", "label", "move", "status", "evidence"}},
+    "matrix": {"input": None, "rows": None, "columns": None, "operations": {"label", "mode", "evidence"}},
 }
 
 
@@ -198,7 +205,7 @@ def _shape_feedback(item, location):
             reasons.append(path + " 缺少字段: " + ", ".join(sorted(missing)) + "。")
 
     check(item, _allowed_fields(kind), location, {"kind", "question"} | set(_SHAPE_FIELDS[kind]))
-    if kind in {"compare", "flow", "bars", "steps", "trajectory"} and not any(k in item for k in ("evidence", "source_ref", "note_ref")):
+    if kind in {"compare", "flow", "bars", "steps", "trajectory", "matrix"} and not any(k in item for k in ("evidence", "source_ref", "note_ref")):
         reasons.append(location + " 缺少图级证据：evidence、source_ref 或 note_ref 三选一；不要将总证据放在 cases 或 points 中。")
     for field, keys in _SHAPE_FIELDS[kind].items():
         rows = item.get(field)
@@ -642,6 +649,8 @@ def _compact_display(figure):
         labels = [value for case in figure["cases"] for value in case.values()]
     elif kind == "trajectory":
         labels = [figure["axis"], *(p[key] for p in figure["points"] for key in ("phase", "label"))]
+    elif kind == "matrix":
+        labels = [figure["input"], *(op["label"] for op in figure["operations"])]
     elif kind == "flow":
         labels = figure["stages"]
     elif kind == "steps":
@@ -703,7 +712,7 @@ def _candidate_feedback(raw, markdown, sources, note_passages=None):
         quote = row.get("evidence")
         if not isinstance(quote, list):
             return
-        if row.get("kind") == "trajectory" and row.get("evidence_source") != "note" and "source_ref" not in row:
+        if row.get("kind") in {"trajectory", "matrix"} and row.get("evidence_source") != "note" and "source_ref" not in row:
             if not exact_note_evidence(quote, sources) and not exact_note_evidence(quote, passages):
                 reasons.append(location + " 轨迹证据须逐段原样引用同一来源类型，不可拼接原句。")
             return
@@ -891,6 +900,28 @@ async def _review_reading_value(figures, job, model, rejected=None):
             if not card["context_refs"]:
                 continue
             card["points"] = [{**p, "id": f"{fid}P{n+1}"} for n,p in enumerate(figure["points"])]
+        elif kind == "matrix":
+            rows, columns = figure["rows"], figure["columns"]
+            origin = figure.get("evidence_source", "material")
+            quotes = evidence_segments(figure["evidence"])
+            pool = job.note_passages if origin == "note" else job.sources
+            refs = []
+            for passage in pool:
+                for q in quotes:
+                    for match in re.finditer(re.escape(q), passage):
+                        context = passage[max(0, match.start()-140):min(len(passage), match.end()+140)]
+                        ref = contexts_by_id.setdefault(context, f"C{len(contexts_by_id)+1}")
+                        if ref not in refs:
+                            refs.append(ref)
+            if not refs:
+                continue
+            card.update(input=figure["input"], rows=rows, columns=columns,
+                        evidence_source=origin, context_refs=refs)
+            card["checks"] = [{"id": f"{fid}M0", "input": figure["input"],
+                               "shape": [rows, columns], "evidence": quotes}]
+            for n, op in enumerate(figure["operations"], 1):
+                out = {"preserve": [rows, columns], "collapse_rows": [columns], "collapse_columns": [rows]}[op["mode"]]
+                card["checks"].append({**op, "id": f"{fid}M{n}", "output_shape": out})
         else:
             card["nodes"] = figure["nodes"]
             card["edges"] = []
@@ -928,7 +959,7 @@ async def _review_reading_value(figures, job, model, rejected=None):
     payload = {"chapter_id": job.chapter["chapter_id"], "reader_prose": job.markdown,
                "figures": list(candidates.values()), "contexts": {k: v for v, k in contexts_by_id.items()}}
     def required_checks(card):
-        return [row for key in ("edges", "points") for row in card.get(key, ()) if "id" in row]
+        return [row for key in ("edges", "points", "checks") for row in card.get(key, ()) if "id" in row]
     check_ids = {r["id"] for card in candidates.values() for r in required_checks(card)}
     def validate(value):
         value = VisualReviews.model_validate(value).model_dump()

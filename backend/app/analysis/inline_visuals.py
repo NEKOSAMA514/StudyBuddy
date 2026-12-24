@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapte
 
 from .markdown import heading_parser, text_parser
 from .scene_visuals import grounded_scene, usable_scene
+from .matrix_visuals import matrix_grounded
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Index = Annotated[int, Field(ge=0, le=3, strict=True)]
@@ -129,10 +130,27 @@ class _Trajectory(_Figure):
     points: list[_TrajectoryPoint] = Field(min_length=2, max_length=6)
 
 
-_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation | _Trajectory, Field(discriminator="kind")])
+class _MatrixOperation(_Data):
+    mode: Literal["preserve", "collapse_rows", "collapse_columns"]
+    label: Short
+    evidence: str = Field(min_length=6, max_length=300)
+
+
+class _Matrix(_Figure):
+    kind: Literal["matrix"]
+    input: Short
+    rows: int = Field(ge=2, le=100000)
+    columns: int = Field(ge=2, le=100000)
+    operations: list[_MatrixOperation] = Field(min_length=1, max_length=2)
+
+
+_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph | _Scene | _Interpretation | _Trajectory | _Matrix, Field(discriminator="kind")])
 
 
 def _usable(spec):
+    if isinstance(spec, _Matrix):
+        return (len({op.mode for op in spec.operations}) == len(spec.operations)
+                and any(op.mode != "preserve" for op in spec.operations))
     if isinstance(spec, _Trajectory):
         points = spec.points
         if (points[0].status != "observed" or points[0].move != "start"
@@ -614,6 +632,8 @@ def _grounded_graph(spec, quote, verbatim=_verbatim_evidence):
 
 
 def _grounded_payload(spec, quote):
+    if isinstance(spec, _Matrix):
+        return matrix_grounded(spec, quote)
     if isinstance(spec, _Trajectory):
         # Each point is a literal excerpt of one original passage. Display
         # labels must also be literal; semantic review checks the shared axis,
@@ -685,7 +705,7 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
             continue
         note_source = spec.evidence_source == "note"
         verbatim = _exact_evidence if note_source else _verbatim_evidence
-        if isinstance(spec, _Trajectory):
+        if isinstance(spec, (_Trajectory, _Matrix)):
             # Trajectories may integrate separated excerpts; no punctuation
             # repair or synthesis, for either note or material provenance.
             quote = exact_note_evidence(spec.evidence, note_passages if note_source else sources)
