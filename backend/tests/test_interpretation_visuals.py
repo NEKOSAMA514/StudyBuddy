@@ -6,7 +6,7 @@ import pytest
 
 from app.analysis.inline_visuals import checked_visuals
 from app.analysis.visual_material import visual_jobs
-from app.analysis.visual_pass import _candidate_result, illustrate_note
+from app.analysis.visual_pass import _candidate_feedback, _candidate_result, illustrate_note
 from app.documents.model import DocumentModelClient
 from app.videos.model import ModelClient
 
@@ -41,6 +41,30 @@ def test_fabricated_or_unowned_quote_never_reaches_review():
     raw["edges"][1]["evidence"] = FIRST + " " + SECOND
     assert _candidate_result([raw], BODY, SOURCES) == ([], True)
     assert not checked_visuals([FIGURE], BODY, [FIRST])
+
+
+def test_disconnected_interpretation_reports_clusters_and_nonliteral_edge_before_retry():
+    raw = deepcopy(FIGURE)
+    raw["nodes"].extend(["Plan", "Agreement"])
+    raw["edges"].append({"source": "Plan", "target": "Agreement", "label": "led to",
+                         "source_ref": "R3", "evidence": "The agreement was signed."})
+    source = "The plan was reviewed and the contract was signed."
+    sources = [FIRST, SECOND, source]
+    feedback = _candidate_feedback([raw], BODY, sources)
+    assert "2个互不连通" in feedback
+    assert "第3边 evidence 不是对应 R 的逐字原文" in feedback
+    assert "不添加桥边" in feedback
+    assert "source_ref" in feedback
+    assert _candidate_result([raw], BODY, sources) == ([], True)
+    # Choose one connected question and cite the short full source rather than retyping it.
+    raw["nodes"] = ["Plan", "Agreement"]
+    raw["edges"] = [raw["edges"][-1]]
+    raw["edges"][0].pop("evidence")
+    raw["question"] = "How was the agreement reached?"
+    assert not _candidate_feedback([raw], BODY, sources)
+    figures, invalid = _candidate_result([raw], BODY, sources)
+    assert not invalid and len(figures) == 1
+    assert figures[0]["edges"][0]["evidence"] == source
 
 
 @pytest.mark.parametrize("reply,keep", [

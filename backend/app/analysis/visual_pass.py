@@ -22,6 +22,9 @@ INTERPRETATION_GUIDANCE = '''
 这是解读关系图，适合访谈、叙事、评论等分散论述中的关系，而不要求原文逐字出现节点及谓词。仅在能回答实质阅读问题时选用。2–8 个相连节点、1–12 条不同方向关系；source/target 必须是 nodes 中的名称，label 保留材料条件、否定、可能性和发言者立场。不要把同时出现、先后发生或相关推成因果。每条边各自提供真实连续原文 evidence（6–300 字），可附对应 R 编号 source_ref；可从不同材料段分别取证，禁止拼接、补写原句；不提供图级 evidence。不支持的关系不要画。仍使用 question 及 anchor_ref 或 section 指定图的位置。原文关系清晰时优先 graph。
 '''
 
+INTERPRETATION_GUIDANCE += """
+一张关系图只答一个短问题，先选一个中心，通常用中心和2–4个直接相关节点表示分支、汇合或对照；链条也可以，但所有节点必须通过真实、有证据的边连成一簇。若两组关系并不相连，只选最能回答当前问题的一簇，不擅自添加桥边。图题只问所选关系，不概括整节。每条边优先只填 source_ref:\"R编号\"（对应不超过300字的完整来源），无需同时复写 evidence；超过300字时再填该 R 的连续逐字摘录，包括字幕识别原来的用词和换行，不替换同义词。多边可共用同一 R。"""
+
 SELECTION_GUIDANCE = '''
 先通读正文，找最难一眼看懂的关键关系，再选图种，不要从数字、专名或时间词反推图题。优先考虑多个相互独立的因素共同作用于一个结果、多个参与者的不同贡献如何汇合、跨段落解释的相互依赖或制约；如果正文已经讲明这些关系而原文分散，且每条边有独立证据，优先 interpretation 展示分支/汇合，而非只复刻最容易提取的清单。只有材料明确同一对象、统一口径和相应阶段时才能将不同观测写成连续变化或因果流程；不同对象、地区、群体或度量口径不能因为数字或先后词而串成同一时间轴。无复杂关系或直读已清楚时正常省图。
 '''
@@ -443,6 +446,56 @@ def _dropped_literal_qualifier(figure):
     return False
 
 
+def _candidate_feedback(raw, markdown, sources):
+    """Explain mechanically verifiable failures without echoing source/model text."""
+    if not isinstance(raw, list):
+        return "visuals 必须是数组。"
+    reasons = []
+    refs = {f"R{i+1}": text for i, text in enumerate(sources)}
+    for i, item in enumerate(raw[:2], 1):
+        if not isinstance(item, dict):
+            continue
+        if item.get("kind") not in {"graph", "interpretation"}:
+            continue
+        nodes, edges = item.get("nodes"), item.get("edges")
+        if not (isinstance(nodes, list) and 2 <= len(nodes) <= 8 and all(isinstance(n, str) for n in nodes)
+                and isinstance(edges, list) and 1 <= len(edges) <= 12):
+            continue
+        connections = [(edge.get("source"), edge.get("target")) for edge in edges
+                       if isinstance(edge, dict) and isinstance(edge.get("source"), str)
+                       and isinstance(edge.get("target"), str)]
+        if len(connections) == len(edges) and all(s in nodes and t in nodes for s, t in connections):
+            unvisited = set(nodes)
+            groups = 0
+            while unvisited:
+                reached = {next(iter(unvisited))}
+                while True:
+                    expanded = reached | {t for s, t in connections if s in reached} | {s for s, t in connections if t in reached}
+                    if expanded == reached:
+                        break
+                    reached = expanded
+                unvisited -= reached
+                groups += 1
+            if groups > 1:
+                reasons.append(f"第{i}图有{groups}个互不连通的节点簇；只选有证据的一簇，按它缩小图题，不添加桥边。")
+        if item["kind"] != "interpretation":
+            continue
+        for j, edge in enumerate(edges, 1):
+            if not isinstance(edge, dict):
+                continue
+            ref, quote = edge.get("source_ref"), edge.get("evidence")
+            if "source_ref" in edge and (not isinstance(ref, str) or ref not in refs):
+                reasons.append(f"第{i}图第{j}边的 source_ref 不在候选 R 编号中。")
+            elif isinstance(ref, str) and ref in refs:
+                if "evidence" in edge and (not isinstance(quote, str) or quote not in refs[ref]):
+                    reasons.append(f"第{i}图第{j}边 evidence 不是对应 R 的逐字原文；短来源只填 source_ref。")
+                elif "evidence" not in edge and not 6 <= len(refs[ref]) <= 300:
+                    reasons.append(f"第{i}图第{j}边来源长度超限；另选短 R 或按该 R 逐字摘录6–300字。")
+            elif not isinstance(quote, str) or not any(quote in text for text in sources):
+                reasons.append(f"第{i}图第{j}边 evidence 未在任何候选原文逐字出现；优先使用短 source_ref。")
+    return " ".join(reasons[:8])
+
+
 def _candidate_result(raw, markdown, sources):
     # Distinguish structurally invalid responses (eligible for model correction)
     # from valid but low-value responses (normal omission; don't waste a retry).
@@ -630,7 +683,8 @@ async def illustrate_note(note, records, kind, model, timings):
                     raw = value["visuals"]
                     accepted, invalid = _candidate_result(raw, payload["finished_markdown"], payload["sources"])
                     if invalid and not accepted:
-                        raise ValueError(CORRECTION_GUIDANCE)
+                        raise ValueError(_candidate_feedback(raw, payload["finished_markdown"], payload["sources"])
+                                         + " " + CORRECTION_GUIDANCE)
                     return {"visuals": accepted}
                 try:
                     result = await asyncio.wait_for(model.generate("visuals", payload, validate), timeout=120)
