@@ -99,6 +99,10 @@ def test_concise_prompt_handles_short_tail_as_part_of_notes(model_type, continua
     assert "只写 primary 的新增内容" in prompt and "不重建整篇结构" in prompt
     assert "不把当前片段未提及的内容说成整份材料没有" in prompt
     assert "不另写点评" in prompt
+    assert all(rule in prompt for rule in ("结论和理由", "条件、理由或关键一步紧跟结论", "短标签或关键词",
+        "不另加定位链接", "保留速查用途", "只示范排法，不是事实来源", "块公式的 $$ 各自独占一行"))
+    assert "不是事实来源或固定模板" in prompt
+    assert all(old not in prompt for old in ("二叉链表", "空指针", "左右子树", "每块先写判断"))
     assert "约 2000 字" not in prompt and "必要完整代码" not in prompt
     if model_type is ModelClient:
         assert "精读摘要" in prompt and "结论和理由" in prompt
