@@ -1,6 +1,6 @@
 import type { Element, Root } from "hast";
 import type { InlineVisualSpec } from "./InlineVisual";
-import { positionReplacementSource } from "./RelativePosition";
+import { positionReplacementSource, positionComparisonSource } from "./RelativePosition";
 
 // 为每份 Markdown 的标题和脚注添加独立作用域，避免锚点相互冲突。
 export function markdownAnchors(prefix: string, numberedHeadings = false, headingOffset = 0) {
@@ -60,9 +60,11 @@ export function inlineVisualAnchors(markdown: string, visuals: InlineVisualSpec[
   const anchors = visuals.map((visual, index) => {
     const {anchor}=visual;
     const start = anchor ? markdown.indexOf(anchor) : -1;
-    const replacement=visual.kind==="position" && visual.presentation!==undefined;
-    if (replacement && !positionReplacementSource(visual)) return null;
-    return start >= 0 && markdown.lastIndexOf(anchor) === start ? { start, end: start + anchor.length, index, replacement } : null;
+    const proposed=visual.kind==="position" && visual.presentation!==undefined;
+    const replacement=proposed && visual.kind==="position" && visual.presentation?.mode==="replace";
+    const comparison=proposed && visual.kind==="position" && visual.presentation?.mode==="compare";
+    if (proposed && visual.kind==="position" && !(replacement ? positionReplacementSource(visual) : comparison ? positionComparisonSource(visual) : false)) return null;
+    return start >= 0 && markdown.lastIndexOf(anchor) === start ? { start, end: start + anchor.length, index, replacement, comparison } : null;
   });
   return () => (tree: Root) => {
     tree.children = tree.children.flatMap(child => {
@@ -71,7 +73,7 @@ export function inlineVisualAnchors(markdown: string, visuals: InlineVisualSpec[
       const figures: Element[] = [];
       const matches=anchors.filter(a=>a && start?.offset!=null && end?.offset!=null && start.offset<=a.start && a.end<=end.offset);
       const replacements=matches.filter(a=>a?.replacement);
-      for (const a of matches) if (a && !a.replacement)
+      for (const a of matches) if (a && !a.replacement && (!a.comparison || child.tagName==="p" && child.children.some(n=>n.type==="text" && n.position?.start.offset!=null && n.position?.end.offset!=null && n.position.start.offset<=a.start && a.end<=n.position.end.offset && markdown.slice(n.position.start.offset,n.position.end.offset)===n.value)))
         figures.push({ type:"element", tagName:"figure", properties:{dataInlineVisual:a.index},children:[] });
       // Only replace a unique, complete plain-text range in a top-level p.
       // If the browser parser cannot prove the range exactly, show the original

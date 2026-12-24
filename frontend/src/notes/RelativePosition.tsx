@@ -2,7 +2,7 @@ import type { Evidence } from "./VisualEvidence";
 import "../styles/relative-position.css";
 
 type Item = {label:string; position:"above"|"below"|"left"|"right"|"nearer"|"farther"|"near"|"away"; shape:"horizontal"|"vertical"|"cluster"|"unspecified"; evidence:string};
-export type PositionSpec = {kind:"position"; question:string; anchor:string; reference:string; observer?:string; items:Item[]; evidence?:Evidence; evidence_source?:"note"|"material"; presentation?:{mode:"replace"; source:string}};
+export type PositionSpec = {kind:"position"; question:string; anchor:string; reference:string; observer?:string; items:Item[]; evidence?:Evidence; evidence_source?:"note"|"material"; presentation?:{mode:"replace"|"compare"; source:string}};
 
 export function isPositionSpec(value:PositionSpec):boolean {
   return typeof value.reference === "string" && !!value.reference.trim() && Array.isArray(value.items) && value.items.length >= 2 && value.items.length <= 4 &&
@@ -27,6 +27,22 @@ export function positionReplacementSource(value:PositionSpec):string|null {
   if (!value.items.every((i,n)=>literal(i.label)&&directions[i.position]&&shapes[i.shape]&&new RegExp(`^${i.label}${directions[i.position]}[，,](?:并且|并|且)${shapes[i.shape]}${n===1?"。":"[；。]"}$`).test(i.evidence))) return null;
   if (source!==value.items.map(i=>i.evidence).join("")) return null;
   return source;
+}
+
+/** A conditional comparison can use ordinal marks only if its exact, ordered
+ * cases remain visible next to the drawing. No general entity renaming. */
+export function positionComparisonSource(value:PositionSpec):string|null {
+  const p=value.presentation;
+  if (!p || p.mode!=="compare" || typeof p.source!=="string" || p.source!==value.anchor || value.evidence_source!=="note" || value.observer || !isPositionSpec(value) || value.items.length!==2 || !/^[\u4e00-\u9fffA-Za-z0-9_]{1,40}$/.test(value.reference)) return null;
+  if (!value.items.every(i=>i.shape==="cluster"&&["near","away"].includes(i.position))) return null;
+  const reference=value.reference;
+  for (const [n,item] of value.items.entries()) {
+    const match=item.evidence.match(/^(?:若|如果|当)([^；。！？\n]+?)[，,](?:则|说明|表明|意味着)([^；。！？\n]+)([；。])$/);
+    if (!match || match[2]!==item.label || (n===1&&match[3]!=="。") || !/密集|集中|彼此接近/.test(match[1])) return null;
+    const direction=item.position==="near" ? `(?:靠近|接近|集中在)${reference}(?:附近)?|${reference}(?:附近|周围)` : `(?:偏离|远离)${reference}`;
+    if (!new RegExp(direction).test(match[1])) return null;
+  }
+  return p.source===value.items.map(i=>i.evidence).join("") ? p.source : null;
 }
 
 const labels = {above:"在上方",below:"在下方",left:"在左侧",right:"在右侧",nearer:"更靠近",farther:"更远离",near:"接近",away:"偏离"};
@@ -62,11 +78,12 @@ function Drawing({item,reference,observer}:{item:Item;reference:string;observer?
 }
 
 export function RelativePosition({visual}:{visual:PositionSpec}) {
+  const numbered=!!positionComparisonSource(visual);
   return <div className="relative-position">
     <div className="position-reference-key"><span className="position-key-dot" aria-hidden="true"/><strong>{visual.reference}</strong>{visual.observer && <span>近侧 → {visual.observer}</span>}</div>
-    <div className="position-panels">{visual.items.map(item=> <div className="position-panel" key={item.label}>
-      <strong>{item.label}</strong>
-      <Drawing item={item} reference={visual.reference} observer={visual.observer}/>
+    <div className="position-panels">{visual.items.map((item,index)=> <div className="position-panel" key={item.label}>
+      <strong>{numbered ? (index===0 ? "第一种" : "第二种") : item.label}</strong>
+      <Drawing item={numbered ? {...item,label:index===0 ? "第一种" : "第二种"} : item} reference={visual.reference} observer={visual.observer}/>
     </div>)}</div>
     <div className="position-footnote">{visual.items.some(i=>i.shape==="cluster") ? "范围示意，非实测点" : "非比例、非共同投影"}</div>
   </div>;

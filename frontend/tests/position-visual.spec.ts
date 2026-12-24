@@ -97,4 +97,27 @@ test("relative location and cluster regions are independently drawn without fict
   replay={...replay,anchor:source+suffix,presentation:{mode:'replace',source:source+suffix}};
   await page.reload(); await expect(f).toHaveCount(0);
   await expect(context).toContainText(source+suffix);
+
+  // For adjacent conditional cases, the drawing illustrates geometry only.
+  // The original ordered result labels remain in the surrounding prose.
+  const cases:PositionSpec['items']=[
+    {label:'稳定性好而准确性不一定好',position:'away',shape:'cluster',evidence:'若甲群很密集但整体偏离中心，说明稳定性好而准确性不一定好；'},
+    {label:'准确性高，同时稳定性也高',position:'near',shape:'cluster',evidence:'若乙群集中在中心附近，则准确性高，同时稳定性也高。'}];
+  const comparison=cases.map(i=>i.evidence).join('');
+  replay={...base,reference:'中心',observer:undefined,evidence_source:'note',question:'两种集中范围相对中心有何不同？',anchor:comparison,items:cases,evidence:cases.map(i=>i.evidence),presentation:{mode:'compare',source:comparison}};
+  replayMarkdown='用两个范围作对照：'+comparison+'其他说明仍然可见。';
+  await page.reload();
+  await expect(f).toHaveCount(1);
+  await expect(f.locator('.position-panel strong')).toHaveText(['第一种','第二种']);
+  expect(await f.innerText()).not.toContain(cases[0].label);
+  expect(await f.innerText()).not.toContain(cases[1].label);
+  expect(await context.innerText()).toContain(comparison);
+  await expect(context).toContainText('其他说明仍然可见。');
+  await expect(context.locator('.inline-visual-alternate')).toHaveCount(0);
+  await context.screenshot({path:test.info().outputPath('comparison-mobile-context.png'),animations:'disabled'});
+  await page.setViewportSize({width:1280,height:871});
+  await context.screenshot({path:test.info().outputPath('comparison-desktop-context.png'),animations:'disabled'});
+  replay={...replay,items:[...cases].reverse()};
+  await page.reload(); await expect(f).toHaveCount(0);
+  expect(await context.innerText()).toContain(comparison);
 });
