@@ -18,7 +18,7 @@ from .visual_affordance import choose_affordance
 from .schemas import EditorialDecision, VisualReview, VisualReviews
 from .visual_rendering import reader_rendering
 from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks, review_mark_refs, review_prose_refs
-from .position_presentation import replacement_source
+from .position_presentation import position_note_candidate, replacement_source
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
 
 log = logging.getLogger("studybuddy")
@@ -1223,6 +1223,14 @@ async def illustrate_note(note, records, kind, model, timings):
                             # definition with an actual transformation. Prefer a
                             # verified same-input pair if the visible note has one.
                             draft = matrix_note_candidate(payload["finished_markdown"], job.note_passages)
+                            local = _checked_candidates([draft], payload["finished_markdown"], payload["sources"]) if draft else []
+                            if local:
+                                figure = local[0]
+                                if not any(f["anchor"] == figure["anchor"] or _figure_key(f) == _figure_key(figure) for f in candidates):
+                                    candidates.append(figure)
+                                continue
+                        if plan["kind"] == "position":
+                            draft = position_note_candidate(plan, payload["finished_markdown"], _placements(payload["finished_markdown"]))
                             local = _checked_candidates([draft], payload["finished_markdown"], payload["sources"]) if draft else []
                             if local:
                                 figure = local[0]

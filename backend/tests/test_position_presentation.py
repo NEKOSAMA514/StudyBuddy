@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from app.analysis.inline_visuals import checked_visuals
-from app.analysis.position_presentation import replacement_source
+from app.analysis.position_presentation import position_note_candidate, replacement_source
 from app.analysis.visual_material import VisualJob
 from app.analysis.visual_pass import _candidate_result, _review_reading_value
 from .test_visual_editorial_gate import Reviewer
@@ -113,3 +113,50 @@ def test_equal_or_inferior_diagram_without_all_independent_approval_is_omitted(o
 def test_fact_failure_blocks_replacement_and_useful_append_remains_distinct():
     assert review(PositionEditor(supported=False)) == []
     assert review(PositionEditor({"prose_actions":["read","simulate"]})) == [FIGURE]
+
+
+PLAN = {"kind":"position", "question":"甲像和乙像的位置及形状有何不同？", "anchor":PREFIX}
+
+
+def test_local_position_compiler_reproduces_a_unique_existing_spatial_opportunity():
+    candidate = position_note_candidate(PLAN, BODY, {})
+    assert candidate["anchor"] == SOURCE and candidate["reference"] == "基准点" and candidate["observer"] == "观察者"
+    assert candidate["items"] == FIGURE["items"]
+    assert checked_visuals([candidate], BODY, []) == [candidate]
+    assert replacement_source(candidate, BODY) == SOURCE
+
+
+@pytest.mark.parametrize("plan,body", [
+    ({**PLAN,"kind":"interpretation"}, BODY),
+    ({**PLAN,"question":"甲像位置为何这样？"}, BODY),
+    ({**PLAN,"question":"甲像和乙像怎样推导？"}, BODY),
+    ({**PLAN,"anchor":"不存在的位置"}, BODY),
+    (PLAN, BODY + "\n\n丙像在另一参照的左侧，并横向拉长；丁像在另一参照的右侧，并竖向拉长。"),
+    (PLAN, PREFIX+"\n\n# 另一节\n\n"+SOURCE+SUFFIX),
+    (PLAN, BODY.replace(FIRST, FIRST.replace("甲像", "通常甲像"))),
+    (PLAN, BODY.replace(FIRST, FIRST.replace("横向拉长", "横向拉长且变暗"))),
+    (PLAN, PREFIX + "甲像在甲参照上方，并横向拉长；乙像在乙参照下方，并竖向拉长。"),
+])
+def test_nonmatching_or_ambiguous_position_plans_do_not_create_candidates(plan, body):
+    assert position_note_candidate(plan, body, {}) is None
+
+
+def test_model_discovery_then_local_position_still_requires_independent_review():
+    from types import SimpleNamespace
+    from app.analysis.visual_pass import illustrate_note
+    class Model(PositionEditor):
+        settings = SimpleNamespace(llm_input_text_limit=20000, llm_section_concurrency=1)
+        def check_stop(self): pass
+        async def generate(self, operation, payload, validate):
+            self.calls.append(operation)
+            if operation == "visuals":
+                assert payload["visual_plan"] == "discover"
+                return validate({"visuals":[PLAN]})
+            return await super().generate(operation, payload, validate)
+    note = {"complete":True, "chapters":[{"chapter_id":"C1", "markdown":BODY}]}
+    for supported in (True, False):
+        model = Model(supported=supported)
+        result = asyncio.run(illustrate_note(note, [], "document", model, {}))
+        assert model.calls == ["visuals", "visuals_verify"]  # no second copy request
+        assert result["chapters"][0]["markdown"] == BODY
+        assert bool(result["chapters"][0].get("visuals")) == supported
