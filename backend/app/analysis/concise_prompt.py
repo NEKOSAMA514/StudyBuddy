@@ -1,7 +1,6 @@
 import json
 from .content_types import CONTENT_TYPES
 from .schemas import ConciseNote
-from .inline_visuals import VISUAL_GUIDANCE
 
 # 简洁正文共用组织和取材规则；两种材料的来源链接仍由各自的提示词规定。
 CONCISE_WRITING_RULES = """用 ## 划分实际主题，不把一句话拆成一节。讲解或比较时先确定读者要解决的问题；材料给出判断时，把决定它的条件、理由或关键一步紧跟结论。同节换问题就空一行，用点明用途的短标签或关键词起头，不另加定位链接。连续叙事和因果推理用自然段，不拆散铺垫与结论。
@@ -21,14 +20,11 @@ CONCISE_INSTRUCTION = """你是文档精读摘要编辑。按原文顺序直接�
 # 按具体领域拼装简洁笔记请求，共用事实约束但保留来源表示差异。
 def concise_messages(payload, summary_prompt, source_rules="", *, instruction=CONCISE_INSTRUCTION):
     schema = ConciseNote.model_json_schema()
-    # Ask for an explicit decision while accepting old providers' missing/invalid decoration at runtime.
-    schema["properties"]["visuals"] = {"type": "array", "maxItems": 2, "items": {"type": "object"},
-                                      "description": "相同起点的不同去向或逐步变化的指向：按正文小节配图。两者都不适用时给空数组。"}
-    schema["required"].append("visuals")
+    schema["properties"].pop("visuals", None)
     selected = payload.get("content_type")
     if selected:
         schema["properties"]["content_type"]["enum"] = [selected.split("：", 1)[0]]
-    prompt = instruction + "\n" + VISUAL_GUIDANCE + "\n逐节检查是否有符合条件的去向对照或指向变化；在最外层 JSON 字段 visuals 给出图数组或 []，与 markdown 并列。"
+    prompt = instruction
     if source_rules:
         prompt += "\n" + source_rules
     if not selected:

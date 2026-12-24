@@ -37,6 +37,7 @@ function documentProgress(task: DocumentTask | null) {
       { key: "summarizing", title: "生成章节正文", description: "按章整理讲解，关联文档来源" },
       { key: "finalizing", title: "整理与校验", description: "整理整体概览，校验并保存笔记" },
     ]),
+    ...(task.progress.stage_labels.visuals ? [{ key: "visuals", title: "生成正文图解", description: "根据已生成的正文与材料，为适合的段落补充图解" }] : []),
   ];
   const stage = task.stage.split(":")[0];
   const writing = segmented && ["planning", "summarizing"].includes(stage);

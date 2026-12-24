@@ -203,7 +203,7 @@
   outline: 2px solid var(--focus, var(--primary, #365f50));
   outline-offset: 2px;
 }
-.inline-visual-evidence div {
+.inline-visual-evidence > div {
   white-space: pre-wrap;
   margin-top: 6px;
 }
@@ -265,3 +265,229 @@
   color: var(--reading-link, var(--primary, #365f50));
   font-size: .88em;
 }
+
+/* Static, ordered stages. The same reading order is retained when stacked. */
+.inline-visual .inline-visual-flow {
+  list-style: none;
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  padding: 18px 16px;
+  margin: 0;
+}
+.inline-visual .inline-visual-flow-stage {
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px;
+  text-align: center;
+  font-weight: 600;
+  border: 1px solid var(--control-border, var(--border-strong, #485b4f));
+  border-radius: 8px;
+  background: var(--reading-wash, var(--surface-muted, #edefe8));
+}
+.inline-visual-flow-number {
+  font-size: .8em;
+  color: var(--reading-link, var(--primary, #365f50));
+  font-variant-numeric: tabular-nums;
+}
+.inline-visual-flow-arrow {
+  position: absolute;
+  left: calc(100% + 3px);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--reading-muted, var(--text-secondary, #53665d));
+  font-size: 1.15em;
+  line-height: 1;
+}
+.inline-visual-bars {
+  padding: 16px;
+  min-width: 0;
+}
+.inline-visual .inline-visual-bar-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 15px;
+}
+.inline-visual .inline-visual-bar-row {
+  min-width: 0;
+  padding: 0;
+}
+.inline-visual-bar-label {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding-bottom: 5px;
+}
+.inline-visual-bar-label strong {
+  color: var(--reading-title, var(--text, #242c2a));
+  font-variant-numeric: tabular-nums;
+}
+.inline-visual-bar-track {
+  position: relative;
+  height: 12px;
+  background: var(--surface-muted, #edefe8);
+  outline: 1px solid var(--reading-line, var(--border, #dce0d6));
+}
+.inline-visual-bar-fill {
+  position: absolute;
+  height: 100%;
+  background: var(--reading-link, var(--primary, #365f50));
+  print-color-adjust: exact;
+}
+.inline-visual-bar-scale {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  color: var(--reading-muted, var(--text-secondary, #53665d));
+  font-size: .85em;
+  font-variant-numeric: tabular-nums;
+  padding-top: 6px;
+}
+.inline-visual-bar-fill.is-negative {
+  /* Direction and actual signed values remain readable without relying on color. */
+  background: repeating-linear-gradient(135deg, var(--reading-link, var(--primary, #365f50)) 0 6px, var(--reading-muted, var(--text-secondary, #53665d)) 6px 9px);
+}
+.inline-visual-bar-zero {
+  position: absolute;
+  inset-block: -2px;
+  border-left: 1px solid var(--reading-title, var(--text, #242c2a));
+}
+.inline-visual-bar-zero-label {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.inline-visual-bar-scale.has-offset-zero {
+  padding-bottom: 1.5em;
+}
+.inline-visual-bar-scale.has-offset-zero .inline-visual-bar-zero-label {
+  bottom: 0;
+}
+@container inline-visual (max-width: 660px) {
+  .inline-visual .inline-visual-flow {
+    flex-direction: column;
+    gap: 20px;
+    padding: 14px;
+  }
+  .inline-visual .inline-visual-flow-stage {
+    flex: 0 0 auto;
+    flex-direction: row;
+    text-align: start;
+    justify-content: flex-start;
+  }
+  .inline-visual-flow-arrow {
+    top: calc(100% + 3px);
+    left: 50%;
+    transform: translateX(-50%) rotate(90deg);
+  }
+}
+
+@media (forced-colors: active) {
+  .inline-visual-bar-fill, .inline-visual-bar-fill.is-negative {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+}
+
+.inline-visual-graph-drawing {
+  display: flex;
+  justify-content: safe center;
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+  padding: 12px 0;
+}
+.inline-visual-graph-hint {
+  padding: 8px 16px 0;
+  color: var(--reading-muted, var(--text-secondary, #53665d));
+  font-size: .82em;
+  text-align: end;
+}
+.inline-visual-graph-drawing:focus-visible {
+  outline: 2px solid var(--focus, var(--primary, #365f50));
+  outline-offset: -2px;
+}
+.inline-visual-graph-drawing svg {
+  flex: none;
+  max-width: none;
+  display: block;
+}
+.inline-visual-graph-node rect {
+  fill: var(--reading-wash, var(--surface-muted, #edefe8));
+}
+.inline-visual-graph-key rect {
+  fill: var(--surface, #fffef9);
+  stroke: var(--reading-link, var(--primary, #365f50));
+  stroke-width: 1.5;
+}
+.inline-visual-graph-key text {
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  fill: var(--reading-link, var(--primary, #365f50));
+}
+.inline-visual .inline-visual-graph-relations {
+  list-style: none;
+  margin: 0;
+  padding: 10px 16px 16px;
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--reading-line, var(--border, #dce0d6));
+}
+.inline-visual .inline-visual-graph-relations li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  margin: 0;
+  padding: 0;
+}
+.inline-visual-graph-number {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border: 1px solid var(--reading-link, var(--primary, #365f50));
+  border-radius: 50%;
+  font-size: .85em;
+  font-weight: 650;
+  color: var(--reading-link, var(--primary, #365f50));
+}
+.inline-visual-graph-label {
+  color: var(--reading-link, var(--primary, #365f50));
+}
+.inline-visual-graph-relation details {
+  color: var(--reading-muted, var(--text-secondary, #53665d));
+  font-size: .85em;
+}
+.inline-visual-graph-relation summary {
+  cursor: pointer;
+}
+.inline-visual-graph-disclosure {
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+.inline-visual-graph-disclosure > summary {
+  padding: 9px 14px;
+  color: var(--reading-muted, var(--text-secondary, #46534b));
+  font-size: .9em;
+}
+.inline-visual-graph-disclosure > .inline-visual-graph-source {
+  border-top: 1px solid var(--reading-line, var(--border, #dce0d6));
+  padding: 10px 16px 16px;
+  margin: 0;
+  color: var(--reading-muted, var(--text-secondary, #46534b));
+  font-size: .9em;
+}
+.inline-visual-graph-source > div { margin-top: 6px; white-space: pre-wrap; }

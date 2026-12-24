@@ -27,13 +27,27 @@ from .fakes import FakeRecognizer
 def concise_calls(monkeypatch):
     class Calls(list):
         hook = None
+
+        @property
+        def bodies(self):
+            return [(body, payload) for body, payload in self if "primary" in payload]
+
+        @property
+        def visuals(self):
+            return [(body, payload) for body, payload in self if "finished_markdown" in payload]
+
+        @property
+        def arrangements(self):
+            return [(body, payload) for body, payload in self if "sections" in payload]
     calls = Calls()
     async def respond(request):
         body = json.loads(request.content)
         payload = next(json.loads(m["content"]) for m in body["messages"] if m["role"] == "user" and m["content"].startswith("{"))
         calls.append((body, payload))
         value = {"content_type": payload.get("content_type", "课程或教材"), "title": "主要概念与条件", "markdown": "**核心结论**：保留原文条件。"}
-        if "sections" in payload:
+        if "finished_markdown" in payload:
+            value = {"visuals": []}
+        elif "sections" in payload:
             value = {"title": "全片精读", "groups": [{"title": "归并主题",
                      "sections": [s["id"] for s in reversed(payload["sections"])]}]}
         elif "video_title" in payload:
@@ -220,13 +234,25 @@ def test_concise_video_compact_ids_match_context_and_primary():
 def test_video_concise_stage_includes_material_preparation(client, app, video_file, monkeypatch, planning_fails):
     from types import SimpleNamespace
     from app.videos import concise, pipeline as video_pipeline
+    from app.analysis import visual_pass
     from .fakes import FakeModel
 
     video = upload_video(client, video_file)
     task_id = client.post(f'/api/v1/videos/{video["id"]}/analyses', json={"note_style": "concise"}).json()["task_id"]
-    runner = Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics, FakeRecognizer, FakeModel)
     elapsed = 0
+
+    class TimedModel(FakeModel):
+        async def generate(self, operation, payload, validate):
+            nonlocal elapsed
+            if operation == "visuals":
+                with app.state.sessions() as session:
+                    assert session.get(Task, task_id).stage == "visuals"
+                elapsed += 13
+            return await super().generate(operation, payload, validate)
+
+    runner = Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics, FakeRecognizer, TimedModel)
     monkeypatch.setattr(video_pipeline, "time", SimpleNamespace(monotonic=lambda: elapsed))
+    monkeypatch.setattr(visual_pass, "monotonic", lambda: elapsed)
     persist, plan = runner.persist_evidence, concise.plan
 
     def persist_with_delay(video_id, evidence):
@@ -252,7 +278,10 @@ def test_video_concise_stage_includes_material_preparation(client, app, video_fi
     runner.run(task_id)
     result = client.get(f"/api/v1/tasks/{task_id}").json()
     assert result["status"] == ("failed" if planning_fails else "succeeded"), result
-    assert result["timings"] == {"checking": 0, "transcribing": 7, "ocr": 20, "concise": 50, "total": 77}
+    expected = {"checking": 0, "transcribing": 7, "ocr": 20, "concise": 50, "total": 77}
+    if not planning_fails:
+        expected.update(visuals=13, total=90)
+    assert result["timings"] == expected
 
 
 def test_single_segment_video_measures_the_complete_material_once(monkeypatch):
@@ -372,9 +401,11 @@ def test_document_concise_api_source_export_and_default_override(client, app, co
     app.state.document_pipeline.run(identifier)
     status = client.get(f"/api/v1/document-tasks/{identifier}").json()
     assert status["status"] == "succeeded", status
-    assert status["request_count"] == 1 and status["note_style"] == "concise"
+    assert status["request_count"] == len(concise_calls) == 2 and status["note_style"] == "concise"
+    assert len(concise_calls.bodies) == len(concise_calls.visuals) == 1 and not concise_calls.arrangements
     result = client.get(f"/api/v1/document-analyses/{identifier}").json()
     assert result["note_style"] == "concise" and result["complete"]
+    assert concise_calls.visuals[0][1]["finished_markdown"] == result["chapters"][0]["markdown"]
     ids = result["chapters"][0]["source_ids"]
     assert f"#document-unit-{ids[0]}" in result["chapters"][0]["markdown"]
     preview = client.get(f'/api/v1/documents/{doc["id"]}/content', params={"limit": 100})
@@ -456,8 +487,10 @@ def test_video_concise_api_reads_sources_and_exports_after_queue_settings_change
     status = client.get(f"/api/v1/tasks/{identifier}").json()
     assert status["status"] == "succeeded" and status["note_style"] == "concise", status
     result = client.get(f"/api/v1/analyses/{identifier}").json()
-    assert result["note_style"] == "concise" and result["complete"] and len(concise_calls) == 1, result
-    assert result["model_requests"] == 1
+    assert result["note_style"] == "concise" and result["complete"], result
+    assert result["model_requests"] == len(concise_calls) == 2
+    assert len(concise_calls.bodies) == len(concise_calls.visuals) == 1 and not concise_calls.arrangements
+    assert concise_calls.visuals[0][1]["finished_markdown"] == result["chapters"][0]["markdown"]
     assert "排队后的新偏好" not in json.dumps(concise_calls)
     assert client.get(f'/api/v1/videos/{video["id"]}/evidence?task_id={identifier}').status_code == 200
     for fmt in ["txt", "md"]:

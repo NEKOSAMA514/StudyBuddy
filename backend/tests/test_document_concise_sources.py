@@ -65,14 +65,15 @@ def test_presentation_section_shows_actual_slide_range_in_reading_and_exports(cl
         slide.placeholders[1].text = "循环的条件与执行过程。"
     stream = BytesIO()
     deck.save(stream)
-    concise_calls.hook = lambda payload, value: {**value, "markdown": "## 循环结构 [来源](#source-D2-D6)\n\n本节介绍循环。"}
+    concise_calls.hook = lambda payload, value: value if "finished_markdown" in payload else {
+        **value, "markdown": "## 循环结构 [来源](#source-D2-D6)\n\n本节介绍循环。"}
     client.put("/api/v1/settings/model", json={"token": "fake-slide-range", "stream": False})
     doc = client.post("/api/v1/documents", files={"file": ("来源范围.pptx", stream.getvalue())}).json()
     task = client.post(f'/api/v1/documents/{doc["id"]}/analyses', json={"note_style": "concise"}).json()["task_id"]
     app.state.document_pipeline.run(task)
     result = client.get(f"/api/v1/document-analyses/{task}").json()
     assert "[来源：幻灯片 2–幻灯片 6](#document-unit-D2)" in result["chapters"][0]["markdown"]
-    assert len(concise_calls) == 1
+    assert ["finished_markdown" in payload for _, payload in concise_calls] == [False, True]
     for format in ("md", "txt"):
         text = client.get(f"/api/v1/document-analyses/{task}/notes?format={format}").text
         assert "来源：幻灯片 2–幻灯片 6" in text and "#document-unit-" not in text

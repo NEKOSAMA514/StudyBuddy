@@ -1,4 +1,5 @@
 """Optional, source-grounded teaching figures: data only, independent of note validity."""
+import math
 import re
 from typing import Annotated, Literal
 
@@ -51,13 +52,60 @@ class _Steps(_Figure):
     tracks: list[_Track] = Field(min_length=1, max_length=2)
 
 
-_SPEC = TypeAdapter(Annotated[_Compare | _Steps, Field(discriminator="kind")])
+class _Flow(_Figure):
+    kind: Literal["flow"]
+    stages: list[Short] = Field(min_length=3, max_length=6)
+
+
+class _Bar(_Data):
+    label: Short
+    value: Annotated[float, Field(allow_inf_nan=False, strict=True)]
+
+
+class _Bars(_Figure):
+    kind: Literal["bars"]
+    unit: Short
+    series: list[_Bar] = Field(min_length=2, max_length=6)
+
+
+class _Edge(_Data):
+    source: Short
+    target: Short
+    label: Short
+    evidence: str = Field(min_length=3, max_length=300)
+
+
+class _Graph(_Figure):
+    kind: Literal["graph"]
+    nodes: list[Short] = Field(min_length=2, max_length=8)
+    edges: list[_Edge] = Field(min_length=1, max_length=12)
+
+
+_SPEC = TypeAdapter(Annotated[_Compare | _Steps | _Flow | _Bars | _Graph, Field(discriminator="kind")])
 
 
 def _usable(spec):
     if isinstance(spec, _Compare):
         a, b = spec.cases
         return a.label != b.label and (a.subject, a.target, a.relation) != (b.subject, b.target, b.relation)
+    if isinstance(spec, _Flow):
+        return len(set(spec.stages)) == len(spec.stages)
+    if isinstance(spec, _Bars):
+        return (len({point.label for point in spec.series}) == len(spec.series)
+                and any(point.value != 0 for point in spec.series))
+    if isinstance(spec, _Graph):
+        nodes = set(spec.nodes)
+        edges = {(e.source, e.target) for e in spec.edges}
+        if (len(nodes) != len(spec.nodes) or len(edges) != len(spec.edges)
+                or any(s == t or s not in nodes or t not in nodes for s, t in edges)):
+            return False
+        # Disjoint mini-diagrams need separate questions, not a single graph.
+        seen = {spec.nodes[0]}
+        while True:
+            reached = seen | {t for s, t in edges if s in seen} | {s for s, t in edges if t in seen}
+            if reached == seen:
+                return seen == nodes
+            seen = reached
     n = len(spec.nodes)
     if len(set(spec.nodes)) != n or len(spec.initial) != n or any(i is not None and i >= n for i in spec.initial):
         return False
@@ -154,7 +202,7 @@ def _section_anchor(markdown, heading):
     end = headings[j+1][1] if j+1 < len(headings) else len(tokens)
     # Place after the explanation, not between an introductory colon and its steps.
     for tok in reversed(tokens[start:end]):
-        if tok.type != "paragraph_open" or not tok.map:
+        if tok.type not in {"paragraph_open", "table_open", "fence", "code_block"} or not tok.map:
             continue
         for line in lines[tok.map[0]:tok.map[1]]:
             anchor = line.strip()[:180]
@@ -182,32 +230,282 @@ def _verbatim_evidence(quote, sources):
     return next(iter(found), None)
 
 
+def _literal(text, *, start_boundary=True):
+    """Match an exact label while allowing OCR whitespace and guarding Latin tokens."""
+    pattern = r"\s+".join(re.escape(part) for part in text.split())
+    if start_boundary and text[0].isascii() and text[0].isalnum():
+        pattern = r"(?<![A-Za-z0-9_])" + pattern
+    if text[-1].isascii() and text[-1].isalnum():
+        pattern += r"(?![A-Za-z0-9_])"
+    return pattern
+
+
+# Word order alone is not evidence of a process: require transition language or
+# explicit arrows between successive quoted stages.
+_TRANSITION = re.compile(
+    r"[-=]+>|[→⇒➜⟶]|然后|随后|接着|再(?:进行|执行|到|次)?|之后|接下来|最后|最终|下一步|"
+    r"\b(?:then|next|after(?:wards)?|finally|followed by|proceeds? to)\b",
+    re.IGNORECASE,
+)
+
+
+def _grounded_flow(spec, quote):
+    end = 0
+    for index, stage in enumerate(spec.stages):
+        match = re.search(_literal(stage), quote[end:])
+        if not match:
+            return False
+        start = end + match.start()
+        if index:
+            gap = quote[end:start]
+            if len(re.findall(r"[-=]+>|[→⇒➜⟶]", gap)) > 1:
+                return False  # do not omit an explicit intervening stage
+            if not (_TRANSITION.search(gap)
+                    or re.search(r"(?:^|[\s；;。])\(?%d[.)、：:]" % (index + 1), gap)):
+                return False
+        end += match.end()
+    return True
+
+
+_NUMBER = r"(?P<number>[+\-−＋－]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+\-−＋－]?\d+)?)"
+
+
+def _number_value(number):
+    """Preserve the sign of printed/OCR mathematical minus, including full-width signs."""
+    return float(number.translate(str.maketrans({"−": "-", "－": "-", "＋": "+"})))
+
+
+def _table_bars(spec, quote):
+    """A complete rectangular Markdown table can bind categories by column or row, never proximity."""
+    lines = [line.strip() for line in quote.strip().splitlines()]
+    # A verbatim quote may include the introductory sentence, but never merge separate tables.
+    table = [i for i, line in enumerate(lines) if line.startswith("|") and line.endswith("|")]
+    if len(table) < 3 or table[-1] - table[0] + 1 != len(table):
+        return False
+    lines = lines[table[0]:table[-1]+1]
+    if any("\\|" in line for line in lines):
+        return False
+    rows = [[cell.strip() for cell in line[1:-1].split("|")] for line in lines]
+    header, rule, *data = rows
+    if (len(header) < 2 or any(len(row) != len(header) for row in rows)
+            or not all(re.fullmatch(r":?-{3,}:?", c) for c in rule)):
+        return False
+    def has_unit(cell):
+        # No conversion: accept only an explicitly declared unit, including Metric/unit and Metric (unit).
+        return (cell == spec.unit or cell.endswith("/" + spec.unit)
+                or cell.endswith("(" + spec.unit + ")") or cell.endswith("（" + spec.unit + "）"))
+    def agrees(labels, values):
+        if len(set(labels)) != len(labels):
+            return False
+        columns = dict(zip(labels, values))
+        return all(re.fullmatch(_NUMBER, columns.get(p.label, "")) and
+                   math.isfinite(_number_value(columns[p.label])) and _number_value(columns[p.label]) == p.value
+                   for p in spec.series)
+    candidates = [(header[1:], row[1:]) for row in data if has_unit(row[0])]
+    candidates.extend(([r[0] for r in data], [r[i] for r in data])
+                      for i, h in enumerate(header[1:], 1) if has_unit(h))
+    return len(candidates) == 1 and agrees(*candidates[0])
+
+
+def _grounded_bars(spec, quote):
+    if "|" in quote and "\n" in quote:
+        return _table_bars(spec, quote)
+    # A label and its value must occur together, not merely somewhere in the
+    # quote. Accept explicitly repeated units, or a declared common unit on
+    # unadorned values; a different explicit unit must never be discarded.
+    unit = _literal(spec.unit, start_boundary=False)
+    shared = re.search(r"(?:单位|unit)\s*[:：]\s*" + unit
+                       + r"(?=\s*[,，;；。)）\n]|\s*\.(?!\d)|\s*$)", quote, re.IGNORECASE)
+    for point in spec.series:
+        prefix = _literal(point.label) + r"\s*(?:[:：=]|为|是|达(?:到)?|约|\|)?\s*"
+        suffix = r"(?=\s*[,，;；。)）\n|]|\s*\.(?!\d)|\s*$)"
+        if len(list(re.finditer(prefix + _NUMBER, quote))) != 1:
+            return False  # ambiguous repeated label/value pair
+        explicit = re.compile(prefix + _NUMBER + r"\s*" + unit + suffix)
+        matches = list(explicit.finditer(quote))
+        if shared:
+            bare = re.compile(prefix + _NUMBER + suffix)
+            matches.extend(bare.finditer(quote))
+        if len(matches) != 1:
+            return False
+        try:
+            value = _number_value(matches[0].group("number"))
+        except ValueError:
+            return False
+        if not math.isfinite(value) or value != point.value:
+            return False
+    return True
+
+
+_COORDINATE = r"(?:[,，、/]|\b(?:and|or)\b|以及|或者|或|和|与|及)"
+_EXAMPLE = r"(?:\s*[（(]\s*(?:如|例如|比如|e\.g\.|such as)\s*[^()（）\n]+[）)])?"
+
+
+def _directed_edge(edge, nodes, quote, *, allow_additive=True):
+    """Require a literal source / relation / target clause, including explicit coordinated lists.
+
+    Other labels merely appearing in the same sentence aren't proof of a relation.
+    Coordinated subjects/objects and bracketed examples may intervene, but arbitrary
+    modifiers, omitted steps, opposite direction, or negation cannot be silently skipped.
+    """
+    peers = [n for n in nodes if n not in (edge.source, edge.target)]
+    peer = "(?:" + "|".join(_literal(n) for n in sorted(peers, key=len, reverse=True)) + ")" if peers else None
+    between_subjects = rf"(?:\s*{_COORDINATE}\s*{peer})*" if peer else ""
+    between_objects = rf"(?:{peer}{_EXAMPLE}\s*{_COORDINATE}\s*)*" if peer else ""
+    subject = _literal(edge.source) + between_subjects + r"\s*"
+    predicate = _literal(edge.label) + r"\s*[:：]?\s*" + between_objects + _literal(edge.target)
+    if re.search(subject + predicate, quote):
+        return True
+    # Additive "也" does not change the explicitly qualified classification.
+    # Never discard the modal "可" or any condition, such as "有时".
+    if allow_additive and edge.label == "可分为" and re.search(subject + r"也\s*" + predicate, quote):
+        return True
+    # A literal bracketed example is its own relation, not a class member of
+    # some earlier parent category. Avoid matching the suffix of another
+    # explicitly named node, e.g. 混合物 inside 气态混合物.
+    if edge.label in {"如", "例如", "比如", "e.g.", "such as"}:
+        example = _literal(edge.source)
+        for peer in nodes:
+            if peer != edge.source and peer.endswith(edge.source):
+                prefix = peer[:-len(edge.source)]
+                example = r"(?<!" + re.escape(prefix) + ")" + example
+        if re.search(example + r"\s*[（(]\s*" + _literal(edge.label) + r"\s*"
+                     + between_objects + _literal(edge.target) + r"\s*[）)]", quote):
+            return True
+    # "A 是造成 B、C 等…的根本原因" is an explicit causal clause, not a
+    # weakened assertion. The grammatical copula may be omitted from the arrow
+    # label, but qualifiers like "不是" and "不一定是" must never be skipped.
+    if edge.label in {"造成", "导致", "引起", "产生", "形成", "促使"}:
+        return bool(re.search(subject + r"是\s*" + predicate
+                              + r"[^。！？!?;；\n]*?的(?:根本|直接|主要|重要|唯一)?原因(?=[。！；;，,\s]|$)", quote))
+    return False
+
+
+def _grounded_graph(spec, quote):
+    originals = []
+    for edge in spec.edges:
+        original = _verbatim_evidence(edge.evidence, [quote])
+        if original is None:
+            return None
+        originals.append(original)
+    invalid = [(edge, original) for edge, original in zip(spec.edges, originals)
+               if not _directed_edge(edge, spec.nodes, original)]
+    if invalid:
+        # A model may use an entity noun for an outcome (e.g. 压力) where the
+        # material explicitly names the positive state (e.g. 具有压力). Restore
+        # the literal state, never invent a paraphrase or strip a negative.
+        # All edges, including those involving the renamed node, must still pass.
+        names = {}
+        for edge, original in invalid:
+            match = re.findall(r"(?:具有|拥有|含有|存在|有)" + _literal(edge.target), original)
+            candidates = {value for value in match if len(value) <= 40}
+            if len(candidates) > 1:
+                return None
+            if candidates:
+                restored = next(iter(candidates))
+                if edge.target in names and names[edge.target] != restored:
+                    return None
+                names[edge.target] = restored
+        if names:
+            nodes = [names.get(node, node) for node in spec.nodes]
+            edges = [edge.model_copy(update={"source": names.get(edge.source, edge.source),
+                                             "target": names.get(edge.target, edge.target)}) for edge in spec.edges]
+            spec = spec.model_copy(update={"nodes": nodes, "edges": edges})
+        # A shortened classification arrow must not upgrade an optional class
+        # relation to an unconditional one. Only recover a literal, affirmative
+        # modal phrase when the same source/target clause confirms it uniquely.
+        # Uncertain and negative forms are never eligible for this recovery.
+        edges = []
+        for edge, original in zip(spec.edges, originals):
+            if edge.label == "分为" and not _directed_edge(edge, spec.nodes, original):
+                candidates = [edge.model_copy(update={"label": prefix + edge.label})
+                              for prefix in ("也可", "可", "也可以", "可以", "也能", "能")]
+                matching = [candidate for candidate in candidates
+                            if _directed_edge(candidate, spec.nodes, original, allow_additive=False)]
+                conflicting = any(_directed_edge(edge.model_copy(update={"label": prefix + edge.label}),
+                                                  spec.nodes, original)
+                                  for prefix in ("不", "不可", "不可以", "不能", "不一定", "不一定可",
+                                                 "有时", "有时可", "有时也可", "可能"))
+                if len(matching) != 1 or conflicting:
+                    return None
+                edge = matching[0]
+            edges.append(edge)
+        spec = spec.model_copy(update={"edges": edges})
+    if not _usable(spec) or any(not _directed_edge(edge, spec.nodes, original)
+                                for edge, original in zip(spec.edges, originals)):
+        return None
+    return spec, originals
+
+
+def _grounded_payload(spec, quote):
+    if isinstance(spec, _Flow):
+        return _grounded_flow(spec, quote)
+    if isinstance(spec, _Bars):
+        return _grounded_bars(spec, quote)
+    return True
+
+
 def checked_visuals(raw, markdown, sources):
     """Discard bad decoration, never the surrounding note. Quotes must be exact and local."""
     if not isinstance(raw, list) or not raw:
         return []
     sources = tuple(s for s in sources if isinstance(s, str))
+    lines = markdown.splitlines(keepends=True)
+    from itertools import accumulate
+    offsets = list(accumulate(map(len, lines), initial=0))
+    spans = [(offsets[tok.map[0]], offsets[tok.map[1]])
+             for tok in heading_parser.parse(markdown) if tok.level == 0 and tok.map and tok.type in
+             {"paragraph_open", "ordered_list_open", "bullet_list_open", "table_open", "blockquote_open", "fence", "code_block"}]
+    def renderable(anchor):
+        if not isinstance(anchor, str) or markdown.count(anchor) != 1:
+            return False
+        pos = markdown.index(anchor)
+        return any(left <= pos and pos + len(anchor) <= right for left, right in spans)
     accepted = []
     for item in raw[:2]:
         if isinstance(item, dict) and "section" in item:
             item = dict(item)
             section = item.pop("section")
-            if "anchor" not in item or not isinstance(item["anchor"], str) or markdown.count(item["anchor"]) != 1:
+            if not renderable(item.get("anchor")):
                 item["anchor"] = _section_anchor(markdown, section)
         try:
             spec = _SPEC.validate_python(_resolve_node_names(item))
         except ValidationError:
             continue
-        if (markdown.count(spec.anchor) != 1 or any(v["anchor"] == spec.anchor for v in accepted)
+        if (not renderable(spec.anchor) or any(v["anchor"] == spec.anchor for v in accepted)
                 or not _usable(spec)):
             continue
         quote = _verbatim_evidence(spec.evidence, sources)
-        if quote is not None:
-            accepted.append({**spec.model_dump(), "evidence": quote})
+        if quote is not None and _grounded_payload(spec, quote):
+            value = {**spec.model_dump(), "evidence": quote}
+            if isinstance(spec, _Graph):
+                grounded = _grounded_graph(spec, quote)
+                if grounded is None:
+                    continue
+                resolved, originals = grounded
+                value = {**resolved.model_dump(), "evidence": quote}
+                for edge, original in zip(value["edges"], originals):
+                    edge["evidence"] = original
+            accepted.append(value)
     return accepted
 
 
-VISUAL_GUIDANCE = """正文讲解图 visuals：按每个独立难点选择。原材料明确给出①同一对象在不同情境的两种去向（包括转交、路由、自指），或②操作顺序导致指向不同，请在相应正文段后各配一图（最多2张）；只给结论还不够，图要能回答“箭头到哪里/哪一步开始不同”。无这种材料就不配，不虚构动作、不把设备互联。简洁风格也保留适用的图，文字不重复画图。
-每图字段 question（具体问题）、section（复制本图对应的小标题文字，不带 # 或来源链接；若正文无小标题，则改给 anchor：从你刚写的正文连续复制6–30字，不是从原材料复制）、evidence（从单条主材料直接复制支撑关系的连续6–300字，不拼接或改写）。按解释对象确定格式，只输出数据：有明确的初态与连续操作时必须用 steps，不能只用 compare 展示两个最终去向；compare 只用于没有操作过程的静态情境。
+VISUAL_GUIDANCE = """正文生成完成后，独立请求可选讲解图。只为正文中最值得可视化的问题选择图形：不同情境下的关系、逐步改变的状态、原材料明确的连续流程、有统一量纲的数值对比。不重复正文，不编造实例、设备、数据、关系或阶段。
+每图提供 question（读者的问题，4–96 字）、section（对应正文唯一小标题的显示文字，不带 # 或来源链接）或 anchor（正文独一无二的原样文字，6–180 字）、evidence（来自本次输入原始材料的一段连续原文，6–300 字，不拼接不改写）。compare 仅用于没有实际操作过程的静态情境；steps 用于有明确初态和逐步操作的状态变化。
 ① kind:"compare", cases:[{label,subject,relation,target},{label,subject,relation,target}]。两组分别是场景、起点、关系、终点。自指示例：若甲终端查的是甲终端自身，写 subject:"甲终端",target:"甲终端"；不要把地址或动作当作起点。不同接收者则分别写出各自真实的起点和终点。
 ② kind:"steps", nodes:不重名的2–4个节点名, initial:按nodes顺序列出各节点起初所指的节点名或null, tracks:[{label,operations:[{source,ref,mode,label}]}]。节点是被指向的实体，不是字段：用对象名，不要把对象与它的引用字段拆成两个节点。source、ref 使用 nodes 中的原名。mode:"point" 是把 source 指向 ref 本身，"copy" 是把 ref 此刻所指的目标赋给 source。用简短的原操作作label；对比两种顺序时从同一初态给出两条等长轨迹，每条1–4步。未说明或不能推出的关系不添加；正文独立可读。"""
+
+
+VISUAL_GUIDANCE += """
+本次为正文完成后的独立可选图解请求，只返回 JSON 对象 {"visuals":[...]}；最多两张，没有合适图解时返回 {"visuals":[]}。正文只定位插入处，不得把正文中的新增概括当作原始证据。保留上述 compare、steps，另支持：
+· kind:"flow", stages:["阶段一","阶段二","阶段三"]：3–6 个不同的简短阶段，按原材料的实际连续先后顺序逐字选取；evidence 必须是一段原材料，包含全部阶段且有明确箭头、先后词或编号证明顺序。普通并列清单不画流程。
+· kind:"bars", unit:"共同单位", series:[{"label":"类别甲","value":12},{"label":"类别乙","value":8}]：2–6 个不同类别，一个类别对应一个原文明确的有限数值，至少一个非零，允许正负数；value 为 JSON 数字，不得写字符串，不得估算、换算、补零、混用量纲、改变正负号或错配数值。evidence 必须同时包含每个类别及其紧邻的数字和相同单位（或原文明示共同单位的无单位数值），使用原文中的准确标签与单位；原材料无明确数字或对应关系则不要画。
+对 Markdown 表格，若行或列共用单位，evidence 须逐字复制完整小表（包含栏目、分隔行、数据行）；label 与 unit 照抄原表，不自行美化单位或化学式，数值逐格对应。
+对于 sources 中可完整支撑本图的短材料（6–300 字），优先只给 source_ref（原样填写 R 编号），程序会逐字显示那一条原始材料，无须重抄。长材料仍给 evidence（逐字摘取连续文字）。只选能支持图中关键区别的证据，不能用正文改写代替。
+每张图必须有真实证据，优先正文实有的唯一 section 或原样 anchor，不修改正文。
+"""
+
+
+VISUAL_GUIDANCE += """
+· kind:"graph"，nodes:["原文节点甲","原文节点乙",...]（2–8 个不同节点），edges:[{source,target,label,evidence},...]（1–12 条方向关系）。适合非线性分支、汇合、分类、依赖或循环；不强制固定节点数和布局。source/target 必须是 nodes 中的原文名称，label 为原文中的实际连接词或箭头，保留必要限定和否定；每条 edge.evidence 是图的 evidence 内连续原文，缺省则继承整段；必须明确支持该边的方向及关系。可引用同一句并列分类作为多条不同边的依据，如“甲包括乙、丙”支持两条“包括”边，nodes 需含甲乙丙；括号内举例不要当成分类。原文明确给出下一层实例或汇合后的关系、且能增进理解时优先展开；并列关系不必强凑深度。节点用完整的原文状态表达，保留动词、条件与否定。不可只根据三个词都出现就建边，不要跨句拼接、漏掉关系词前的限定，不能有自环、孤立节点或重复方向边。普通三步顺序用 flow，指针操作用 steps，两种情境用 compare，数值对比用 bars；没有实际关系就不画图。
+"""

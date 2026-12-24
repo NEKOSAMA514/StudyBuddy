@@ -34,7 +34,7 @@ function splitHeadingTimes(children: ReactNode, times: { seconds: number; label:
 function MarkdownFigure({ node }: ExtraProps) {
   const { visuals } = useContext(MarkdownToolsContext);
   const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
-  return visual && (visual.kind === "steps" || visual.kind === "compare") ? <InlineVisual visual={visual} /> : null;
+  return visual && (visual.kind === "steps" || visual.kind === "compare" || visual.kind === "flow" || visual.kind === "bars" || visual.kind === "graph") ? <InlineVisual visual={visual} /> : null;
 }
 
 function MarkdownHeading({ node, children, ...props }: ComponentPropsWithoutRef<"h2"> & ExtraProps) {

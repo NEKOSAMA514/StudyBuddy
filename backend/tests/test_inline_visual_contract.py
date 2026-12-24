@@ -128,3 +128,91 @@ def test_named_initial_state_requires_all_and_only_declared_nodes():
     assert checked_visuals([draft], body, [draft["evidence"]]) == [expected]
     for bad in [{"p":"r","s":None}, {**draft["initial"], "extra":None}]:
         assert not checked_visuals([{**draft, "initial": bad}], body, [draft["evidence"]])
+
+def test_grounded_flow_only_accepts_evidenced_sequence():
+    md = "## Process\n\nThe production stages are described here in order."
+    visual = {"kind": "flow", "question": "What is the order?", "section": "Process",
+              "evidence": "Collect data -> Validate data -> Publish report.",
+              "stages": ["Collect data", "Validate data", "Publish report"]}
+    expected = {k: v for k, v in visual.items() if k != "section"}
+    expected["anchor"] = md.splitlines()[-1]
+    assert checked_visuals([visual], md, [visual["evidence"]]) == [expected]
+    for source in ["Collect data, Validate data, Publish report.",
+                   "Validate data -> Collect data -> Publish report.",
+                   "Collect data -> Ignore data -> Publish report.",
+                   "Collect data -> Validate data -> Additional step -> Publish report."]:
+        assert not checked_visuals([{**visual, "evidence": source}], md, [source])
+    for stages in [visual["stages"][:2], visual["stages"] * 3,
+                   ["Collect data", "Collect data", "Publish report"],
+                   ["Collect data", "Publish report", "Validate data"]]:
+        assert not checked_visuals([{**visual, "stages": stages}], md, [visual["evidence"]])
+
+
+@pytest.mark.parametrize("source", [
+    "A: 0 ms; B: 12.5 ms.",
+    "A:0ms; B:12.5ms.",
+    "Unit: ms; A: 0; B: 12.5.",
+    "单位：ms；A：0；B：12.5。",
+])
+def test_grounded_bars_support_exact_nonnegative_numbers_with_common_unit(source):
+    visual = {"kind": "bars", "question": "How long did each method take?",
+              "anchor": "The measurements are compared as follows.", "evidence": source,
+              "unit": "ms", "series": [{"label": "A", "value": 0}, {"label": "B", "value": 12.5}]}
+    assert checked_visuals([visual], visual["anchor"], [source]) == [visual]
+    for value in [True, "12.5", -1, float("inf"), float("nan"), 12, 5, 0]:
+        edited = deepcopy(visual)
+        edited["series"][1]["value"] = value
+        assert not checked_visuals([edited], visual["anchor"], [source])
+    for edited in [{**visual, "unit": "s"},
+                   {**visual, "series": [visual["series"][0], visual["series"][0]]},
+                   {**visual, "series": visual["series"][:1]},
+                   {**visual, "series": visual["series"] * 4}]:
+        assert not checked_visuals([edited], visual["anchor"], [source])
+
+
+@pytest.mark.parametrize("source", [
+    "A: 0 ms; B: 12.50 s.",
+    "A: 12.5 ms; B: 0 ms.",
+    "A: 0 ms; B: 112.5 ms.",
+    "A: 0 ms; B: 12.57 ms.",
+    "A: 0 ms; B: 12.5 ms; B: 10 ms.",
+    "A: 0 ms; B: 12.5 ms; B: 10 s.",
+    "Unit: ms; A: 0; B: 12.5 s.",
+])
+def test_bars_reject_mixed_units_and_wrong_pairing(source):
+    visual = {"kind": "bars", "question": "How long did each method take?",
+              "anchor": "The measurements are compared as follows.", "evidence": source,
+              "unit": "ms", "series": [{"label": "A", "value": 0}, {"label": "B", "value": 12.5}]}
+    assert not checked_visuals([visual], visual["anchor"], [source])
+
+
+def test_new_figures_cannot_use_body_as_evidence_and_do_not_break_good_sibling():
+    valid, body = example(0)
+    flow = {"kind": "flow", "question": "What is the order?", "anchor": body.splitlines()[-1],
+            "evidence": "Collect data -> Validate data -> Publish report.",
+            "stages": ["Collect data", "Validate data", "Publish report"]}
+    assert checked_visuals([flow, valid], body + "\n" + flow["evidence"],
+                           [valid["evidence"]]) == [valid]
+
+
+def test_numeric_table_keeps_metric_units_and_category_coordinates():
+    quote = "|  | A | B | C |\n| --- | --- | --- | --- |\n| other/kg | 14 | 17 | 18 |\n| distance/m | 8 | 10 | 0 |"
+    anchor = "The measured distance differs across samples."
+    bars = {"kind": "bars", "question": "Which went furthest?", "anchor": anchor, "evidence": quote,
+            "unit": "m", "series": [{"label":"A","value":8}, {"label":"B","value":10}, {"label":"C","value":0}]}
+    assert checked_visuals([bars], anchor, [quote])
+    for bad in ({**bars, "series":[{"label":"A","value":10},{"label":"B","value":8}]},
+                {**bars, "unit":"kg"}, {**bars, "evidence":quote.split("\n", 2)[-1]}):
+        assert not checked_visuals([bad], anchor, [quote])
+    assert checked_visuals([{**bars, "evidence": "Measured data:\n\n"+quote}], anchor, ["Measured data:\n\n"+quote])
+    vertical = "| Point | distance/m |\n| --- | --- |\n| B | 10 |\n| C | 0 |\n| A | 8 |"
+    assert checked_visuals([{**bars, "evidence":vertical}], anchor, [vertical])
+
+
+def test_visual_anchor_must_be_inside_rendered_body_even_when_heading_is_unique():
+    item = {"kind":"flow","question":"What order is specified?", "evidence":"Read → Save → Publish",
+            "stages":["Read","Save","Publish"],"anchor":"Unique heading only"}
+    md = "## Unique heading only\n\n| A | B |\n| --- | --- |\n| x | y |"
+    assert not checked_visuals([item], md, [item["evidence"]])
+    saved, = checked_visuals([{**item,"section":"Unique heading only"}], md, [item["evidence"]])
+    assert saved["anchor"] in md.split("\n\n",1)[-1]

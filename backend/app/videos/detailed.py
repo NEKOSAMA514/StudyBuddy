@@ -18,7 +18,6 @@ from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
 from ..analysis.budgets import NOTE_OUTPUT_TOKENS, note_output_tokens, video_body_limit, video_request_limit
 from ..analysis.markdown import normalize_heading_levels, validate_markdown
-from ..analysis.inline_visuals import checked_visuals
 from .model_input import (chapter_material_groups, find_source_quote, outline_source_aliases, pack_chapter_material,
                           quote_source_text, split_chapter_context)
 from .segments import FLOW_VERSION, SegmentPlan, preceding_context, outline_overhead
@@ -814,21 +813,6 @@ class DetailedVideoGeneration:
                    "evidence_ids": [self.original[i["id"]]["id"] for i in chapter["primary"]],
                    "time_ranges": chapter["time_ranges"]}
                   for chapter, draft in zip(chapters, drafts)]
-        for chapter, draft, record in zip(chapters, drafts, result):
-            if not draft.get("visuals"):
-                continue
-            source_ids = set(self.original_ids(item["id"] for item in chapter["primary"]))
-            originals = [self.original[i]["text"] for i in source_ids]
-            # The writer sees adjacent speech cues on one line inside an M-group. Reuse
-            # only that group's original speech, never context, facts or reconstructed OCR.
-            _, _, groups = pack_chapter_material(chapter)
-            for items in groups.values():
-                speech = [item for item in items if item["kind"] == "speech"]
-                if len(speech) > 1 and all(item["id"] in source_ids and item["text"] == self.original[item["id"]]["text"]
-                                           for item in speech):
-                    originals.append("\n".join(item["text"].strip() for item in speech))
-            if visuals := checked_visuals(draft["visuals"], record["markdown"], originals):
-                record["visuals"] = visuals
         return self.ground_result(result, issues, chapters)
 
     def ground_result(self, result, issues, chapters):

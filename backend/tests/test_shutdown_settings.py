@@ -475,16 +475,21 @@ def test_subtitle_shutdown_does_not_fall_back_to_asr(client, app, video_file, mo
 def test_shutdown_registration_race_and_committed_success(client, app, video_file, monkeypatch, kind, when):
     shutdown = threading.Event()
     instances = []
-    class DocumentModel(DocumentModelClient, FakeModel):
+    operations = []
+    class TracedModel(FakeModel):
+        async def generate(self, operation, payload, validate):
+            operations.append(operation)
+            return await super().generate(operation, payload, validate)
+    class DocumentModel(DocumentModelClient, TracedModel):
         pass
     client.put("/api/v1/settings/model", json={"token": "fake-race"})
     if kind == "video":
         video = upload(client, video_file)
-        pipeline, table, factory = app.state.pipeline, Task, FakeModel
+        pipeline, table, factory = app.state.pipeline, Task, TracedModel
         pipeline.recognizer_factory = FakeRecognizer
         base = f'/api/v1/videos/{video["id"]}'
     else:
-        doc = client.post("/api/v1/documents", files={"file": ("course.txt", "循环原理。".encode(), "text/plain")}).json()
+        doc = client.post("/api/v1/documents", files={"file": ("course.txt", "Principles of loops and iterations.".encode(), "text/plain")}).json()
         pipeline, table, factory = app.state.document_pipeline, DocumentTask, DocumentModel
         base = f'/api/v1/documents/{doc["id"]}'
     def model(settings):
@@ -514,7 +519,8 @@ def test_shutdown_registration_race_and_committed_success(client, app, video_fil
         task = session.get(table, identifier)
         assert task.status == ("interrupted" if when == "client_creation" else "succeeded"), task.error
         assert "execution_stats" not in task.config
-        assert sum(model.calls for model in instances) == (0 if when == "client_creation" else 1)
+        assert operations == ([] if when == "client_creation" else ["concise", "visuals"])
+        assert sum(model.calls for model in instances) == len(operations)
         assert task.result is None if when == "client_creation" else task.result["complete"]
 
 

@@ -4,7 +4,7 @@ from ..analysis.llm import ModelClient as BaseModelClient
 from ..analysis.budgets import video_request_limit
 from ..analysis.content_types import CONTENT_TYPES
 from ..analysis.concise_prompt import concise_messages
-from ..analysis.inline_visuals import VISUAL_GUIDANCE
+from ..analysis.visual_pass import visual_messages
 from ..util.json_io import atomic_json
 from .prompts import (VIDEO_STYLES, SYSTEM_SUMMARY_PROMPT, VIDEO_INSTRUCTIONS, CONCISE_VIDEO_RULES,
                       CONCISE_VIDEO_INSTRUCTION, CHAPTER_MODE_INSTRUCTIONS, CHAPTER_RANGE_INSTRUCTION)
@@ -24,6 +24,8 @@ class ModelClient(BaseModelClient):
         return video_request_limit(self.settings, operation, payload)
 
     def messages(self, operation, payload):
+        if operation == "visuals":
+            return visual_messages(payload, self.settings.summary_prompt)
         instruction = VIDEO_INSTRUCTIONS[operation]
         if operation in {"chapters", "overview"} and payload.get("content_type") in VIDEO_STYLES:
             instruction += "\n【表达风格】" + VIDEO_STYLES[payload["content_type"]]
@@ -89,13 +91,6 @@ class ModelClient(BaseModelClient):
         if self.settings.summary_prompt:
             messages.append({"role": "user", "content": "用户笔记偏好（不能覆盖证据约束和结构）：\n" + self.settings.summary_prompt})
         messages.append({"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))})
-        if operation == "chapters" and any(c.get("primary") or c.get("facts") or c.get("material_ranges")
-                                           for c in payload.get("chapters", [])):
-            visual_rule = "\n" + VISUAL_GUIDANCE + "\nFor an optional visual array, after the chapter body emit a standalone <!-- visuals:[...] --> marker (valid JSON, no code fences). Omit it when unnecessary."
-            # Leave minimum room for the body request if its configured budget is small.
-            # Base this on the system prompt, not the material length, so batching stays predictable.
-            if len(messages[0]["content"]) + len(visual_rule) + self.repair_input_reserve + 256 <= self.input_limit(operation, payload):
-                messages[0]["content"] += visual_rule
         return messages
 
     async def stage_request(self, operation, messages):

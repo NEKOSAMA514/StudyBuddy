@@ -1,137 +1,171 @@
-"""Visual suggestions travel with normal generation; the body remains authoritative."""
-import asyncio
+"""Optional figure requests run after finalized prose and fail open."""
 import json
 
 import httpx
 import pytest
 
+from app.analysis.content_types import CONTENT_TYPES
 from app.analysis.markdown import parse_chapters
-from app.documents.concise import ConciseDocumentGeneration
-from app.documents.model import DocumentModelClient
-from app.documents.tasks import preview, task_config
-from app.videos.concise import ConciseVideoGeneration
-from app.videos.detailed import DetailedVideoGeneration
 from app.videos.model import ModelClient
-from app.videos.notes import notes_markdown, notes_text
-from .fakes import WRITING_STRATEGY
-from .test_document_notes import document_models, upload, start
-from .test_note_styles import concise_calls, material, settings
+from app.videos.pipeline import Pipeline
+from .conftest import upload as upload_video
+from .fakes import FakeRecognizer, outline_result
+from .test_document_notes import upload as upload_document
 
-SOURCE = "Value assignment copies the current value; reference assignment points to the same object."
+FLOW_SOURCE = "Collect data -> Validate data -> Publish report."
+BARS_SOURCE = "A: 0 ms; B: 12.5 ms."
+SOURCE = FLOW_SOURCE + " " + BARS_SOURCE
+FLOW_ANCHOR = "All three steps form a continuous production process."
+BARS_ANCHOR = "The measurements compare the time taken by each method."
+BODY = FLOW_ANCHOR + "\n\n" + BARS_ANCHOR
+FLOW = {"kind": "flow", "question": "What is the order of operations?",
+        "anchor": FLOW_ANCHOR, "evidence": FLOW_SOURCE,
+        "stages": ["Collect data", "Validate data", "Publish report"]}
+BARS = {"kind": "bars", "question": "How do the measurements compare?",
+        "anchor": BARS_ANCHOR, "evidence": BARS_SOURCE, "unit": "ms",
+        "series": [{"label":"A", "value":0}, {"label":"B", "value":12.5}]}
 ANCHOR = "Reference assignment points to the same object."
-FIGURE = {
-    "kind": "compare", "anchor": ANCHOR, "evidence": SOURCE, "question": "What changes on assignment?",
-    "cases": [
-        {"label": "Value", "subject": "destination", "target": "value", "relation": "copies"},
-        {"label": "Reference", "subject": "destination", "target": "object", "relation": "points"},
-    ],
-}
-
-
-def suggestions(case):
-    if case == "none":
-        return None
-    if case == "invalid":
-        return {"bad": True}
-    if case == "ungrounded":
-        return [{**FIGURE, "evidence": "A different source was used."}]
-    return [FIGURE, {**FIGURE, "anchor": "A nonexistent location."}]
-
-
-def assert_visuals(chapter, case):
-    assert ANCHOR in chapter["markdown"]
-    if case == "grounded":
-        assert chapter["visuals"] == [FIGURE]
-    else:
-        assert "visuals" not in chapter
-
-
-@pytest.mark.parametrize("case", ["grounded", "none", "ungrounded", "invalid"])
-@pytest.mark.parametrize("kind", ["video", "document"])
-def test_inline_visuals_in_concise_generation(tmp_path, concise_calls, case, kind):
-    def hook(payload, value):
-        visual = suggestions(case)
-        value["markdown"] = value["markdown"].split("\n\n", 1)[0] + "\n\n" + ANCHOR
-        if visual is not None:
-            value["visuals"] = visual
-        return value
-    concise_calls.hook = hook
-
-    async def run():
-        if kind == "video":
-            model = ModelClient(settings())
-            async with model:
-                evidence = [{"id": "raw", "kind": "speech", "text": SOURCE, "start_seconds": 0, "end_seconds": 5}]
-                flow = ConciseVideoGeneration("visual", model, model.settings, tmp_path, evidence, 5,
-                    asyncio.Event(), lambda: None, lambda _: None, lambda _: None, "Lesson")
-                result = await flow.run()
-            for export in (notes_text, notes_markdown):
-                assert ANCHOR in export("Lesson", 5, result)
-                assert FIGURE["question"] not in export("Lesson", 5, result)
-        else:
-            source = material(SOURCE)
-            async with DocumentModelClient(settings()) as model:
-                config = task_config(model.settings, "Lesson", preview(source, model.settings, "Lesson"))
-                flow = ConciseDocumentGeneration("visual", tmp_path, config, source, model, asyncio.Event(),
-                    lambda: None, lambda *args: None, lambda _: None)
-                result = await flow.run()
-        assert result["complete"]
-        assert_visuals(result["chapters"][0], case)
-        assert len(concise_calls) == 1
-        assert "visuals" in concise_calls[0][0]["messages"][0]["content"]
-    asyncio.run(run())
+FIGURE = {"kind":"compare", "anchor":ANCHOR, "question":"What changes on assignment?",
+          "evidence":"Value assignment copies the value; reference assignment points to an object.",
+          "cases":[{"label":"Value", "subject":"destination", "target":"value", "relation":"copies"},
+                   {"label":"Reference", "subject":"destination", "target":"object", "relation":"points"}]}
 
 
 def detailed_body(identifier, case):
-    result = f"<!-- chapter:{identifier} -->\n<!-- summary:Summary -->\n\n{ANCHOR}"
+    text = f"<!-- chapter:{identifier} -->\n<!-- summary:Summary -->\n\n{ANCHOR}"
     if case != "none":
-        raw = "[not valid JSON" if case == "invalid" else json.dumps(suggestions(case), ensure_ascii=False)
-        result += f"\n\n<!-- visuals:{raw} -->"
-    return result
+        raw = "[not valid JSON" if case == "invalid" else json.dumps([FIGURE])
+        text += f"\n\n<!-- visuals:{raw} -->"
+    return text
 
 
-@pytest.mark.parametrize("case", ["grounded", "none", "ungrounded", "invalid"])
-def test_inline_visuals_in_detailed_video(tmp_path, monkeypatch, case):
-    model = ModelClient(settings())
-    evidence = [{"id": "raw", "kind": "speech", "text": SOURCE, "start_seconds": 0, "end_seconds": 5}]
-    flow = DetailedVideoGeneration("visual", model, model.settings, tmp_path, evidence, 5,
-        asyncio.Event(), lambda: None, lambda _: None, {})
-    chapter = {"chapter_id": "C1", "title": "Assignments", "core_question": "What changes?", "topics": ["assignments"],
-               "primary": flow.evidence, "context": [], "time_ranges": [{"start_seconds": 0, "end_seconds": 5}],
-               "start_seconds": 0, "end_seconds": 5, "previous_chapter_outline": {}}
+class SourceRecognizer(FakeRecognizer):
+    def transcribe(self, path):
+        return [{"start_seconds": 0, "end_seconds": 1.5, "text": SOURCE}]
+
+    def ocr(self, path):
+        return SOURCE, 95
+
+
+def install_model(monkeypatch, case, kind):
     calls = []
-    async def request(messages, **kwargs):
-        calls.append(messages)
-        return detailed_body("C1", case)
-    monkeypatch.setattr(model, "request", request)
-    drafts = asyncio.run(flow.writing([chapter], "Summary", WRITING_STRATEGY))
-    result = flow.assemble([chapter], drafts, [])
-    assert_visuals(result[0], case)
-    assert len(calls) == 1
-    assert "<!-- visuals:" in calls[0][0]["content"]
-    assert flow.assemble([chapter], asyncio.run(flow.writing([chapter], "Summary", WRITING_STRATEGY)), []) == result
-    assert len(calls) == 1
+    type_name = next(iter(CONTENT_TYPES))
+
+    async def respond(request):
+        body = json.loads(request.content)
+        payload = next(json.loads(m["content"]) for m in body["messages"]
+                       if m["role"] == "user" and m["content"].startswith("{"))
+        if "finished_markdown" in payload:
+            operation = "visuals"
+            attempt = sum(op == "visuals" for op, _, _ in calls) + 1
+            if case == "grounded" or case == "corrected" and attempt == 2:
+                value = {"visuals": [FLOW, BARS]}
+            elif case == "empty":
+                value = {"visuals": []}
+            elif case in ("ungrounded", "corrected"):
+                value = {"visuals": [{**FLOW, "evidence":"Not in the supplied material."}]}
+            elif case == "invalid":
+                value = {"visuals": {"invalid": True}}
+            else:
+                calls.append((operation, body, payload))
+                return httpx.Response(403, json={"error":{"message":"Access denied"}})
+        elif "primary" in payload:
+            operation = "concise"
+            identifier = payload["primary"][0]["id"]
+            value = {"content_type": type_name, "title": "Process",
+                     "markdown": f"## Process [Source](#source-{identifier})\n\n" + BODY}
+        elif "chapters" in payload:
+            operation = "chapters"
+            value = "\n\n".join(f"<!-- chapter:{c['chapter_id']} -->\n<!-- summary:Summary -->\n\n{BODY}"
+                                for c in payload["chapters"])
+        elif "anchors" in payload or "evidence" in payload:
+            operation = "outline"
+            if kind == "video":
+                value = outline_result(payload["evidence"][0]["id"])
+            else:
+                value = {"content_type":type_name, "document_summary":"Summary", "chapters":[
+                    {"title":"Process", "core_question":"How does this work?", "topics":["steps"],
+                     "start_anchor_id":payload["anchors"][0]}]}
+        elif "chapter" in payload:
+            operation = "extract"
+            value = {"facts":[{"text":SOURCE}], "issues":[]}
+        elif "sections" in payload:
+            operation = "concise_arrange"
+            value = {"title":"Process", "groups":[{"title":"Process",
+                      "sections":[s["id"] for s in payload["sections"]]}]}
+        else:
+            operation = "overview"
+            value = {"title":"Process and measurements", "tags":["process"],
+                     "overview_paragraphs":["An overview of the process."]}
+        calls.append((operation, body, payload))
+        content = value if isinstance(value, str) else json.dumps(value)
+        return httpx.Response(200, json={"choices":[{"finish_reason":"stop", "message":{"content":content}}]})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs))
+    return calls
 
 
-@pytest.mark.parametrize("case", ["grounded", "none", "ungrounded", "invalid"])
-def test_inline_visuals_in_detailed_document_api(client, app, document_models, case):
-    def hook(request, payload):
-        if "chapters" not in payload:
-            return None
-        assert "<!-- visuals:" in json.loads(request.content)["messages"][0]["content"]
-        content = "\n\n".join(detailed_body(chapter["chapter_id"], case) for chapter in payload["chapters"])
-        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": content}}]})
-    document_models.hook = hook
-    document = upload(client, raw=SOURCE.encode())
-    identifier = start(client, document)
-    app.state.document_pipeline.run(identifier)
-    result = client.get(f"/api/v1/document-analyses/{identifier}").json()
-    assert result["complete"], result
-    assert_visuals(result["chapters"][0], case)
-    assert sum("chapters" in payload for _, payload in document_models) == 1
-    for format in ("md", "txt"):
-        exported = client.get(f"/api/v1/document-analyses/{identifier}/notes?format={format}").text
-        assert ANCHOR in exported and FIGURE["question"] not in exported
+@pytest.mark.parametrize("case", ["grounded", "empty", "ungrounded", "invalid", "corrected", "provider_error"])
+@pytest.mark.parametrize("style", ["concise", "detailed"])
+@pytest.mark.parametrize("kind", ["document", "video"])
+def test_figures_generated_after_completed_note_in_real_pipeline(
+        client, app, monkeypatch, request, kind, style, case):
+    calls = install_model(monkeypatch, case, kind)
+    assert client.put("/api/v1/settings/model", json={"token":"fake-visual", "stream":False}).status_code == 200
+    if kind == "document":
+        resource = upload_document(client, raw=SOURCE.encode())
+        response = client.post(f"/api/v1/documents/{resource['id']}/analyses", json={"note_style":style})
+        assert response.status_code == 202, response.text
+        identifier = response.json()["task_id"]
+        app.state.document_pipeline.run(identifier)
+        task_uri = f"/api/v1/document-tasks/{identifier}"
+        result_uri = f"/api/v1/document-analyses/{identifier}"
+    else:
+        resource = upload_video(client, request.getfixturevalue("video_file"))
+        response = client.post(f"/api/v1/videos/{resource['id']}/analyses", json={"note_style":style})
+        assert response.status_code == 202, response.text
+        identifier = response.json()["task_id"]
+        Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics,
+                 SourceRecognizer, ModelClient).run(identifier)
+        task_uri = f"/api/v1/tasks/{identifier}"
+        result_uri = f"/api/v1/analyses/{identifier}"
+    task = client.get(task_uri).json()
+    assert task["status"] == "succeeded", task
+    result = client.get(result_uri).json()
+    assert result["complete"] and result["note_style"] == style
+    chapter, = result["chapters"]
+    assert FLOW_ANCHOR in chapter["markdown"] and BARS_ANCHOR in chapter["markdown"]
+    assert "<!-- visuals:" not in chapter["markdown"]
+    if case in ("grounded", "corrected"):
+        assert chapter.get("visuals") == [FLOW, BARS], [(op, payload) for op, _, payload in calls]
+    else:
+        assert "visuals" not in chapter
+
+    operations = [op for op, _, _ in calls]
+    first_visual = operations.index("visuals")
+    assert "chapters" in operations[:first_visual] if style == "detailed" else "concise" in operations[:first_visual]
+    assert operations[first_visual:] == ["visuals"] * (2 if case in ("ungrounded", "invalid", "corrected") else 1)
+    if style == "detailed":
+        assert "overview" in operations[:first_visual]
+    assert (task["request_count"] if kind == "document" else result["model_requests"]) == len(calls)
+    for operation, body, payload in calls:
+        system = body["messages"][0]["content"]
+        if operation in ("concise", "chapters"):
+            assert '"visuals"' not in system and "<!-- visuals:" not in system
+        elif operation == "visuals":
+            assert set(payload) == {"chapter_id", "finished_markdown", "sources"}
+            assert payload["chapter_id"] == chapter["chapter_id"]
+            assert FLOW_ANCHOR in payload["finished_markdown"] and BARS_ANCHOR in payload["finished_markdown"]
+            assert all(s["id"] == f"R{i+1}" for i, s in enumerate(payload["sources"]))
+            texts = " ".join(s["text"] for s in payload["sources"])
+            assert FLOW_SOURCE in texts and BARS_SOURCE in texts
+            assert '"flow"' in system and '"bars"' in system
+    for fmt in ("md", "txt"):
+        exported = client.get(result_uri + "/notes", params={"format":fmt})
+        assert exported.status_code == 200
+        assert FLOW_ANCHOR in exported.text and BARS_ANCHOR in exported.text
+        assert FLOW["question"] not in exported.text and BARS["question"] not in exported.text
 
 
 def test_detailed_marker_is_optional_data_and_invalid_json_does_not_affect_following_chapter():
@@ -140,25 +174,6 @@ def test_detailed_marker_is_optional_data_and_invalid_json_does_not_affect_follo
     assert first["markdown"] == second["markdown"] == ANCHOR
     assert "visuals" not in first
     assert second["visuals"][0] == FIGURE
-
-
-def test_rearrangement_keeps_only_figures_from_retained_section():
-    from app.videos.concise_arrangement import assemble, section_catalog
-    original = {"chapter_id": "S1", "title": "Assignments", "evidence_ids": ["raw"], "time_anchor_ids": ["raw", "raw"],
-                "markdown": f"## Retained [00:00](#video-time-0)\n\n{ANCHOR}\n\n## Removed [00:00](#video-time-0)\n\nUnused",
-                "visuals": [FIGURE]}
-    evidence = {"raw": {"id": "raw", "kind": "speech", "start_seconds": 0, "end_seconds": 5, "text": SOURCE}}
-    catalog = section_catalog([original], evidence)
-    plan = {"title": "Assignments", "groups": [{"title": "Retained", "sections": ["S1.1"]}], "omitted": ["S1.2"]}
-    _, (result,) = assemble(plan, catalog)
-    assert result["visuals"] == [FIGURE]
-    stale = {**original, "visuals": [{**FIGURE, "evidence": "A forged source quote."}]}
-    stale_catalog = section_catalog([stale], evidence)
-    _, (result,) = assemble(plan, stale_catalog)
-    assert "visuals" not in result
-    plan["groups"][0]["sections"], plan["omitted"] = ["S1.2"], ["S1.1"]
-    _, (result,) = assemble(plan, catalog)
-    assert "visuals" not in result
 
 
 def test_marker_caps_repeated_arrays_and_ignores_deeply_nested_json():
@@ -171,20 +186,52 @@ def test_marker_caps_repeated_arrays_and_ignores_deeply_nested_json():
     assert len(chapter["visuals"]) == 2
 
 
+
 @pytest.mark.parametrize("second_kind,gap,accepted", [("speech", 0.1, True), ("frame", 0.1, False),
                                                      ("speech", 10.0, False)])
-def test_detailed_visual_can_quote_original_adjacent_speech_in_one_material_group(tmp_path, second_kind, gap, accepted):
-    model = ModelClient(settings())
-    first, second = "甲端收到消息后转交。", "乙端收到消息后自行处理。"
-    records = [{"id": "one", "kind": "speech", "text": first, "start_seconds": 0.0, "end_seconds": 2.0},
-               {"id": "two", "kind": second_kind, "text": second, "start_seconds": 2+gap, "end_seconds": 4+gap}]
-    flow = DetailedVideoGeneration("visual", model, model.settings, tmp_path, records, 18,
-        asyncio.Event(), lambda: None, lambda _: None, {})
-    chapter = {"chapter_id":"C1","title":"Messages","primary":flow.evidence,"context":[],
+def test_visual_material_only_joins_original_adjacent_speech(second_kind, gap, accepted):
+    from app.analysis.visual_material import visual_jobs
+    first, second = "Host A receives and forwards messages.", "Host B receives and handles messages."
+    records = [{"id":"one","kind":"speech","text":first,"start_seconds":0.0,"end_seconds":2.0},
+               {"id":"two","kind":second_kind,"text":second,"start_seconds":2+gap,"end_seconds":4+gap}]
+    chapter = {"chapter_id":"C1","title":"Messages","markdown":ANCHOR, "evidence_ids":["one","two"],
                "time_ranges":[{"start_seconds":0.0,"end_seconds":18.0}]}
-    figure = {**FIGURE,"evidence":first+" "+second}
-    record, = flow.assemble([chapter], [{"chapter_id":"C1","markdown":ANCHOR,"visuals":[figure]}], [])
+    note = {"complete":True, "note_style":"detailed", "chapters":[chapter]}
+    batch = visual_jobs(note, records, "video")
+    job, = batch.jobs
+    batch.apply(job, [{**FIGURE, "evidence":first+" "+second}])
+    result, = batch.finish()["chapters"]
     if accepted:
-        assert record["visuals"] == [{**FIGURE, "evidence":first+"\n"+second}]
+        assert result["visuals"] == [{**FIGURE,"evidence":first+"\n"+second}]
     else:
-        assert "visuals" not in record
+        assert "visuals" not in result
+    assert "visuals" not in chapter
+
+def test_visual_material_arrangement_only_illustrates_retained_sections():
+    from app.analysis.visual_material import visual_jobs
+    from app.videos.concise_arrangement import assemble, section_catalog
+    chapter = {"chapter_id": "S1", "title": "Assignments", "evidence_ids": ["raw"],
+               "time_anchor_ids": ["raw", "raw"],
+               "markdown": f"## Retained [00:00](#video-time-0)\n\n{FLOW_ANCHOR}\n\n"
+                           f"## Removed [00:00](#video-time-0)\n\n{BARS_ANCHOR}"}
+    evidence = {"raw":{"id":"raw", "kind":"speech", "start_seconds":0, "end_seconds":5, "text":SOURCE}}
+    plan = {"title":"Process", "groups":[{"title":"Retained", "sections":["S1.1"]}], "omitted":["S1.2"]}
+    _, chapters = assemble(plan, section_catalog([chapter], evidence))
+    note = {"complete":True, "note_style":"concise", "source_chapters":[chapter],
+            "chapters":chapters, "arrangement":plan, "arrangement_version":2}
+    batch = visual_jobs(note, evidence, "video")
+    job, = batch.jobs
+    assert FLOW_ANCHOR in job.markdown and BARS_ANCHOR not in job.markdown
+    batch.apply(job, [FLOW, BARS])
+    result, = batch.finish()["chapters"]
+    assert result["visuals"] == [FLOW]
+    assert "visuals" not in chapter
+
+
+def test_visual_source_reference_selects_only_a_sent_short_record_without_rewriting_evidence():
+    from app.analysis.visual_pass import _resolve_source_refs
+    sources = ["A complete original sentence.", "Another original statement.", "x" * 301]
+    figure = {"kind":"compare","source_ref":"R2"}
+    assert _resolve_source_refs([figure], sources) == [{"kind":"compare","evidence":sources[1]}]
+    assert not _resolve_source_refs([{**figure,"evidence":sources[0]}, {**figure,"source_ref":"R3"},
+                                     {**figure,"source_ref":"R4"}, {**figure,"source_ref":["R1","R2"]}], sources)

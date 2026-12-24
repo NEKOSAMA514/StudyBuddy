@@ -21,6 +21,15 @@ from .document_samples import sample
 def document_models(monkeypatch):
     class Calls(list):
         hook = None
+
+        @property
+        def body_calls(self):
+            return [(request, payload) for request, payload in self if "finished_markdown" not in payload]
+
+        @property
+        def visual_calls(self):
+            return [(request, payload) for request, payload in self if "finished_markdown" in payload]
+
     calls = Calls()
     async def respond(request):
         body = json.loads(request.content)
@@ -37,7 +46,9 @@ def document_models(monkeypatch):
             response = calls.hook(request, payload)
             if response is not None:
                 return response
-        if "anchors" in payload:
+        if "finished_markdown" in payload:
+            value = {"visuals": []}
+        elif "anchors" in payload:
             anchors = payload["anchors"]
             points = [anchors[0], anchors[len(anchors) // 2]] if len(anchors) > 1 else [anchors[0]]
             value = {"chapters": [{"title": f"主题{i + 1}", "core_question": "本章说明什么？", "topics": ["核心解释"],
@@ -122,10 +133,14 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
     app.state.document_pipeline.run(task_id)
     status = client.get(f"/api/v1/document-tasks/{task_id}").json()
     assert status["status"] == "succeeded", status
-    assert status["request_count"] == len(document_models) > 80
-    for request, payload in document_models:
+    assert status["request_count"] == len(document_models)
+    assert len(document_models.body_calls) > 80 and document_models.visual_calls
+    for request, payload in document_models.body_calls:
         operation = "outline" if "anchors" in payload else "chapters" if "chapters" in payload else "overview"
         assert json.loads(request.content)["max_tokens"] == tokens[operation]
+    for request, payload in document_models.visual_calls:
+        assert set(payload) == {"chapter_id", "finished_markdown", "sources"}
+        assert json.loads(request.content)["max_tokens"] == tokens["overview"]
     with app.state.sessions() as session:
         config = session.get(DocumentTask, task_id).config
         assert config["llm_input_text_limit"] == 6000
@@ -342,7 +357,10 @@ def test_document_model_never_calls_video_input_processing():
     model = DocumentModelClient(Settings(summary_prompt="用户偏好"))
     with patch("app.videos.model.deduplicate_ocr", side_effect=AssertionError("must not inspect kind")):
         for operation in model.schemas:
-            messages = model.messages(operation, {"evidence": [{"id": "F1", "text": "材料"}]})
+            payload = {"evidence": [{"id": "F1", "text": "材料"}]}
+            if operation == "visuals":
+                payload = {"chapter_id":"C1", "finished_markdown":"A finished note.", "sources":["Original material."]}
+            messages = model.messages(operation, payload)
             assert messages[1]["content"].endswith("用户偏好")
             assert "video_summary" not in messages[0]["content"]
     assert DOCUMENT_PROMPT_VERSION != PROMPT_VERSION
@@ -465,7 +483,8 @@ def test_transport_retries_are_charged_and_do_not_reset(client, app, document_mo
     app.state.document_pipeline.run(identifier)
     status = client.get(f"/api/v1/document-tasks/{identifier}").json()
     assert status["status"] == "succeeded"
-    assert status["request_count"] == len(document_models) == 5
+    assert status["request_count"] == len(document_models) == 6
+    assert len(document_models.body_calls) == 5 and len(document_models.visual_calls) == 1
 
 
 def test_split_batches_recover_without_repeating_truncated_request(client, app, document_models):
@@ -487,7 +506,7 @@ def test_split_batches_recover_without_repeating_truncated_request(client, app, 
     assert client.get(f"/api/v1/document-tasks/{identifier}").json()["status"] == "succeeded"
     assert sum(1 for _, p in document_models if len(p.get("chapters", [])) > 1) == 1
     assert sum(1 for _, p in document_models if "anchors" in p) == 1
-    assert all(p["content_type"] == CONTENT_TYPES["课程或教材"] for _, p in document_models if "anchors" not in p)
+    assert all(p["content_type"] == CONTENT_TYPES["课程或教材"] for _, p in document_models.body_calls if "anchors" not in p)
 
 
 def test_cleanup_failure_preserves_success_and_retry_does_not_change_completion(client, app, document_models, monkeypatch):
@@ -583,7 +602,8 @@ def test_outline_boundary_repair_is_counted_and_keeps_contiguous_sources(client,
     document_models.hook = wrong_first
     app.state.document_pipeline.run(identifier)
     status = client.get(f"/api/v1/document-tasks/{identifier}").json()
-    assert status["status"] == "succeeded" and status["request_count"] == len(document_models) == 4
+    assert status["status"] == "succeeded" and status["request_count"] == len(document_models) == 6
+    assert len(document_models.body_calls) == 4 and len(document_models.visual_calls) == 2
     notes = client.get(f"/api/v1/document-analyses/{identifier}").json()
     assert [i for c in notes["chapters"] for i in c["source_ids"]] == ["D1", "D2"]
 
@@ -716,12 +736,13 @@ def test_content_guidance_survives_extraction_writing_and_overview(client, app, 
     drafts = [p for _, p in document_models if "chapters" in p]
     assert extracts and drafts
     assert all(p["document_summary"] == guide for p in extracts + drafts)
-    payloads = [p for _, p in document_models]
+    payloads = [p for _, p in document_models.body_calls]
+    assert document_models.visual_calls
     assert "content_type" not in payloads[0]
     assert all(p["content_type"] == CONTENT_TYPES["课程或教材"] for p in payloads[1:])
     overview = next(p for _, p in document_models if "summaries" in p)
     assert all(item["title"] == guide for item in overview["summaries"])
-    for request, _ in document_models:
+    for request, _ in document_models.body_calls:
         prompt = json.loads(request.content)["messages"][0]["content"]
         assert "事实取自本章材料" in prompt
         assert "不把本段未出现的内容说成整份资料缺失" in prompt
@@ -753,7 +774,8 @@ def test_detailed_document_saves_explanation_and_corrected_code_without_quote_re
     app.state.document_pipeline.run(identifier)
     notes = client.get(f"/api/v1/document-analyses/{identifier}").json()
     assert notes["complete"] and notes["source_issues"] == []
-    assert len(document_models) == 3 and not any("repairs" in payload for _, payload in document_models)
+    assert len(document_models.body_calls) == 3 and len(document_models.visual_calls) == 1
+    assert not any("repairs" in payload for _, payload in document_models)
     chapter = notes["chapters"][0]
     assert chapter["markdown"] == markdown and chapter["source_ids"] == ["D1"]
     exported = client.get(f"/api/v1/document-analyses/{identifier}/notes?format=md").text
@@ -773,8 +795,8 @@ def test_selected_document_type_is_forwarded_to_all_later_stages(client, app, do
     document_models.hook = classify
     app.state.document_pipeline.run(identifier)
     assert client.get(f"/api/v1/document-tasks/{identifier}").json()["status"] == "succeeded"
-    assert "content_type" not in document_models[0][1]
-    assert all(payload["content_type"] == CONTENT_TYPES[content_type] for _, payload in document_models[1:])
+    assert "content_type" not in document_models.body_calls[0][1]
+    assert all(payload["content_type"] == CONTENT_TYPES[content_type] for _, payload in document_models.body_calls[1:])
     assert client.get(f"/api/v1/document-analyses/{identifier}").json()["content_type"] == CONTENT_TYPES[content_type]
 
 
@@ -800,7 +822,7 @@ def test_continuing_outline_cannot_replace_initial_document_type(client, app, do
     assert changed
     outlines = [(request, payload) for request, payload in document_models if "anchors" in payload]
     assert len(outlines) > 2 and "content_type" not in outlines[0][1]
-    assert all(p["content_type"] == CONTENT_TYPES["资讯或事件记录"] for _, p in document_models[1:])
+    assert all(p["content_type"] == CONTENT_TYPES["资讯或事件记录"] for _, p in document_models.body_calls[1:])
     assert any("content_type_must_match_planned_document_type" in request.content.decode() for request, _ in outlines)
 
 

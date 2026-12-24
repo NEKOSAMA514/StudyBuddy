@@ -15,9 +15,9 @@ SEGMENT_STEPS = (*STEPS[:3],
     {"key": "finalizing", "title": "生成整体概览", "description": "汇总片段摘要，生成标题、标签与概览"})
 STAGE_LABELS = {"queued": "等待处理", "checking": "检查视频", "transcribing": "识别讲解语音",
                 "ocr": "提取画面文字", "planning": "规划视频章节", "summarizing": "生成章节正文",
-                "segments": "逐段生成笔记", "finalizing": "生成整体概览与校验引用", "completed": "分析完成"}
+                "segments": "逐段生成笔记", "finalizing": "生成整体概览与校验引用", "visuals": "生成正文图解", "completed": "分析完成"}
 TIMING_LABELS = {"checking": "检查视频", "transcribing": "识别讲解语音", "ocr": "提取画面文字", "planning": "规划视频章节",
-                 "summarizing": "生成章节正文", "finalizing": "生成整体概览与校验引用", "total": "本次总耗时"}
+                 "summarizing": "生成章节正文", "finalizing": "生成整体概览与校验引用", "visuals": "生成正文图解", "total": "本次总耗时"}
 
 
 # 将阶段、计数和任务状态转换为前端统一使用的进度结构。
@@ -29,6 +29,7 @@ def task_progress(task):
     concise = task.config.get("note_style") == "concise"
     if concise:
         steps = (*STEPS[:3], {"key": "concise", "title": "生成简洁笔记", "description": "按输入预算逐段生成短文"})
+    steps = (*steps, {"key": "visuals", "title": "生成正文图解", "description": "正文完成后依据原材料单独配图"})
     if not task.config.get("ocr_enabled", True):
         steps = tuple(step for step in steps if step["key"] != "ocr")
     elif uses_line_ocr(task.config):

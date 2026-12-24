@@ -7,7 +7,6 @@ from ..analysis.activity import emit
 from ..analysis.concise_material import plan_segments, validate_coverage, validate_contexts
 from ..analysis.markdown import validate_markdown
 from ..analysis.schemas import ConciseNote
-from ..analysis.inline_visuals import checked_visuals
 from ..errors import AppError, TaskPaused
 from .schemas import LEGACY_FORMAT_VERSION
 from .versions import CONCISE_PROMPT_VERSION, digest
@@ -178,8 +177,6 @@ class ConciseVideoGeneration:
                 "evidence_spans": [{"evidence_id": i["id"], "start_offset": i["start_offset"], "end_offset": i["end_offset"]} for i in items],
                 "start_seconds": min(i["start_seconds"] for i in items), "end_seconds": max(i["end_seconds"] for i in items),
                 "timestamp_basis": "speech" if any(i["kind"] == "speech" for i in items) else "frame"})
-            if visuals := checked_visuals(value.get("visuals"), markdown, (item["text"] for item in items)):
-                chapters[-1]["visuals"] = visuals
             index, _ = validate_coverage(self.sources, segments[:number])
             result = {"source_anchor_version": 1, "format_version": LEGACY_FORMAT_VERSION, "note_style": "concise", "content_type": content_type,
                 "title": value["title"] if len(segments) == 1 else self.title, "tags": [], "overview_paragraphs": [],

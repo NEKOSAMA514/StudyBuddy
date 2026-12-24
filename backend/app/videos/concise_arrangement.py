@@ -3,6 +3,7 @@ from collections import Counter
 import re
 from ..analysis.markdown import heading_parser, markdown_text, map_links
 from ..analysis.inline_visuals import checked_visuals
+from ..analysis.visual_material import video_visual_sources
 from .schemas import ConciseArrangement, source_time_ranges
 from .timestamps import plain_timestamps, TIME_LINK
 
@@ -19,11 +20,7 @@ def section_catalog(chapters, evidence, *, legacy=False, point_limit=480):
         if "visuals" in chapter:
             # Revalidate against the exact original input slices before reusing
             # any saved figure in a differently arranged display group.
-            if "evidence_spans" in chapter:
-                source_texts = [evidence[span["evidence_id"]]["text"][span["start_offset"]:span["end_offset"]]
-                                for span in chapter["evidence_spans"]]
-            else:
-                source_texts = [evidence[i].get("text", "") for i in chapter["evidence_ids"]]
+            source_texts = video_visual_sources(chapter, evidence)
             chapter = {**chapter, "visuals": checked_visuals(chapter["visuals"], markdown, source_texts)}
         lines = markdown.splitlines(keepends=True)
         headings = [t for t in heading_parser.parse(markdown)

@@ -21,6 +21,10 @@ class VisualDraft(Record):
         return value
 
 
+class VisualSuggestions(Record):
+    visuals: list[Any] = Field(max_length=2)
+
+
 class ConciseNote(VisualDraft):
     content_type: str = Field(json_schema_extra={"enum": list(CONTENT_TYPES)})
     title: str = Field(min_length=1)

@@ -70,13 +70,17 @@ def factory():
             self.before_request()
             self.calls += 1
             await asyncio.sleep(0.03)
-            if operation == "concise":
+            if operation == "visuals":
+                fixture = json.loads((Path(__file__).parent / "fixtures/inline-visual-note.json").read_text("utf-8"))
+                value = {"visuals": [v for v in fixture["visuals"] if any(v["evidence"] in s for s in payload["sources"])]}
+            elif operation == "concise":
                 start, end = payload["primary"][0]["id"], payload["primary"][-1]["id"]
                 source = start if start == end else f"{start}-{end}"
                 value = {"content_type": payload.get("content_type", "课程或教材"), "title": "简洁文档重点",
                          "markdown": f"**主要结论**：概念需要满足材料给出的条件。\n\n## 关键条件 [来源](#source-{source})\n\n- 保留适用范围。\n- 依据原文理解。"}
                 if payload.get("document_title", "").startswith("e2e-inline-visual"):
                     value = json.loads((Path(__file__).parent / "fixtures/inline-visual-note.json").read_text("utf-8"))
+                    value.pop("visuals")
             elif operation == "outline":
                 title = payload.get("document_title", "")
                 if title.startswith("e2e-document-held"):

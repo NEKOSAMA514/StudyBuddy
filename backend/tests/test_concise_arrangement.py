@@ -160,6 +160,9 @@ def test_arranged_reader_export_marks_and_search(app, client, video_file, concis
                     for ch, t in zip("甲乙丙丁", [0.1, 0.4, 0.9, 1.6])]
     seen = []
     def response(payload, value):
+        if "finished_markdown" in payload:
+            assert len(seen) > 1
+            return {"visuals": []}
         if "sections" in payload:
             assert len(seen) > 1
             groups = [{"title": "不同主题的比较", "sections": [s["id"] for s in reversed(payload["sections"])]}]
@@ -179,7 +182,10 @@ def test_arranged_reader_export_marks_and_search(app, client, video_file, concis
     result = client.get(base).json()
     chapter, = result["chapters"]
     target = chapter["chapter_id"]
-    assert result["model_requests"] == len(seen) + 1
+    assert len(concise_calls.bodies) == len(seen) > 1
+    assert len(concise_calls.arrangements) == 1
+    assert len(concise_calls.visuals) == len(seen)
+    assert result["model_requests"] == len(concise_calls) == 2 * len(seen) + 1
     assert len(chapter["time_ranges"]) > 1
     md = client.get(base + "/notes?format=md").text
     assert md.count("归并主题") == 1 and "#source-" not in md and "#video-time-" not in md

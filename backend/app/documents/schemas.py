@@ -2,7 +2,7 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from ..analysis.schemas import Record, ChapterPlan, Extracted, ChapterBatch, Overview, QuoteRepairs
 from ..analysis.content_types import CONTENT_TYPES, complete_content_type
-from ..analysis.schemas import ConciseNote
+from ..analysis.schemas import ConciseNote, VisualSuggestions
 from typing import Literal
 
 class DocumentOutline(Record):
@@ -15,7 +15,7 @@ class DocumentOutline(Record):
     def complete_content_type(cls, value):
         return complete_content_type(value)
 
-DOCUMENT_SCHEMAS = {"outline": DocumentOutline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote}
+DOCUMENT_SCHEMAS = {"outline": DocumentOutline, "extract": Extracted, "chapters": ChapterBatch, "overview": Overview, "issue_quotes": QuoteRepairs, "concise": ConciseNote, "visuals": VisualSuggestions}
 
 class DocumentAnalysisInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -31,7 +31,7 @@ class DocumentExtractionInput(BaseModel):
     llm_profile_id: str | None = Field(default=None, min_length=1, max_length=64)
     note_style: Literal["concise", "detailed"] | None = None
 
-STAGES = {"checking": "检查文档材料", "planning": "规划文档章节", "summarizing": "生成章节正文", "finalizing": "整理概览与校验"}
+STAGES = {"checking": "检查文档材料", "planning": "规划文档章节", "summarizing": "生成章节正文", "finalizing": "整理概览与校验", "visuals": "生成正文图解"}
 
 def public_task(task):
     from ..analysis.activity import public_activity
@@ -42,7 +42,7 @@ def public_task(task):
             "note_style": style, "activity": public_activity(task),
             "config": {k: task.config[k] for k in ("source", "outline_preview", "total_segments") if k in task.config},
             "notes_state": ("ready" if result.get("complete") else "partial") if result.get("chapters") else "none",
-            "progress": {"stage_labels": {"checking": "检查文档材料", "concise": "生成简洁笔记"} if style == "concise" else STAGES, "segment": task.config.get("segment", 0),
+            "progress": {"stage_labels": {"checking": "检查文档材料", "concise": "生成简洁笔记", "visuals": "生成正文图解"} if style == "concise" else STAGES, "segment": task.config.get("segment", 0),
                          "total_segments": task.config.get("total_segments", 0)}}
 
 

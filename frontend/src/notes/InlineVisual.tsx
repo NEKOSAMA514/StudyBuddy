@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { KeyboardEvent } from "react";
+import { RelationshipGraph, type GraphEdge } from "./RelationshipGraph";
 import "../styles/inline-visual.css";
 
 type VisualOperation = { source: number; ref: number; mode: "point" | "copy"; label: string };
@@ -20,6 +21,29 @@ export type InlineVisualSpec =
       nodes: string[];
       initial: (number | null)[];
       tracks: { label: string; operations: VisualOperation[] }[];
+    }
+  | {
+      kind: "flow";
+      anchor: string;
+      question: string;
+      evidence?: string;
+      stages: string[];
+    }
+  | {
+      kind: "bars";
+      anchor: string;
+      question: string;
+      evidence?: string;
+      unit: string;
+      series: { label: string; value: number }[];
+    }
+  | {
+      kind: "graph";
+      anchor: string;
+      question: string;
+      evidence?: string;
+      nodes: string[];
+      edges: GraphEdge[];
     };
 
 type StepsSpec = Extract<InlineVisualSpec, { kind: "steps" }>;
@@ -261,15 +285,74 @@ function StepPlayer({ visual }: { visual: StepsSpec }) {
   );
 }
 
+function Flow({ visual }: { visual: Extract<InlineVisualSpec, { kind: "flow" }> }) {
+  return (
+    <ol className="inline-visual-flow" aria-label="流程阶段" role="list">
+      {visual.stages.map((stage, index) => (
+        <li key={index} className="inline-visual-flow-stage">
+          <span className="inline-visual-flow-number">{index + 1}.</span>
+          <span>{stage}</span>
+          {index < visual.stages.length - 1 && (
+            <span className="inline-visual-flow-arrow" aria-hidden="true">→</span>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Bars({ visual }: { visual: Extract<InlineVisualSpec, { kind: "bars" }> }) {
+  const minimum = Math.min(0, ...visual.series.map(({ value }) => value));
+  const maximum = Math.max(0, ...visual.series.map(({ value }) => value));
+  // Two finite opposite-sign values can overflow when subtracted. Normalise
+  // the scale first in that case, not the text values shown to the reader.
+  const scale = Number.isFinite(maximum - minimum) ? 1 : Math.max(-minimum, maximum);
+  const range = maximum / scale - minimum / scale;
+  const percent = (value: number) => range ? (value / scale - minimum / scale) / range * 100 : 0;
+  const zero = percent(0);
+  return (
+    <div className="inline-visual-bars">
+      <ul className="inline-visual-bar-list" aria-label="数值比较" role="list">
+        {visual.series.map(({ label, value }, index) => (
+          <li className="inline-visual-bar-row" key={index}>
+            <div className="inline-visual-bar-label">
+              <span>{label}</span>
+              <strong>{value} {visual.unit}</strong>
+            </div>
+            <div className="inline-visual-bar-track" aria-hidden="true">
+              <div className={`inline-visual-bar-fill${value < 0 ? " is-negative" : ""}`} style={{ left: `${percent(Math.min(0, value))}%`, width: range ? `${Math.abs(value / scale) / range * 100}%` : "0%" }} />
+              {minimum < 0 && <span className="inline-visual-bar-zero" style={{ left: `${zero}%` }} />}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className={`inline-visual-bar-scale${minimum < 0 && maximum > 0 && (zero < 15 || zero > 85) ? " has-offset-zero" : ""}`} aria-hidden="true">
+        <span>{minimum}</span>{minimum < 0 && maximum > 0 && <span className="inline-visual-bar-zero-label" style={{ left: `${zero}%` }}>0</span>}<span>{maximum} {visual.unit}</span>
+      </div>
+    </div>
+  );
+}
+
+const visualLabels = {
+  compare: "对照图解",
+  steps: "逐步图解",
+  flow: "流程图解",
+  bars: "数值比较",
+  graph: "关系图解",
+} satisfies Record<InlineVisualSpec["kind"], string>;
+
 export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
   return (
     <figure key={JSON.stringify(visual)} className="inline-visual" aria-label={visual.question}>
       <figcaption className="inline-visual-caption">
-        <div className="inline-visual-kicker">{visual.kind === "steps" ? "逐步图解" : "对照图解"}</div>
+        <div className="inline-visual-kicker">{visualLabels[visual.kind]}</div>
         <div className="inline-visual-question">{visual.question}</div>
       </figcaption>
-      {visual.kind === "steps" ? <StepPlayer visual={visual} /> : <Comparison visual={visual} />}
-      {visual.evidence && (
+      {visual.kind === "steps" ? <StepPlayer visual={visual} /> :
+        visual.kind === "compare" ? <Comparison visual={visual} /> :
+        visual.kind === "flow" ? <Flow visual={visual} /> :
+        visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} /> : <Bars visual={visual} />}
+      {visual.kind !== "graph" && visual.evidence && (
         <details className="inline-visual-evidence">
           <summary>查看材料原句</summary>
           <div>{visual.evidence}</div>

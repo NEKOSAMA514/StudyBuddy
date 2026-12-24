@@ -110,7 +110,12 @@ class DocumentPipeline:
                     lambda: self.check(task.id), lambda *args: self.stage(task.id, *args),
                     lambda value: self.publish(task.id, value, attempt=task.attempts))
                 generation.timings = timings
-                active, stopped = asyncio.create_task(generation.run()), asyncio.create_task(stop.wait())
+                async def complete_note():
+                    from ..analysis.visual_pass import illustrate_note
+                    result = await generation.run()
+                    self.stage(task.id, "visuals", result["completed_segments"], result["total_segments"])
+                    return await illustrate_note(result, material["units"], "document", model, timings)
+                active, stopped = asyncio.create_task(complete_note()), asyncio.create_task(stop.wait())
                 try:
                     await asyncio.wait([active, stopped], return_when=asyncio.FIRST_COMPLETED)
                     if stop.is_set():

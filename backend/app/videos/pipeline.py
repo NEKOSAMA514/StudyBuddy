@@ -477,7 +477,14 @@ class Pipeline:
                                                         publish=publish_notes, segment_update=update_segment,
                                                         video_title=config["video_title"], outline_ready=publish_outline,
                                                         clipped_lines=clipped_lines)
-                        active, stopping = asyncio.create_task(generation.run()), asyncio.create_task(stopped.wait())
+                        async def complete_note():
+                            from ..analysis.visual_pass import illustrate_note
+                            result = await generation.run()
+                            if settings.note_style == "concise":
+                                timings["concise"] = round(time.monotonic() - tick, 3)
+                            update_model_stage("visuals")
+                            return await illustrate_note(result, evidence, "video", model, timings)
+                        active, stopping = asyncio.create_task(complete_note()), asyncio.create_task(stopped.wait())
                         try:
                             await asyncio.wait([active, stopping], return_when=asyncio.FIRST_COMPLETED)
                             if stopped.is_set():

@@ -78,6 +78,8 @@ class FakeModel(ModelClient):
     async def generate(self, operation, payload, validate):
         self.calls += 1
         self.usage_reports += 1
+        if operation == "visuals":
+            return validate({"visuals": []})
         if operation == "concise":
             value = {"content_type": payload.get("content_type", CONTENT_TYPES["课程或教材"]),
                      "title": "简洁笔记重点", "markdown": "**核心结论**：材料解释了主要概念与适用条件。"}

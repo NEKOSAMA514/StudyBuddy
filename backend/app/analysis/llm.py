@@ -337,7 +337,7 @@ class ModelClient:
 
     async def generate(self, operation, payload, validate):
         ids = [item["chapter_id"] for item in payload.get("chapters", [])] if operation == "chapters" else [
-            payload["chapter"]["chapter_id"]] if operation == "extract" else []
+            payload["chapter"]["chapter_id"]] if operation == "extract" else [payload["chapter_id"]] if operation == "visuals" else []
         token = request_context.set((operation, ids))
         activity_token = activity_context.set({"request_id": uuid.uuid4().hex, "operation": operation, "chapter_ids": ids})
         try:
@@ -401,7 +401,7 @@ class ModelClient:
         return content
 
     async def stage_request(self, operation, messages):
-        output = self.settings.llm_output_tokens["chapters" if operation == "concise" else operation]
+        output = self.settings.llm_output_tokens["chapters" if operation == "concise" else "overview" if operation == "visuals" else operation]
         try:
             return await self.request(messages, max_tokens=output,
                                       **({"json_mode": False} if operation == "chapters" else {}))
@@ -411,7 +411,7 @@ class ModelClient:
                     raise AppError(exc.code, f"思维导图生成被接口截断（本次输出上限 {output} Token）。"
                                    "请在「笔记风格」的「高级生成设置」中调整思维导图输出上限，或更换模型后重试。", exc.status) from exc
                 labels = {"outline": "片段大纲",
-                          "extract": "章节信息提取", "chapters": "章节正文", "overview": "整体概览", "issue_quotes": "存疑引文", "concise": "简洁笔记"}
+                          "extract": "章节信息提取", "chapters": "章节正文", "overview": "整体概览", "issue_quotes": "存疑引文", "concise": "简洁笔记", "visuals": "正文图解"}
                 raise AppError(exc.code, f"{labels[operation]}生成被接口截断（本次输出预算 "
                                f"{output} Token）。已保留成功检查点。", exc.status) from exc
             raise
