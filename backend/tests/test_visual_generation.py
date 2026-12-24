@@ -87,7 +87,7 @@ def install_model(monkeypatch, case, kind):
                 reviews = [{"id":"F1E1", "supported":True},
                            {"id":"F1E2", "supported":case == "interpretation"}]
             else:
-                assert case in ("grounded", "corrected", "flow_text_clearer", "flow_provider_error",
+                assert case in ("grounded", "staged", "corrected", "flow_text_clearer", "flow_provider_error",
                                 "bars_text_clearer", "mixed_incomplete_review")
                 flow, bars = payload["figures"]
                 assert flow == {"id": "F1", "kind": "flow", "question": FLOW["question"],
@@ -110,7 +110,14 @@ def install_model(monkeypatch, case, kind):
         elif "finished_markdown" in payload:
             operation = "visuals"
             attempt = sum(op == "visuals" for op, _, _ in calls) + 1
-            if case in ("grounded", "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
+            if case == "staged":
+                plan = payload["visual_plan"]
+                if plan == "discover":
+                    value = {"visuals": [{"kind": f["kind"], "question": f["question"], "anchor": f["anchor"]}
+                                         for f in (FLOW, BARS)]}
+                else:
+                    value = {"visuals": [FLOW if plan["kind"] == "flow" else BARS_WITH_FOCUS]}
+            elif case in ("grounded", "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
                         "mixed_incomplete_review") or case == "corrected" and attempt == 2:
                 value = {"visuals": [FLOW, BARS_WITH_FOCUS]}
             elif case.startswith("interpretation"):
@@ -163,7 +170,7 @@ def install_model(monkeypatch, case, kind):
     return calls
 
 
-@pytest.mark.parametrize("case", ["grounded", "empty", "replica", "ungrounded", "invalid", "corrected", "provider_error",
+@pytest.mark.parametrize("case", ["grounded", "staged", "empty", "replica", "ungrounded", "invalid", "corrected", "provider_error",
                                   "interpretation", "interpretation_rejected", "interpretation_provider_error",
                                   "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
                                   "mixed_incomplete_review"])
@@ -197,7 +204,7 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     chapter, = result["chapters"]
     assert FLOW_ANCHOR in chapter["markdown"] and BARS_ANCHOR in chapter["markdown"]
     assert "<!-- visuals:" not in chapter["markdown"]
-    if case in ("grounded", "corrected"):
+    if case in ("grounded", "staged", "corrected"):
         assert chapter.get("visuals") == [FLOW, BARS], [(op, payload) for op, _, payload in calls]
     elif case == "interpretation":
         assert chapter.get("visuals") == [INTERPRETATION], [(op, payload) for op, _, payload in calls]
@@ -213,8 +220,10 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     first_visual = operations.index("visuals")
     assert "chapters" in operations[:first_visual] if style == "detailed" else "concise" in operations[:first_visual]
     expected_visuals = ["visuals"] * (2 if case in ("ungrounded", "invalid", "corrected") else 1)
+    if case == "staged":
+        expected_visuals += ["visuals", "visuals"]
     if case.startswith(("interpretation", "flow_")) or case in (
-            "grounded", "corrected", "bars_text_clearer", "mixed_incomplete_review"):
+            "grounded", "staged", "corrected", "bars_text_clearer", "mixed_incomplete_review"):
         expected_visuals += ["visuals_verify"]
     if case == "mixed_incomplete_review":
         # One schema correction is allowed; a second incomplete verdict approves nothing.
@@ -246,6 +255,17 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
                 assert case == "interpretation_rejected"
                 assert payload["unsupported_relations"] == [INTERPRETATION["edges"][1]]
                 keys.add("unsupported_relations")
+            else:
+                keys.add("visual_plan")
+                if isinstance(payload["visual_plan"], dict):
+                    keys.add("note_refs")
+                    assert case == "staged"
+                    assert f'kind:"{payload["visual_plan"]["kind"]}"' in system
+                    other = "bars" if payload["visual_plan"]["kind"] == "flow" else "flow"
+                    assert f'kind:"{other}"' not in system
+                else:
+                    assert payload["visual_plan"] == "discover"
+                    assert "不写图的字段" in system
             assert set(payload) == keys
             assert 1 <= len(payload["placements"]) <= 8
             assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
@@ -254,7 +274,8 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
             assert all(s["id"] == f"R{i+1}" for i, s in enumerate(payload["sources"]))
             texts = " ".join(s["text"] for s in payload["sources"])
             assert FLOW_SOURCE in texts and BARS_SOURCE in texts
-            assert '"flow"' in system and '"bars"' in system
+            if "unsupported_relations" in payload:
+                assert '"flow"' in system and '"bars"' in system
     for fmt in ("md", "txt"):
         exported = client.get(result_uri + "/notes", params={"format":fmt})
         assert exported.status_code == 200

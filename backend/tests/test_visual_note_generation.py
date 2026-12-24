@@ -21,6 +21,37 @@ def test_unspecified_new_quote_can_resolve_solely_to_the_present_note():
     assert _candidate_result([{**expected, "source_ref": "R1"}], BODY, [MATERIAL]) == ([], True)
 
 
+def test_numbered_note_reference_is_exact_and_cannot_override_provenance():
+    from app.analysis.visual_pass import _note_refs
+    refs = _note_refs({"finished_markdown": BODY, "sources": [MATERIAL]})
+    assert refs == {"N1": BODY}
+    suggestion = {k: v for k, v in COMP.items() if k != "evidence"}
+    suggestion["note_ref"] = "N1"
+    assert _candidate_result([suggestion], BODY, [MATERIAL], note_refs=refs) == (
+        [{**COMP, "evidence_source": "note"}], False)
+    for invalid in ({"note_ref": "N2"}, {"source_ref": "R1"}, {"evidence": BODY}, {"evidence_source": "material"}):
+        assert _candidate_result([{**suggestion, **invalid}], BODY, [MATERIAL], note_refs=refs) == ([], True)
+    assert _candidate_result([suggestion], BODY, [MATERIAL], note_refs={"N1": "An invented note."}) == ([], True)
+
+
+def test_numbered_note_refs_recover_independent_edge_quotes_without_joining():
+    first = "The council may approve a request under the stated condition."
+    second = "The court independently examines unresolved objections."
+    markdown = first + "\n\n" + second
+    from app.analysis.visual_pass import _note_refs
+    refs = _note_refs({"finished_markdown": markdown})
+    first_ref = next(k for k,v in refs.items() if v == first)
+    second_ref = next(k for k,v in refs.items() if v == second)
+    suggested = {"kind":"interpretation", "question":"Who makes these decisions?", "anchor":first,
+                 "nodes":["Council", "Court", "Request"], "edges":[
+                     {"source":"Council", "target":"Request", "label":"may approve", "note_ref":first_ref},
+                     {"source":"Court", "target":"Request", "label":"examines objections", "note_ref":[first_ref, second_ref]}]}
+    resolved, = _resolve_source_refs([suggested], [], markdown, note_refs=refs)
+    assert resolved["edges"][0]["evidence"] == first
+    assert resolved["edges"][1]["evidence"] == [first, second]
+    assert all(e["evidence_source"] == "note" for e in resolved["edges"])
+
+
 def test_only_completed_note_prose_is_eligible_without_material():
     class Model:
         settings = SimpleNamespace(llm_input_text_limit=5000)
