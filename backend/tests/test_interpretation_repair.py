@@ -24,11 +24,19 @@ def execute(revision, *, first=(True, False), verify_new=True, too_large=False):
                 assert "unsupported_relations" in visual_messages(payload)[0]["content"]
                 return validate({"visuals":deepcopy(revision)})
             assert "unsupported_relations" not in payload and "finished_markdown" not in payload
+            assert payload["reader_prose"] == BODY
+            candidate, = payload["figures"]
+            assert candidate["id"] == "F1" and candidate["kind"] == "interpretation"
+            assert all(edge["evidence"] in payload["contexts"][ref]
+                       for edge in candidate["edges"] for ref in edge["context_refs"])
             if first is None:
                 raise TimeoutError()
             flags=first if len(self.calls)==2 else [verify_new]*len(payload["figures"][0]["edges"])
             return validate({"reviews":[{"id":edge["id"],"supported":flag}
-                    for edge,flag in zip(payload["figures"][0]["edges"], flags,strict=True)]})
+                    for edge,flag in zip(payload["figures"][0]["edges"], flags,strict=True)],
+                "editorial": [{"id": candidate["id"],
+                               "plain_answer": "Uncertainty can encourage curiosity and return.",
+                               "verdict": "diagram_clearer"}]})
     model=Model()
     original={"complete":True,"chapters":[{"chapter_id":"1","markdown":BODY,"source_ids":["a","b"]}]}
     sources=[{"id":"a","text":FIRST},{"id":"b","text":SECOND}]

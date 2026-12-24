@@ -362,6 +362,9 @@ def test_document_model_never_calls_video_input_processing():
             payload = {"evidence": [{"id": "F1", "text": "材料"}]}
             if operation == "visuals":
                 payload = {"chapter_id":"C1", "finished_markdown":"A finished note.", "sources":["Original material."]}
+            if operation == "visuals_verify":
+                payload = {"chapter_id": "C1", "reader_prose": "A finished note.",
+                           "figures": [], "contexts": {"C1": "Original material."}}
             messages = model.messages(operation, payload)
             if operation == "visuals_verify":
                 # Review is deliberately independent of generation preferences.

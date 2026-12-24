@@ -89,12 +89,20 @@ def test_only_independent_complete_acceptance_persists_figure(reply, keep):
                 return validate({"visuals": [FIGURE, FLOW]})
             assert operation == "visuals_verify"
             assert "finished_markdown" not in payload
-            pair, = payload["figures"]
+            assert payload["reader_prose"] == BODY
+            pair, flow = payload["figures"]
+            assert pair["id"] == "F1" and pair["kind"] == "interpretation"
+            assert flow == {"id": "F2", "kind": "flow", "question": FLOW["question"],
+                            "anchor": FLOW["anchor"], "stages": FLOW["stages"]}
+            assert BODY not in payload["contexts"].values()
             for edge in pair["edges"]:
                 assert all(edge["evidence"] in payload["contexts"][i] for i in edge["context_refs"])
             if reply is None:
                 raise TimeoutError()
-            return validate({"reviews": reply})
+            return validate({"reviews": reply, "editorial": [
+                {"id": "F1", "plain_answer": ANCHOR, "verdict": "diagram_clearer"},
+                {"id": "F2", "plain_answer": "Collect, then review, then publish.", "verdict": "diagram_clearer"},
+            ]})
 
     note = {"complete": True, "chapters": [{"chapter_id": "C1", "markdown": BODY, "source_ids": ["u1", "u2", "u3"]}]}
     records = [{"id": f"u{i+1}", "text": text} for i, text in enumerate(SOURCES)]
@@ -102,7 +110,15 @@ def test_only_independent_complete_acceptance_persists_figure(reply, keep):
     output = asyncio.run(illustrate_note(note, records, "document", model, {}))
     assert model.calls == ["visuals", "visuals_verify"]
     assert output["chapters"][0]["markdown"] == BODY
-    assert output["chapters"][0]["visuals"] == ([FIGURE, FLOW] if keep else [FLOW])
+    if keep:
+        assert output["chapters"][0]["visuals"] == [FIGURE, FLOW]
+    elif reply == [{"id": "F1E1", "supported": True}, {"id": "F1E2", "supported": False}]:
+        # A complete, valid independent review can reject one diagram while retaining another.
+        assert output["chapters"][0]["visuals"] == [FLOW]
+    else:
+        # Missing/duplicate/ill-typed verdicts or timeout invalidate the shared review.
+        # Neither a graph nor a flow can fall back to unreviewed.
+        assert "visuals" not in output["chapters"][0]
     assert "visuals" not in note["chapters"][0]
 
 
@@ -112,4 +128,8 @@ def test_review_uses_independent_messages_and_schema(client):
     messages = model.messages("visuals_verify", {"chapter_id": "C1", "figures": []})
     assert [m["role"] for m in messages] == ["system", "user"]
     assert "supported" in messages[0]["content"]
-    assert client.schemas["visuals_verify"].model_validate({"reviews": [{"id": "F1E1", "supported": False}]})
+    assert "reader_prose" in messages[0]["content"] and "plain_answer" in messages[0]["content"]
+    schema = client.schemas["visuals_verify"]
+    decision = {"id": "F1", "plain_answer": ANCHOR, "verdict": "text_clearer"}
+    assert schema.model_validate({"reviews": [{"id": "F1E1", "supported": False}], "editorial": [decision]})
+    assert schema.model_validate({"reviews": [], "editorial": [decision]})

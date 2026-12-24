@@ -30,8 +30,15 @@ class VisualReview(Record):
     supported: bool = Field(strict=True)
 
 
+class EditorialDecision(Record):
+    id: str = Field(min_length=2, max_length=3, strict=True)
+    plain_answer: str = Field(min_length=1, max_length=240, strict=True)
+    verdict: Literal["text_clearer", "unclear", "diagram_clearer"]
+
+
 class VisualReviews(Record):
-    reviews: list[VisualReview] = Field(min_length=1, max_length=24)
+    reviews: list[VisualReview] = Field(max_length=24)
+    editorial: list[EditorialDecision] = Field(min_length=1, max_length=2)
 
 
 class ConciseNote(VisualDraft):

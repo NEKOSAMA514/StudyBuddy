@@ -1,0 +1,68 @@
+"""Generation-only editor decisions; original evidence approval does not imply utility."""
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from app.analysis.visual_pass import _review_reading_value
+from app.analysis.visual_material import VisualJob
+
+
+SOURCE = "The lab technician supplies the sterile container and the receptionist completes the cover sheet."
+BODY = "The technician supplies the container; the receptionist fills out the cover sheet."
+EDGE = {"source": "Technician", "label": "supplies", "target": "Container", "evidence": SOURCE}
+CARD = {"kind": "interpretation", "question": "Who supplies what?", "anchor": BODY,
+        "nodes": ["Technician", "Container"], "edges": [EDGE]}
+JOB = VisualJob({"chapter_id": "C1"}, BODY, (SOURCE,))
+BRANCH = {"kind": "graph", "question": "Which routes remain open?", "anchor": BODY,
+          "evidence": SOURCE, "nodes": ["Hub", "Detour", "Exit"], "edges": [
+              {"source": "Hub", "label": "bypass", "target": "Detour", "evidence": SOURCE},
+              {"source": "Detour", "label": "rejoins", "target": "Exit", "evidence": SOURCE}]}
+
+
+def editorial(fid, verdict):
+    return {"id": fid, "verdict": verdict, "plain_answer": "A short, independent answer in prose."}
+
+
+class Reviewer:
+    settings = SimpleNamespace(llm_input_text_limit=8000)
+
+    def __init__(self, result):
+        self.result, self.calls = result, []
+
+    def input_characters(self, _, payload):
+        return 400
+
+    async def generate(self, operation, payload, validate):
+        assert operation == "visuals_verify"
+        self.calls.append(payload)
+        return validate(self.result)
+
+
+@pytest.mark.parametrize("verdict", ["text_clearer", "unclear"])
+@pytest.mark.parametrize("factual", [False, True])
+def test_rejects_redundant_or_unreadable_whole_card_regardless_of_edge_support(verdict, factual):
+    model = Reviewer({"reviews": [{"id": "F1E1", "supported": factual}],
+                      "editorial": [editorial("F1", verdict)]})
+    rejected = []
+    assert asyncio.run(_review_reading_value([CARD], JOB, model, rejected)) == []
+    assert rejected == []   # normal omission is not a request to redraw
+    review, = model.calls
+    assert review["reader_prose"] == BODY and review["contexts"] == {"C1": SOURCE}
+    assert "plain_answer" not in CARD
+
+
+def test_different_decisions_in_one_request_stay_attached_to_the_right_figure():
+    model = Reviewer({"reviews": [{"id": "F1E1", "supported": True}],
+                      "editorial": [editorial("F2", "diagram_clearer"), editorial("F1", "text_clearer")]})
+    assert asyncio.run(_review_reading_value([CARD, BRANCH], JOB, model)) == [BRANCH]
+    draft = model.calls[0]["figures"][1]
+    assert draft["edges"] == [{k: e[k] for k in ("source", "label", "target")} for e in BRANCH["edges"]]
+
+
+@pytest.mark.parametrize("decisions", [[], [editorial("F9", "diagram_clearer")],
+    [editorial("F1", "diagram_clearer"), editorial("F1", "text_clearer")],
+    [{"id": "F1", "verdict": "diagram_clearer", "plain_answer": "   "}]])
+def test_missing_duplicate_or_mismatched_editorial_ruling_is_not_approval(decisions):
+    model = Reviewer({"reviews": [{"id": "F1E1", "supported": True}], "editorial": decisions})
+    assert asyncio.run(_review_reading_value([CARD], JOB, model)) == []
