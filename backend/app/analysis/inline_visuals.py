@@ -709,6 +709,17 @@ def checked_visuals(raw, markdown, sources, *, note_passages=None):
         return any(left <= pos and pos + len(anchor) <= right for left, right in spans)
     accepted = []
     for item in raw[:2]:
+        if isinstance(item, dict) and item.get("kind") == "drawing":
+            from .model_drawing import checked_svg
+            anchor, quote, question = (item.get(key) for key in ("anchor", "evidence", "question"))
+            if (item.get("evidence_source") == "note" and isinstance(anchor, str) and 6 <= len(anchor) <= 180
+                    and renderable(anchor) and not any(v["anchor"] == anchor for v in accepted)
+                    and isinstance(question, str) and 2 <= len(question.strip()) <= 96
+                    and isinstance(quote, str) and 6 <= len(quote.strip()) <= 300
+                    and _exact_evidence(quote, note_passages) and (svg := checked_svg(item.get("svg")))):
+                accepted.append({"kind":"drawing", "question":question.strip(), "anchor":anchor,
+                                 "evidence_source":"note", "evidence":quote, "svg":svg})
+            continue
         if isinstance(item, dict) and "section" in item:
             item = dict(item)
             section = item.pop("section")

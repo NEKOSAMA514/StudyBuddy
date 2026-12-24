@@ -22,6 +22,10 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
   const noteSteps = { ...fixture.visuals[1], question: "Note steps", anchor: "Steps note anchor", evidence: ["Steps note evidence", "A separate steps excerpt"], evidence_source: "note" };
   const noteFlow = { kind: "flow", question: "Note flow", anchor: "Flow note anchor", evidence: "Flow note evidence", evidence_source: "note", stages: ["Collect", "Submit"] };
   const noteBars = { kind: "bars", question: "Note bars", anchor: "Bars note anchor", evidence: "Bars note evidence", evidence_source: "note", unit: "s", series: [{ label: "A", value: 2 }, { label: "B", value: 3 }] };
+  const noteDrawing = {
+    kind: "drawing", question: "Note drawing", anchor: "Drawing note anchor", evidence: "Drawing note evidence", evidence_source: "note",
+    svg: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="240" viewBox="0 0 640 240"><rect x="10" y="10" width="620" height="220" fill="#f4f6f5"/><circle cx="120" cy="120" r="48" fill="#246355"/><text x="200" y="120" fill="#222" font-size="24">\u793a\u610f A &amp; B, 100%</text></svg>',
+  };
   const noteScene = {
     kind: "scene", question: "Note scene", anchor: "Scene note anchor", evidence: "Scene note evidence", evidence_source: "note",
     entities: ["Pressure"], frames: [{ label: "Start", evidence: "Pressure is steady.", states: ["Unchanged"] }, { label: "End", evidence: "Pressure increases.", states: ["Increases"] }],
@@ -37,7 +41,7 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
       { source: "B", target: "C", label: "contains", evidence: ["B contains C in the note.", "Another independent note excerpt."], evidence_source: "note" },
     ],
   };
-  const visuals = [oldCompare, noteCompare, noteSteps, noteFlow, noteBars, noteScene, noteGraph, mixed];
+  const visuals = [oldCompare, noteCompare, noteSteps, noteFlow, noteBars, noteDrawing, noteScene, noteGraph, mixed];
   const markdown = visuals.map(v => v.anchor).concat(visuals.filter(v => v.evidence_source === "note").flatMap(v => v.evidence), noteScene.frames.map(f => f.evidence), mixed.edges[1].evidence, noteGraph.edges[0].evidence).flat().join("\n\nUnrelated paragraph.\n\n");
   // Replay the persisted API shape through the actual document reader; no cloud model call.
   await page.route(/\/api\/v1\/document-analyses\/[^/?]+$/, async route => {
@@ -50,7 +54,7 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
   await page.reload();
 
   const figure = (q: string) => page.getByRole("figure", { name: q, exact: true });
-  for (const v of [oldCompare, noteCompare, noteSteps, noteFlow, noteBars, noteScene]) {
+  for (const v of [oldCompare, noteCompare, noteSteps, noteFlow, noteBars, noteDrawing, noteScene]) {
     const disclosure = figure(v.question).locator(":scope > details.inline-visual-evidence");
     await expect(disclosure).not.toHaveAttribute("open", "");
     for (const part of [v.evidence].flat()) await expect(disclosure.getByText(part, { exact: true })).toBeHidden();
@@ -61,6 +65,13 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
     else await expect(disclosure.locator(".inline-visual-evidence-excerpt")).toHaveCount(0);
     await disclosure.locator("summary").click();
   }
+  const drawing = figure(noteDrawing.question);
+  const image = drawing.getByRole("img", { name: noteDrawing.question, exact: true });
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.complete && node.naturalWidth === 640)).toBe(true);
+  expect(decodeURIComponent((await image.getAttribute("src"))!.split(",")[1])).toBe(noteDrawing.svg);
+  await expect(drawing.locator("svg,object,iframe")).toHaveCount(0);
+  await drawing.screenshot({ path: test.info().outputPath("drawing-desktop.png") });
   await figure(noteScene.question).getByRole("button", { name: /Start/ }).click();
   const sceneEvidence = figure(noteScene.question).locator(".inline-visual-scene-evidence");
   await expect(sceneEvidence).not.toHaveAttribute("open", "");
@@ -97,6 +108,12 @@ test("reader keeps material, note and mixed evidence distinguishable and collaps
   await mixGraph.screenshot({ path: test.info().outputPath("mixed-expanded.png") });
   await page.setViewportSize({ width: 375, height: 1000 });
   await page.waitForTimeout(400);
+  const figureBox = (await drawing.boundingBox())!;
+  const imageBox = (await image.boundingBox())!;
+  expect(imageBox.width).toBeLessThanOrEqual(figureBox.width);
+  expect(imageBox.x + imageBox.width).toBeLessThanOrEqual(375);
+  expect(imageBox.height / imageBox.width).toBeCloseTo(240 / 640, 2);
+  await drawing.screenshot({ path: test.info().outputPath("drawing-mobile.png") });
   for (const part of mixed.edges[1].evidence) await expect(rows.nth(1).getByText(part, { exact: true })).toBeVisible();
   await mixGraph.screenshot({ path: test.info().outputPath("mixed-mobile.png") });
 });

@@ -103,6 +103,18 @@
   height: auto;
   overflow: visible;
 }
+.inline-visual-model-drawing {
+  padding: clamp(8px, 2cqi, 16px);
+  min-width: 0;
+}
+.inline-visual-model-drawing img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  background: #fff;
+  border-radius: 6px;
+}
 .inline-visual-edge {
   fill: none;
   stroke: var(--reading-muted, var(--text-secondary, #53665d));

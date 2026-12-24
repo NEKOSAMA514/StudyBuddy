@@ -1,18 +1,19 @@
-"""New trajectories must prove both their reading value and the ordering of every point."""
+"""Legacy trajectory reviewer and stored format compatibility."""
 import asyncio
 from copy import deepcopy
 
 import pytest
 
 from app.analysis.inline_visuals import checked_visuals
-from app.analysis.visual_pass import illustrate_note
+from app.analysis.visual_pass import _review_reading_value
+from app.analysis.visual_material import VisualJob
 from .test_trajectory_visuals import trajectory, ANCHOR, SOURCES
 from .test_visual_editorial_gate import Reviewer
 
 
 @pytest.mark.parametrize("mode", ["process", "trend"])
 @pytest.mark.parametrize("outcome", ["show", "text", "misattribution", "incomplete"])
-def test_production_generation_and_reload_preserve_only_supported_trajectory(mode, outcome):
+def test_legacy_review_and_validation_preserve_only_supported_trajectory(mode, outcome):
     fig = trajectory(mode=mode)
     inputs = [{"id": f"u{i}", "text": s} for i,s in enumerate(SOURCES)]
     note = {"complete": True, "chapters": [{"chapter_id": "C1", "markdown": ANCHOR,
@@ -23,8 +24,6 @@ def test_production_generation_and_reload_preserve_only_supported_trajectory(mod
             pass
         async def generate(self, operation, payload, validate):
             calls.append(operation)
-            if operation == "visuals":
-                return validate({"visuals": [deepcopy(fig)]})
             card, = payload["figures"]
             assert card["mode"] == mode and card["axis"] == fig["axis"]
             assert [payload["contexts"][r] for r in card["context_refs"]] == SOURCES
@@ -48,9 +47,9 @@ def test_production_generation_and_reload_preserve_only_supported_trajectory(mod
     model = Model(None)
     from types import SimpleNamespace
     model.settings = SimpleNamespace(llm_input_text_limit=20000, llm_section_concurrency=1)
-    output = asyncio.run(illustrate_note(note, inputs, "document", model, {}))
-    assert calls == ["visuals", "visuals_verify"]
+    job = VisualJob(note["chapters"][0], ANCHOR, tuple(SOURCES))
+    saved = asyncio.run(_review_reading_value([deepcopy(fig)], job, model))
+    assert calls == ["visuals_verify"]
     assert note["chapters"][0] == {"chapter_id": "C1", "markdown": ANCHOR, "source_ids": [r["id"] for r in inputs]}
-    saved = output["chapters"][0].get("visuals", [])
     assert saved == ([fig] if outcome == "show" else [])
     assert checked_visuals(saved, ANCHOR, SOURCES) == saved

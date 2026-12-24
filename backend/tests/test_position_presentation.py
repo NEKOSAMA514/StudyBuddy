@@ -141,17 +141,21 @@ def test_nonmatching_or_ambiguous_position_plans_do_not_create_candidates(plan, 
     assert position_note_candidate(plan, body, {}) is None
 
 
-def test_exact_lossless_pair_is_illustrated_without_a_provider_request():
+def test_exact_lossless_pair_does_not_trigger_local_drawing_in_production():
     from types import SimpleNamespace
     from app.analysis.visual_pass import illustrate_note
     class Model:
         settings = SimpleNamespace(llm_input_text_limit=20000, llm_section_concurrency=1)
+        calls = []
         def check_stop(self): pass
         def input_characters(self, *args): return 100
-        async def generate(self, *args): raise AssertionError("should not contact the provider")
+        async def generate(self, operation, payload, validate):
+            self.calls.append(operation)
+            assert payload["visual_plan"] == "direct"
+            assert payload["sources"] == []
+            return validate({"visuals": []})
     note = {"complete":True, "chapters":[{"chapter_id":"C1", "markdown":BODY}]}
-    result = asyncio.run(illustrate_note(note, [], "document", Model(), {}))
-    chapter, = result["chapters"]
-    assert chapter["markdown"] == BODY
-    fig, = chapter["visuals"]
-    assert fig["items"] == FIGURE["items"] and fig["presentation"] == {"mode":"replace","source":SOURCE}
+    model = Model()
+    result = asyncio.run(illustrate_note(note, [], "document", model, {}))
+    assert model.calls == ["visuals"]
+    assert result == note

@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 from app.analysis.inline_visuals import checked_visuals
-from app.analysis.visual_material import visual_jobs
-from app.analysis.visual_pass import _candidate_feedback, _candidate_result, illustrate_note
+from app.analysis.visual_material import VisualJob
+from app.analysis.visual_pass import _candidate_feedback, _candidate_result, _review_reading_value
 from app.documents.model import DocumentModelClient
 from app.videos.model import ModelClient
 
@@ -75,7 +75,7 @@ def test_disconnected_interpretation_reports_clusters_and_nonliteral_edge_before
     ([{"id": "F1E1", "supported": True}, {"id": "F1E2", "supported": "true"}], False),
     (None, False),
 ])
-def test_only_independent_complete_acceptance_persists_figure(reply, keep):
+def test_legacy_reviewer_only_accepts_independently_supported_figures(reply, keep):
     class FakeModel:
         settings = SimpleNamespace(llm_input_text_limit=25000, llm_section_concurrency=1)
         calls = []
@@ -85,8 +85,6 @@ def test_only_independent_complete_acceptance_persists_figure(reply, keep):
             return 100
         async def generate(self, operation, payload, validate):
             self.calls.append(operation)
-            if operation == "visuals":
-                return validate({"visuals": [FIGURE, FLOW]})
             assert operation == "visuals_verify"
             assert "finished_markdown" not in payload
             assert payload["reader_prose"] == BODY
@@ -105,26 +103,22 @@ def test_only_independent_complete_acceptance_persists_figure(reply, keep):
                 {"id": "F2", "plain_answer": "Collect, then review, then publish.", "verdict": "diagram_clearer"},
             ]}, payload))
 
-    note = {"complete": True, "chapters": [{"chapter_id": "C1", "markdown": BODY, "source_ids": ["u1", "u2", "u3"]}]}
-    records = [{"id": f"u{i+1}", "text": text} for i, text in enumerate(SOURCES)]
+    chapter = {"chapter_id": "C1", "markdown": BODY}
+    job = VisualJob(chapter, BODY, tuple(SOURCES))
     model = FakeModel()
-    output = asyncio.run(illustrate_note(note, records, "document", model, {}))
-    assert model.calls == ["visuals", "visuals_verify"]
-    assert output["chapters"][0]["markdown"] == BODY
+    output = asyncio.run(_review_reading_value([FIGURE, FLOW], job, model))
+    assert model.calls == ["visuals_verify"]
     if keep:
-        assert output["chapters"][0]["visuals"] == [FIGURE, FLOW]
+        assert output == [FIGURE, FLOW]
     elif reply is not None:
-        # Invalid, incomplete or unsupported checks for one diagram cannot
-        # erase the complete, valid independent review of the other.
-        assert output["chapters"][0]["visuals"] == [FLOW]
+        assert output == [FLOW]
     else:
-        # Provider timeout means neither diagram received any valid review.
-        assert "visuals" not in output["chapters"][0]
-    assert "visuals" not in note["chapters"][0]
+        assert output == []
+    assert chapter == {"chapter_id": "C1", "markdown": BODY}
 
 
 @pytest.mark.parametrize("client", [DocumentModelClient, ModelClient])
-def test_review_uses_independent_messages_and_schema(client):
+def test_legacy_review_uses_independent_messages_and_schema(client):
     model = object.__new__(client)
     messages = model.messages("visuals_verify", {"chapter_id": "C1", "figures": []})
     assert [m["role"] for m in messages] == ["system", "user"]

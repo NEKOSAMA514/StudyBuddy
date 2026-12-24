@@ -24,12 +24,11 @@ FLOW = {"kind": "flow", "question": "What is the order of operations?",
 BARS = {"kind": "bars", "question": "How do the measurements compare?",
         "anchor": BARS_ANCHOR, "evidence": BARS_SOURCE, "unit": "ms",
         "series": [{"label":"A", "value":0}, {"label":"B", "value":12.5}]}
-BARS_WITH_FOCUS = {**BARS, "focus":{"relation":"difference","labels":["B","A"],
-                                   "value":12.5,"claim":BARS_ANCHOR}}
-INTERPRETATION = {"kind": "interpretation", "question": "How does the process progress?", "anchor": FLOW_ANCHOR,
-                  "nodes": ["Gathering", "Checking", "Release"], "edges": [
-                      {"source": "Gathering", "target": "Checking", "label": "followed by", "evidence": "Collect data -> Validate data"},
-                      {"source": "Checking", "target": "Release", "label": "followed by", "evidence": "Validate data -> Publish report."}]}
+DRAWING = {"kind": "drawing", "question": "How does the process progress?",
+           "anchor": FLOW_ANCHOR, "evidence_source": "note", "evidence": FLOW_ANCHOR,
+           "svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect x="2" y="2" width="20" height="16" fill="#123456"/><path d="M22 10 L78 10" stroke="#123456"/><rect x="78" y="2" width="20" height="16" fill="#123456"/></svg>'}
+SECOND_DRAWING = {**DRAWING, "question": "How do the measurements compare?",
+                  "anchor": BARS_ANCHOR, "evidence": BARS_ANCHOR}
 ANCHOR = "Reference assignment points to the same object."
 FIGURE = {"kind":"compare", "anchor":ANCHOR, "question":"What changes on assignment?",
           "evidence":"Value assignment copies the value; reference assignment points to an object.",
@@ -62,70 +61,34 @@ def install_model(monkeypatch, case, kind):
         payload = next(json.loads(m["content"]) for m in body["messages"]
                        if m["role"] == "user" and m["content"].startswith("{"))
         if "figures" in payload:
-            operation = "visuals_verify"
-            previous = sum(op == "visuals_verify" for op, _, _ in calls)
-            if case == "mixed_incomplete_review" and previous:
-                assert previous == 1
-                assert [m["role"] for m in body["messages"]] == ["system", "user", "assistant", "user"]
-                prior = json.loads(body["messages"][2]["content"])
-                assert [d["id"] for d in prior["editorial"]] == ["F1"]
-                assert "visual_review_ids_must_match" in body["messages"][3]["content"]
-            else:
-                assert len(body["messages"]) == 2
-            assert FLOW_ANCHOR in payload["reader_prose"] and BARS_ANCHOR in payload["reader_prose"]
-            assert "finished_markdown" not in payload and "unsupported_relations" not in payload
-            if case.startswith("interpretation"):
-                figure, = payload["figures"]
-                assert figure["id"] == "F1"
-                assert figure["kind"] == "interpretation"
-                assert figure["edges"][0]["id"] == "F1E1"
-                assert all(edge["evidence"] in payload["contexts"][ref]
-                           for edge in figure["edges"] for ref in edge["context_refs"])
-                if case == "interpretation_provider_error":
-                    calls.append((operation, body, payload))
-                    return httpx.Response(403, json={"error":{"message":"Access denied"}})
-                reviews = [{"id":"F1E1", "supported":True},
-                           {"id":"F1E2", "supported":case == "interpretation"}]
-            else:
-                assert case in ("grounded", "staged", "corrected", "flow_text_clearer", "flow_provider_error",
-                                "bars_text_clearer", "mixed_incomplete_review")
-                flow, bars = payload["figures"]
-                assert flow == {"id": "F1", "kind": "flow", "question": FLOW["question"],
-                                "anchor": FLOW_ANCHOR, "stages": FLOW["stages"]}
-                assert bars == {"id": "F2", "kind": "bars", "question": BARS["question"],
-                                "anchor": BARS_ANCHOR, "unit": BARS["unit"], "series": BARS["series"]}
-                assert payload["contexts"] == {}
-                if case == "flow_provider_error":
-                    calls.append((operation, body, payload))
-                    return httpx.Response(403, json={"error":{"message":"Access denied"}})
-                reviews = []
-            decisions = [{
-                "id": figure["id"], "plain_answer": "A concise independent answer.",
-                "verdict": "text_clearer" if (case == "flow_text_clearer" and figure["kind"] == "flow"
-                                               or case == "bars_text_clearer" and figure["kind"] == "bars")
-                           else "diagram_clearer"} for figure in payload["figures"]]
-            if case == "mixed_incomplete_review":
-                decisions.pop()
-            from .visual_review_fakes import observed_review
-            value = observed_review({"reviews": reviews, "editorial": decisions}, payload)
+            pytest.fail("Production must not make a second paid review request")
         elif "finished_markdown" in payload:
             operation = "visuals"
-            attempt = sum(op == "visuals" for op, _, _ in calls) + 1
-            if case == "staged":
-                # A plan is not a drawing; it cannot trigger another paid draw.
-                value = {"visuals": [{"kind": f["kind"], "question": f["question"], "anchor": f["anchor"]}
-                                     for f in (FLOW, BARS)]}
-            elif case in ("grounded", "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
-                        "mixed_incomplete_review") or case == "corrected" and attempt == 2:
-                value = {"visuals": [FLOW, BARS_WITH_FOCUS]}
-            elif case.startswith("interpretation"):
-                value = {"visuals": [INTERPRETATION]}
+            drawing = {**DRAWING, "chapter_id": payload["chapter_id"]}
+            second = {**SECOND_DRAWING, "chapter_id": payload["chapter_id"]}
+            if case == "grounded":
+                value = {"visuals": [drawing, second]}
+            elif case == "compact":
+                value = {"visuals": [{k:v for k,v in drawing.items() if k not in ("anchor", "evidence_source")}]}
+            elif case == "wrong_source":
+                value = {"visuals": [{**drawing, "evidence_source": "source"}]}
+            elif case == "mixed":
+                value = {"visuals": [drawing, {**second, "evidence": "Not in the note."}]}
+            elif case == "legacy":
+                value = {"visuals": [{**FLOW, "chapter_id": payload["chapter_id"]}]}
+            elif case == "staged":
+                value = {"visuals": [{k:v for k,v in drawing.items() if k != "svg"}]}
             elif case == "empty":
                 value = {"visuals": []}
-            elif case == "replica":
-                value = {"visuals": [BARS]}
-            elif case in ("ungrounded", "corrected"):
-                value = {"visuals": [{**FLOW, "evidence":"Not in the supplied material."}]}
+            elif case == "wrong_chapter":
+                value = {"visuals": [{**drawing, "chapter_id": "unknown"}]}
+            elif case == "ungrounded":
+                value = {"visuals": [{**drawing, "evidence": "Not in the note."}]}
+            elif case == "truncated":
+                value = {"visuals": [{**drawing, "svg": drawing["svg"][:-6]}]}
+            elif case == "provider_truncated":
+                calls.append((operation, body, payload))
+                return httpx.Response(200, json={"choices":[{"finish_reason":"length", "message":{"content":json.dumps({"visuals":[drawing]})}}]})
             elif case == "invalid":
                 value = {"visuals": {"invalid": True}}
             else:
@@ -168,10 +131,8 @@ def install_model(monkeypatch, case, kind):
     return calls
 
 
-@pytest.mark.parametrize("case", ["grounded", "staged", "empty", "replica", "ungrounded", "invalid", "corrected", "provider_error",
-                                  "interpretation", "interpretation_rejected", "interpretation_provider_error",
-                                  "flow_text_clearer", "flow_provider_error", "bars_text_clearer",
-                                  "mixed_incomplete_review"])
+@pytest.mark.parametrize("case", ["grounded", "compact", "mixed", "staged", "empty", "legacy", "wrong_chapter",
+                                  "wrong_source", "ungrounded", "truncated", "provider_truncated", "invalid", "provider_error"])
 @pytest.mark.parametrize("style", ["concise", "detailed"])
 @pytest.mark.parametrize("kind", ["document", "video"])
 def test_figures_generated_after_completed_note_in_real_pipeline(
@@ -202,26 +163,22 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
     chapter, = result["chapters"]
     assert FLOW_ANCHOR in chapter["markdown"] and BARS_ANCHOR in chapter["markdown"]
     assert "<!-- visuals:" not in chapter["markdown"]
-    if case == "grounded":
-        assert chapter.get("visuals") == [FLOW, BARS], [(op, payload) for op, _, payload in calls]
-    elif case == "interpretation":
-        assert chapter.get("visuals") == [INTERPRETATION], [(op, payload) for op, _, payload in calls]
-    elif case == "flow_text_clearer":
-        # A separately approved useful chart survives another figure's normal omission.
-        assert chapter.get("visuals") == [BARS]
-    elif case in ("bars_text_clearer", "mixed_incomplete_review"):
-        assert chapter.get("visuals") == [FLOW]
+    if case in ("grounded", "compact", "mixed"):
+        expected = [DRAWING]  # one complete picture per model packet
+        actual = chapter["visuals"]
+        assert len(actual) == len(expected)
+        for saved, desired in zip(actual, expected, strict=True):
+            assert {k:saved[k] for k in desired if k != "svg"} == {k:v for k,v in desired.items() if k != "svg"}
+            assert saved["svg"] == desired["svg"]
+        # GET again exercises persisted figures rather than retaining generator state.
+        assert client.get(result_uri).json()["chapters"][0]["visuals"] == actual
     else:
         assert "visuals" not in chapter
 
     operations = [op for op, _, _ in calls]
     first_visual = operations.index("visuals")
     assert "chapters" in operations[:first_visual] if style == "detailed" else "concise" in operations[:first_visual]
-    expected_visuals = ["visuals"]
-    if case.startswith(("interpretation", "flow_")) or case in (
-            "grounded", "bars_text_clearer", "mixed_incomplete_review"):
-        expected_visuals += ["visuals_verify"]
-    assert operations[first_visual:] == expected_visuals
+    assert operations[first_visual:] == ["visuals"]
     if style == "detailed":
         assert "overview" in operations[:first_visual]
     assert (task["request_count"] if kind == "document" else result["model_requests"]) == len(calls)
@@ -237,16 +194,13 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
             assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
             assert payload["chapter_id"] == chapter["chapter_id"]
             assert FLOW_ANCHOR in payload["finished_markdown"] and BARS_ANCHOR in payload["finished_markdown"]
-            assert all(s["id"] == f"R{i+1}" for i, s in enumerate(payload["sources"]))
-            texts = " ".join(s["text"] for s in payload["sources"])
-            assert FLOW_SOURCE in texts and BARS_SOURCE in texts
-            if "unsupported_relations" in payload:
-                assert '"flow"' in system and '"bars"' in system
+            assert payload["sources"] == []
+            assert '"drawing"' in system
     for fmt in ("md", "txt"):
         exported = client.get(result_uri + "/notes", params={"format":fmt})
         assert exported.status_code == 200
         assert FLOW_ANCHOR in exported.text and BARS_ANCHOR in exported.text
-        assert FLOW["question"] not in exported.text and BARS["question"] not in exported.text
+        assert DRAWING["question"] not in exported.text and SECOND_DRAWING["question"] not in exported.text
 
 
 def test_detailed_marker_is_optional_data_and_invalid_json_does_not_affect_following_chapter():
@@ -270,7 +224,7 @@ def test_marker_caps_repeated_arrays_and_ignores_deeply_nested_json():
 
 @pytest.mark.parametrize("second_kind,gap,accepted", [("speech", 0.1, True), ("frame", 0.1, False),
                                                      ("speech", 10.0, False)])
-def test_visual_material_only_joins_original_adjacent_speech(second_kind, gap, accepted):
+def test_legacy_visual_material_only_joins_original_adjacent_speech(second_kind, gap, accepted):
     from app.analysis.visual_material import visual_jobs
     first, second = "Host A receives and forwards messages.", "Host B receives and handles messages."
     records = [{"id":"one","kind":"speech","text":first,"start_seconds":0.0,"end_seconds":2.0},
@@ -288,7 +242,7 @@ def test_visual_material_only_joins_original_adjacent_speech(second_kind, gap, a
         assert "visuals" not in result
     assert "visuals" not in chapter
 
-def test_visual_material_arrangement_only_illustrates_retained_sections():
+def test_legacy_visual_material_arrangement_only_illustrates_retained_sections():
     from app.analysis.visual_material import visual_jobs
     from app.videos.concise_arrangement import assemble, section_catalog
     chapter = {"chapter_id": "S1", "title": "Assignments", "evidence_ids": ["raw"],

@@ -18,6 +18,14 @@ export type InlineVisualSpec =
   | MatrixSpec
   | PositionSpec
   | {
+      kind: "drawing";
+      anchor: string;
+      question: string;
+      evidence: string;
+      evidence_source: "note";
+      svg: string;
+    }
+  | {
       kind: "compare";
       anchor: string;
       question: string;
@@ -387,6 +395,7 @@ function Bars({ visual }: { visual: Extract<InlineVisualSpec, { kind: "bars" }> 
 }
 
 const visualLabels = {
+  drawing: "模型示意图",
   position: "位置示意",
   matrix: "形状示意",
   trajectory: "轨迹图",
@@ -406,7 +415,10 @@ export function InlineVisual({ visual, hideEvidence = false }: { visual: InlineV
         <div className="inline-visual-kicker">{visualLabels[visual.kind]}</div>
         {visual.kind !== "position" && <div className="inline-visual-question">{visual.kind === "scene" ? <SceneMathText text={visual.question} /> : visual.question}</div>}
       </figcaption>
-      {visual.kind === "steps" ? <StepPlayer visual={visual} /> :
+      {visual.kind === "drawing" ? <div className="inline-visual-model-drawing">
+        <img alt={visual.question} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(visual.svg)}`} />
+      </div> :
+        visual.kind === "steps" ? <StepPlayer visual={visual} /> :
         visual.kind === "compare" ? <Comparison visual={visual} /> :
         visual.kind === "flow" ? <Flow visual={visual} /> :
         visual.kind === "trajectory" ? <Trajectory visual={visual} /> :

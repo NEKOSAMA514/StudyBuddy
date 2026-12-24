@@ -45,6 +45,7 @@ function PositionAlternate({visual,source}:{visual:PositionSpec;source:string}) 
 function MarkdownFigure({ node }: ExtraProps) {
   const { visuals } = useContext(MarkdownToolsContext);
   const visual = visuals?.[Number(node?.properties.dataInlineVisual)];
+  if (visual?.kind === "drawing") return typeof visual.svg === "string" && visual.svg.trim() ? <InlineVisual visual={visual} /> : null;
   if (visual?.kind === "trajectory") return isTrajectorySpec(visual) ? <InlineVisual visual={visual} /> : null;
   if (visual?.kind === "matrix") return isMatrixSpec(visual) ? <InlineVisual visual={visual} /> : null;
   if (visual?.kind === "position") {

@@ -2,7 +2,8 @@ from copy import deepcopy
 from types import SimpleNamespace
 import asyncio
 import pytest
-from app.analysis.visual_pass import illustrate_note
+from app.analysis.visual_pass import _review_reading_value
+from app.analysis.visual_material import VisualJob
 from tests.test_interpretation_visuals import BODY, FIGURE, FIRST, SECOND
 
 def execute(first):
@@ -16,9 +17,6 @@ def execute(first):
             return 100
         async def generate(self, op, payload, validate):
             self.calls.append(op)
-            if op=="visuals":
-                assert len(self.calls)==1 and "unsupported_relations" not in payload
-                return validate({"visuals":[deepcopy(FIGURE)]})
             assert "unsupported_relations" not in payload and "finished_markdown" not in payload
             assert payload["reader_prose"] == BODY
             candidate, = payload["figures"]
@@ -35,13 +33,13 @@ def execute(first):
                                "plain_answer": "Uncertainty can encourage curiosity and return.",
                                "verdict": "diagram_clearer"}]}, payload))
     model=Model()
-    original={"complete":True,"chapters":[{"chapter_id":"1","markdown":BODY,"source_ids":["a","b"]}]}
-    sources=[{"id":"a","text":FIRST},{"id":"b","text":SECOND}]
-    result=asyncio.run(illustrate_note(original,sources,"document",model,{}))
-    assert result["chapters"][0]["markdown"]==BODY
-    return result["chapters"][0].get("visuals", []), model.calls
+    job=VisualJob({"chapter_id":"1","markdown":BODY}, BODY, (FIRST,SECOND))
+    result=asyncio.run(_review_reading_value([deepcopy(FIGURE)],job,model))
+    assert job.chapter["markdown"]==BODY
+    return result, model.calls
+
 
 @pytest.mark.parametrize("flags", [None,(True,False),(False,False)])
-def test_rejected_or_unreviewed_diagrams_do_not_spend_a_second_drawing(flags):
+def test_legacy_reviewer_rejects_unsupported_or_unreviewed_diagrams(flags):
     figures,calls=execute(flags)
-    assert calls==["visuals","visuals_verify"] and not figures
+    assert calls==["visuals_verify"] and not figures

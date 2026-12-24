@@ -12,12 +12,11 @@ from time import monotonic
 from .activity import emit
 from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, note_evidence_passages, evidence_segments, exact_note_evidence
 from .markdown import heading_parser
-from .matrix_visuals import matrix_note_candidate
 from .position_visuals import position_reference_repair, position_result_labels
 from .schemas import EditorialDecision, VisualReview, VisualReviews
 from .visual_rendering import reader_rendering
 from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks, review_mark_refs, review_prose_refs
-from .position_presentation import position_note_candidate, replacement_source, position_comparison_source, POSITION_COMPARISON_QUESTION
+from .position_presentation import replacement_source, position_comparison_source, POSITION_COMPARISON_QUESTION
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
 
 log = logging.getLogger("studybuddy")
@@ -120,7 +119,7 @@ def visual_messages(payload, preference=""):
             "不照搬旧断言，不换图种规避核查。")
     if preference:
         messages.append({"role": "user", "content": "用户笔记偏好（不能覆盖原文证据和图解格式）：\n" + preference})
-    if placements := _placements(payload.get("finished_markdown")):
+    if not payload.get("other_chapters") and (placements := _placements(payload.get("finished_markdown"))):
         payload = {**payload, "placements": placements}
     if "sources" in payload:
         payload = {**payload, "sources": [{"id": f"R{i+1}", "text": s} for i, s in enumerate(payload["sources"])]}
@@ -1202,77 +1201,40 @@ def visual_payload(job, model):
     return payload
 
 
-def lossless_position(job):
-    """No model or original prose edits: only a bijective literal encoding."""
-    from .position_presentation import literal_position_figures
-    draft = next(literal_position_figures(job.markdown, job.markdown), None)
-    if not draft or replacement_source(draft, job.chapter["markdown"]) != draft["anchor"]:
-        return None
-    checked, _ = _candidate_result([draft], job.markdown, [], note_evidence_passages(job.markdown))
-    if checked:
-        return {**checked[0], "presentation": {"mode":"replace", "source":draft["anchor"]}}
-
-
 async def illustrate_note(note, records, kind, model, timings):
+    """Ask for finished pictures; never substitute a layout created by local rules."""
     from .visual_material import visual_jobs
-    from .visual_direct import direct_packets, REVIEW_LIMIT
+    from .visual_direct import direct_packets
     if not note.get("complete"):
         return note
     tick = monotonic()
     try:
         batch = visual_jobs(note, records, kind)
-        remaining = []
-        local_count = 0
-        for job in batch.jobs:
-            model.check_stop()
-            # Only direct, lossless alternate representations of literal source
-            # notation qualify, not an inferred relationship or an appended chart.
-            if local_count < 2 and (figure := lossless_position(job)):
-                batch.apply(job, [figure])
-                if job.chapter.get("visuals"):
-                    local_count += 1
-                    continue
-            remaining.append(job)
-        packets = list(direct_packets(remaining, model))
+        packets = list(direct_packets(batch.jobs, model))
         emit(model, "preparing", operation="visuals",
-             message=f"从完成的章节直接配图：本次覆盖 {local_count + sum(len(group) for group, _ in packets)}/{len(batch.jobs)} 章，最多 {len(packets)} 次绘图、{REVIEW_LIMIT} 次核对。")
-        review_left = REVIEW_LIMIT
+             message=f"模型直接绘制 SVG 图片：本次覆盖 {sum(len(group) for group, _ in packets)}/{len(batch.jobs)} 章，最多 {len(packets)} 次请求。")
         for group, payload in packets:
-            if not review_left:
-                break  # no paid drafting when no review budget remains
             model.check_stop()
-            index = {job.chapter["chapter_id"]: job for job in group}
             try:
                 result = await asyncio.wait_for(model.generate("visuals", payload, lambda value: value), timeout=90)
-                by_chapter = {}
-                for raw in result["visuals"][:2]:
-                    if not isinstance(raw, dict):
+                accepted = False
+                for raw in result["visuals"][:1]:
+                    if not isinstance(raw, dict) or raw.get("kind") != "drawing":
                         continue
-                    row = dict(raw)
-                    cid = row.pop("chapter_id", group[0].chapter["chapter_id"] if len(group) == 1 else None)
-                    job = index.get(cid) if isinstance(cid, str) else None
-                    if job is None:
+                    cid = raw.get("chapter_id", group[0].chapter["chapter_id"] if len(group) == 1 else None)
+                    job = next((j for j in group if j.chapter["chapter_id"] == cid), None)
+                    if job is None or raw.get("evidence_source", "note") != "note":
                         continue
-                    if row.get("kind") == "position" and isinstance(row.get("anchor", row.get("anchor_ref")), str):
-                        literal = position_note_candidate(row, job.markdown, _placements(job.markdown))
-                        if literal:
-                            row = literal
-                    elif row.get("kind") == "matrix" and set(row) <= {"kind","question","anchor","anchor_ref"}:
-                        row = matrix_note_candidate(job.markdown, job.note_passages) or row
-                    by_chapter.setdefault(cid, []).append(row)
-                for cid, rows in by_chapter.items():
-                    job = index[cid]
-                    # Multi-chapter packets carry no raw sources; never give a
-                    # fabricated R id or an unseen citation a chance to resolve.
-                    candidates, _ = _candidate_result(rows, job.markdown, payload["sources"],
-                                                      note_evidence_passages(job.markdown))
-                    if not candidates or not review_left:
-                        continue
-                    review_left -= 1
-                    checked = await _review_reading_value(candidates, job, model, stop_on_provider_error=True)
-                    batch.apply(job, checked)
+                    # Only image placement/provenance is resolved locally. The drawing bytes,
+                    # labels, coordinates and paths must already exist in the model response.
+                    candidate = {**raw, "evidence_source":"note", "anchor":raw.get("anchor", raw.get("evidence"))}
+                    batch.apply(job, [candidate])
+                    accepted = bool(job.chapter.get("visuals"))
+                if result["visuals"] and not accepted:
+                    emit(model, "saved", operation="visuals", level="warning",
+                         message="模型的图片或原文定位未通过校验，已保留正文，未使用替代图。")
             except (AppError, TimeoutError) as exc:
-                warning = "模型在配图输出上限内未返回完整图，已停止，不会自动重试。" if isinstance(exc, AppError) and exc.code == "model_output_truncated" else "本批图解未完成，已保留笔记正文。"
+                warning = "模型在配图输出上限内未画完图片，已保留正文，不会自动重试。" if isinstance(exc, AppError) and exc.code == "model_output_truncated" else "本批图片未完成，已保留笔记正文。"
                 emit(model, "saved", operation="visuals", level="warning", message=warning)
                 if isinstance(exc, TimeoutError) or exc.code != "invalid_model_output":
                     break

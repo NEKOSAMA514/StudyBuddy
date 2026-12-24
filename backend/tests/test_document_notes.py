@@ -145,7 +145,10 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
         assert payload["visual_plan"] == "direct"
         assert sum(len(m["content"]) for m in sent["messages"]) <= 6000
         assert sent["max_tokens"] == min(tokens["overview"], 1500)
-        assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
+        if payload.get("other_chapters"):
+            assert "placements" not in payload  # no first-chapter-only nominations
+        else:
+            assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
     with app.state.sessions() as session:
         config = session.get(DocumentTask, task_id).config
         assert config["llm_input_text_limit"] == 6000

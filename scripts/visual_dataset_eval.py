@@ -28,7 +28,7 @@ from app.settings.model_profiles import load_profiles, activate, task_model_conf
 from app.util.private_storage import read_private_json
 from app.errors import AppError
 from app.analysis.llm import request_context
-from app.analysis.visual_pass import illustrate_note, _review_reading_value, lossless_position
+from app.analysis.visual_pass import illustrate_note, _review_reading_value
 from app.analysis.visual_direct import direct_packets
 from app.analysis.visual_material import visual_jobs
 from app.videos.model import ModelClient
@@ -279,7 +279,7 @@ def input_hashes(args, manifest, cases, db):
         note,records=load_case(db,args.data,case)
         job=scoped_jobs(case["chapter_id"])(note,records,case["kind"]).jobs[0]
         model=(ModelClient if case["kind"]=="video" else DocumentModelClient)(settings)
-        payload = None if lossless_position(job) else next((p for _, p in direct_packets([job], model)), None)
+        payload = next((p for _, p in direct_packets([job], model)), None)
         values.append({"split":split,"task_id":case["task_id"],"chapter_id":case["chapter_id"],
                        "markdown_sha256":digest(job.markdown),"sources_sha256":canonical_hash(job.sources),
                        "note_passages_sha256":canonical_hash(job.note_passages),
