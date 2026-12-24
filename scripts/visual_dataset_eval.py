@@ -305,7 +305,8 @@ async def run(args, manifest, cases, db):
             async with model:
                 async def observe_review(figures, job, active_model, rejected=None):
                     approved = await _review_reading_value(figures, job, active_model, rejected)
-                    model.review_counts.append({"submitted":len(figures),"approved":len(approved)})
+                    model.review_counts.append({"submitted":len(figures), "approved":len(approved),
+                                                "figures":figures})
                     return approved
                 with patch("app.analysis.visual_material.visual_jobs", scoped_jobs(case["chapter_id"])), \
                      patch("app.analysis.visual_pass._review_reading_value", observe_review):
@@ -326,6 +327,7 @@ async def run(args, manifest, cases, db):
                        candidates=early_count+sum(v.get("candidate_count") or 0 for v in generated_responses),
                        schema_candidates=sum(v.get("candidate_count") or 0 for v in vc),
                        legal=early_legal+sum(v.get("legal_count",0) for v in vc),
+                       submitted_to_review=sum(v["submitted"] for v in model.review_counts),
                        independent_review_passed=sum(v["approved"] for v in model.review_counts),
                        persisted=len(figures),
                        status=figure_outcome(model.events, model.responses, model.validations, model.review_counts, len(figures)),
