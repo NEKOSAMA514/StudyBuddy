@@ -28,3 +28,12 @@ def test_not_other_question_or_already_specialized():
 def test_do_not_borrow_from_an_unrelated_section():
     text = "# 真实指针\nx.next = y.next; y.next = x\n# 另一种问题\n本段只说容器的排列"
     assert select(text) == "interpretation"
+
+
+
+def test_discovery_does_not_prime_two_versions_of_the_same_text_graph():
+    from app.analysis.visual_pass import visual_messages
+    prompt = visual_messages({"finished_markdown": "正文", "sources": [], "visual_plan": "discover"})[0]["content"]
+    assert '"kind":"interpretation"' not in prompt
+    assert "两个机会不可重复同一判断" in prompt
+    assert "原文明示" in prompt and "没有这些事实时跳过" in prompt
