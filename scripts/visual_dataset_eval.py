@@ -120,7 +120,7 @@ def figure_outcome(events, responses, validations, reviews, persisted):
         if any(v.get("review_validated") for v in validations):
             return "review_rejected"
         return "review_unverified"
-    if any((r.get("candidate_count") or 0) > 0 for r in drawn):
+    if any((r.get("candidate_count") or 0) > 0 for r in drawn) or any(r.get("early_candidates") for r in proposed):
         return "schema_or_evidence_rejected"
     if drawn and all(r.get("candidate_count") == 0 for r in drawn):
         return "empty_candidate"
@@ -186,6 +186,11 @@ def observer(base):
                 try:
                     candidate_raw = json.loads(self.unwrap(value)).get("visuals")
                     event["candidate_count"] = len(candidate_raw) if isinstance(candidate_raw, list) else None
+                    if event["phase"] == "discovery" and isinstance(candidate_raw, list):
+                        event["proposal_count"] = sum(isinstance(item, dict) and set(item) in (
+                            {"kind", "question", "anchor_ref"}, {"kind", "question", "anchor"}
+                        ) for item in candidate_raw)
+                        event["early_candidates"] = len(candidate_raw) - event["proposal_count"]
                 except (ValueError, AttributeError):
                     event["candidate_count"] = None
             self.responses.append(event)
@@ -313,12 +318,14 @@ async def run(args, manifest, cases, db):
             vc = [v for v in model.validations if v["operation"] == "visuals" and v["phase"] != "discovery"]
             generated_responses = [r for r in model.responses if r["operation"] == "visuals" and r["phase"] != "discovery"]
             plans = [r for r in model.responses if r["phase"] == "discovery"]
+            early_legal = sum(v.get("legal_count", 0) for v in model.validations if v["phase"] == "discovery")
+            early_count = sum(r.get("early_candidates", 0) for r in plans)
             row.update(requests=model.events, timings=timings,
                        discovery_requests=len(plans),
-                       proposed_opportunities=sum(r.get("candidate_count") or 0 for r in plans),
-                       candidates=sum(v.get("candidate_count") or 0 for v in generated_responses),
+                       proposed_opportunities=sum(r.get("proposal_count", 0) for r in plans),
+                       candidates=early_count+sum(v.get("candidate_count") or 0 for v in generated_responses),
                        schema_candidates=sum(v.get("candidate_count") or 0 for v in vc),
-                       legal=sum(v.get("legal_count",0) for v in vc),
+                       legal=early_legal+sum(v.get("legal_count",0) for v in vc),
                        independent_review_passed=sum(v["approved"] for v in model.review_counts),
                        persisted=len(figures),
                        status=figure_outcome(model.events, model.responses, model.validations, model.review_counts, len(figures)),

@@ -29,3 +29,7 @@ def test_last_reached_stage(responses, validations, reviews, persisted, status):
 def test_terminal_transport_failure_not_an_empty_or_rejected_figure():
     assert figure_outcome([{"http": 429}], [], [], [], 0) == "provider_failed"
     assert figure_outcome([{"http": 503}, {"http": 200}], [draft("discovery", 0)], [], [], 0) == "no_opportunity_selected"
+
+def test_early_complete_candidate_is_not_mistaken_for_a_nomination():
+    early = {**draft("discovery", 1), "proposal_count": 0, "early_candidates": 1}
+    assert figure_outcome([{"http": 200}], [early], [], [], 0) == "schema_or_evidence_rejected"
