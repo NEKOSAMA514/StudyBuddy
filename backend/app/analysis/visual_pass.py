@@ -13,6 +13,7 @@ from .activity import emit
 from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, note_evidence_passages, evidence_segments, exact_note_evidence
 from .markdown import heading_parser
 from .matrix_visuals import matrix_note_candidate
+from .visual_affordance import choose_affordance
 from .schemas import VisualReviews
 from .visual_rendering import reader_rendering
 from .visual_editorial import COMPARISON_GUIDANCE, derive_editorial, visible_marks
@@ -1102,7 +1103,7 @@ async def illustrate_note(note, records, kind, model, timings):
                                 ("anchor" in row and (not isinstance(row["anchor"], str) or not 6 <= len(row["anchor"]) <= 180 or
                                                      payload["finished_markdown"].count(row["anchor"]) != 1))):
                             raise ValueError("选题必须使用支持的图种、具体问题和真实正文位置。")
-                        plans.append(row)
+                        plans.append(choose_affordance(row, payload["finished_markdown"], placements))
                     # Tolerate providers returning a complete candidate early;
                     # it still passes all normal contracts and independent review.
                     return {"visuals": validate({"visuals": direct})["visuals"], "plans": plans}
