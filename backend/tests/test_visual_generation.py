@@ -206,6 +206,15 @@ def test_figures_generated_after_completed_note_in_real_pipeline(
             assert '"visuals"' not in system and "<!-- visuals:" not in system
         elif operation == "visuals":
             keys = {"chapter_id", "finished_markdown", "sources", "placements"}
+            if "note_excerpts" in payload:
+                from app.analysis.inline_visuals import note_evidence_passages
+                from app.analysis.visual_material import note_metadata_passages
+                visible = set(note_metadata_passages(result))
+                for c in result["chapters"]:
+                    visible.update(note_evidence_passages(c["markdown"]))
+                assert 1 <= len(payload["note_excerpts"]) <= 3
+                assert all(excerpt in visible for excerpt in payload["note_excerpts"])
+                keys.add("note_excerpts")
             if "unsupported_relations" in payload:
                 assert case == "interpretation_rejected"
                 assert payload["unsupported_relations"] == [INTERPRETATION["edges"][1]]

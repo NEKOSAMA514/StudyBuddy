@@ -138,8 +138,20 @@ def test_global_budget_preview_and_queued_document_requests_use_snapshot(client,
     for request, payload in document_models.body_calls:
         operation = "outline" if "anchors" in payload else "chapters" if "chapters" in payload else "overview"
         assert json.loads(request.content)["max_tokens"] == tokens[operation]
+    # Extra citation candidates are optional but may only come from the note actually saved.
+    from app.analysis.inline_visuals import note_evidence_passages
+    from app.analysis.visual_material import note_metadata_passages
+    completed = client.get(f"/api/v1/document-analyses/{task_id}").json()
+    visible = set(note_metadata_passages(completed))
+    for c in completed["chapters"]:
+        visible.update(note_evidence_passages(c["markdown"]))
     for request, payload in document_models.visual_calls:
-        assert set(payload) == {"chapter_id", "finished_markdown", "sources", "placements"}
+        keys = {"chapter_id", "finished_markdown", "sources", "placements"}
+        if "note_excerpts" in payload:
+            assert 1 <= len(payload["note_excerpts"]) <= 3
+            assert all(excerpt in visible for excerpt in payload["note_excerpts"])
+            keys.add("note_excerpts")
+        assert set(payload) == keys
         assert 1 <= len(payload["placements"]) <= 8
         assert all(payload["finished_markdown"].count(a) == 1 for a in payload["placements"].values())
         assert json.loads(request.content)["max_tokens"] == tokens["overview"]

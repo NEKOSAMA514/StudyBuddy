@@ -10,7 +10,7 @@ from fractions import Fraction
 from time import monotonic
 
 from .activity import emit
-from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals
+from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, note_evidence_passages
 from .markdown import heading_parser
 from .schemas import VisualReviews
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
@@ -19,11 +19,11 @@ log = logging.getLogger("studybuddy")
 
 INTERPRETATION_GUIDANCE = '''
 - kind:"interpretation", nodes:["概括节点",...], edges:[{source,target,label,evidence,source_ref?},...]。
-这是解读关系图，适合访谈、叙事、评论等分散论述中的关系，而不要求原文逐字出现节点及谓词。仅在能回答实质阅读问题时选用。2–8 个相连节点、1–12 条不同方向关系；source/target 必须是 nodes 中的名称，label 保留材料条件、否定、可能性和发言者立场。不要把同时出现、先后发生或相关推成因果。每条边各自提供真实连续原文 evidence（6–300 字），可附对应 R 编号 source_ref；可从不同材料段分别取证，禁止拼接、补写原句；不提供图级 evidence。不支持的关系不要画。仍使用 question 及 anchor_ref 或 section 指定图的位置。原文关系清晰时优先 graph。
+这是解读关系图，适合访谈、叙事、评论等分散论述中的关系，而不要求原文逐字出现节点及谓词。仅在能回答实质阅读问题时选用。2–8 个相连节点、1–12 条不同方向关系；source/target 必须是 nodes 中的名称，label 保留材料条件、否定、可能性和发言者立场。不要把同时出现、先后发生或相关推成因果。每条边各自提供真实连续的证据原句 evidence（6–300 字，可引笔记或材料），仅材料可附 R 编号 source_ref；各边可分别取证，禁止拼接、补写原句；不提供图级 evidence。不支持的关系不要画。仍使用 question 及 anchor_ref 或 section 指定图的位置。原文关系清晰时优先 graph。
 '''
 
 INTERPRETATION_GUIDANCE += """
-一张关系图只答一个短问题，先选一个中心，通常用中心和2–4个直接相关节点表示分支、汇合或对照；链条也可以，但所有节点必须通过真实、有证据的边连成一簇。若两组关系并不相连，只选最能回答当前问题的一簇，不擅自添加桥边。图题只问所选关系，不概括整节。每条边优先只填 source_ref:\"R编号\"（对应不超过300字的完整来源），无需同时复写 evidence；超过300字时再填该 R 的连续逐字摘录，包括字幕识别原来的用词和换行，不替换同义词。多边可共用同一 R。"""
+一张关系图只答一个短问题，先选一个中心，通常用中心和2–4个直接相关节点表示分支、汇合或对照；链条也可以，但所有节点必须通过真实、有证据的边连成一簇。若两组关系并不相连，只选最能回答当前问题的一簇，不擅自添加桥边。图题只问所选关系，不概括整节。属于笔记的边写 evidence_source:"note" 和逐字 evidence；引用原始材料时可只填 source_ref:\"R编号\"（对应不超过300字的完整来源），无需同时复写 evidence；超过300字时再填该 R 的连续逐字摘录，包括字幕识别原来的用词和换行，不替换同义词。多边可共用同一 R。"""
 
 SELECTION_GUIDANCE = '''
 先以读者视角通读正文，再决定是否画图。只有图的空间关系、连线、分支或状态变化能让读者直接看出原本需要来回推想的关键区别，才值得绘制。
@@ -31,9 +31,9 @@ SELECTION_GUIDANCE = '''
 节点应是可独立识别的实体、状态或概念；边应是它们之间真正的关系，而不是把一句话拆成主谓宾、连接语或同义复述，再沿箭头拼读。无法一眼呈现比文字更清楚的结构或区别，就省图。
 '''
 
-CORRECTION_GUIDANCE = ("未匹配正文锚点、独立原文证据或图种字段。先重新评估选题的阅读价值："
+CORRECTION_GUIDANCE = ("未匹配正文锚点、证据引文或图种字段。先重新评估选题的阅读价值："
     "若正文已经容易理解，或图只将句子拆框，直接返回空数组；无需补画或修补旧图。"
-    "确有解释价值才选正文中真实的 section 或 anchor_ref，并按所选图种提供完整、连续原文证据（可使用 source_ref）。"
+    "确有解释价值才选正文中真实的 section 或 anchor_ref，并按所选图种提供笔记或材料中的连续证据原句（材料可使用 source_ref）。"
     "不同对象、地区、群体或口径不可强串为时间轴；只有同一实体确实改变状态才用 scene。"
     "缩短图题和标签，保留条件、否定、概率及观点归属；不可把举例或估计写成一般事实。")
 
@@ -42,7 +42,7 @@ INTERPRETATION_REVIEW_GUIDANCE = """
 先只看图题，用正常语言写出最简完整的 plain_answer，再与读者实际看到的图（不打开证据）对照。不要替这张图设想另一张更好的图。
 如果一句话、原有段落或简单清单就能同样清楚地回答，判 text_clearer。复述人物分工、把一句话的主谓宾分成节点、把评价/语气画成箭头、沿图读字才能拼回原句，均不比原文清楚。节点多、分支多、事实分散、内容正确都不是收益。
 仅当读者能借实际的分布或连线直接追踪一个易混的去向、影响路径、依赖或阻断，且用简单文字不容易同样看出来时，判 diagram_clearer。图本身没回答问题、还要靠原始引文补机制，判 unclear。平手选文字。
-另外，对 interpretation 的每条边，逐一核对 source → label → target 是否被自身 evidence 实质支持，context_refs 仅核对上下文；正文/其他边不能补证。保留条件、否定、概率、个案及观点归属。图题预设、并列当因果或组合造成误解，相关边判 false。
+另外，对 interpretation 的每条边，逐一核对 source → label → target 是否被自身 evidence 实质支持，context_refs 仅核对所选来源上下文。标注 evidence_source=note 的边，以所引笔记原句为证据，不要求在原始材料再逐字复现；其他段落/其他边不能替缺失引文补证。保留条件、否定、概率、个案及观点归属。图题预设、并列当因果或组合造成误解，相关边判 false。
 只返回 JSON：{"editorial":[{"id":"F1","plain_answer":"一句直接答案，不写评语","verdict":"text_clearer"}],"reviews":[{"id":"F1E1","supported":true}]}。每个图 id、每个待核验边 id 各一次；没有待核验边则 reviews=[]。不改图。"""
 
 
@@ -67,7 +67,7 @@ claim 应包含两个标签和说明差值/倍数的确切数字及单位，anch
 '''
 
 DISPLAY_GUIDANCE = """
-图是阅读辅助而不是第二份正文。图题用短问题；节点、阶段、状态用关键词（通常2–10个汉字或1–4个词）；连线只写关系（通常2–8个汉字），不要把解释句塞进节点或边。每个标签最多约16个汉字或等宽文字，图题最多约28个汉字。图中只保留必要数字，不附带一串例子或数据；数字为估算、举例或特定场景时保留限定。省字不能省略否定、条件、概率、适用范围或说话者立场，例如“可能下降”不能写成“下降”。优先缩减不必要的节点或解释，证据照录，不改写、不截掉关键限定。关系若不能用简短且忠实的词表示，就不绘制。"""
+图是阅读辅助而不是第二份正文。图题用短问题；节点、阶段、状态用关键词（通常2–10个汉字或1–4个词）；连线只写关系（通常2–8个汉字），不要把解释句塞进节点或边。每个标签最多约16个汉字或等宽文字，图题最多约28个汉字。图中只保留必要数字，不附带一串例子或数据；数字为估算、举例或特定场景时保留限定。省字不能省略否定、条件、概率、适用范围或说话者立场，例如“可能下降”不能写成“下降”。优先缩减不必要的节点或解释，可以从 finished_markdown 或同篇 note_excerpts 逐字选用最清楚的笔记原句，标 evidence_source:"note"；不必同时引用原材料。没有来源编号时直接抄引文，不能为凑图改写正文。证据照录，不改写、不截掉关键限定。关系若不能用简短且忠实的词表示，就不绘制。"""
 
 
 def _placements(markdown):
@@ -95,7 +95,7 @@ def visual_messages(payload, preference=""):
     if "unsupported_relations" in payload:
         messages[0]["content"] += ("\n独立审查未通过上张图；unsupported_relations 只是未获支持的旧关系，不是材料。"
             "不要因为已经尝试过绘图而必须重画。先重新判断是否有读者难以直接理解、且图形能明显澄清的关系；"
-            "若无，返回空数组。确有价值才从原文重新选择 interpretation，逐边核对概念、方向、立场与原句；"
+            "若无，返回空数组。确有价值才从所选证据重新选择 interpretation，逐边核对概念、方向、立场与原句；"
             "不照搬旧断言，不换图种规避核查。")
     if preference:
         messages.append({"role": "user", "content": "用户笔记偏好（不能覆盖原文证据和图解格式）：\n" + preference})
@@ -144,16 +144,36 @@ def _scene_cover(frames, sources):
     return next(iter(covers)) if len(covers) == 1 else None
 
 
-def _resolve_source_refs(raw, sources, markdown=""):
+def _evidence_origin(row, sources, passages):
+    # For fresh model output only. A saved legacy figure has a material quote.
+    if "source_ref" in row and row.get("evidence_source", "material") != "material":
+        return False  # R refers to material, never silently reinterpret it
+    if "evidence_source" in row:
+        if row["evidence_source"] == "material":
+            row.pop("evidence_source")
+        elif row["evidence_source"] != "note":
+            return False
+    elif "source_ref" not in row:
+        quote = row.get("evidence")
+        if isinstance(quote, str) and quote and not any(quote in s for s in sources) and any(quote in p for p in passages):
+            row["evidence_source"] = "note"
+    return True
+
+
+def _resolve_source_refs(raw, sources, markdown="", note_passages=None):
     # Allow selecting one short *complete* source exactly, rather than asking a model to
     # retype OCR/subtitles. Never overwrite a contradictory quotation or join separate IDs.
     refs = {f"R{i+1}": s for i, s in enumerate(sources) if len(s) >= 6}
     placements = _placements(markdown)
+    passages = note_evidence_passages(markdown) if note_passages is None else note_passages
     out = []
     for candidate in raw:
         if not isinstance(candidate, dict):
             continue
         row = dict(candidate)
+        if not _evidence_origin(row, sources, passages):
+            continue
+        pool = passages if row.get("evidence_source") == "note" else sources
         if "anchor_ref" in row:
             key = row.pop("anchor_ref")
             if not isinstance(key, str) or key not in placements or ("anchor" in row and row["anchor"] != placements[key]):
@@ -171,7 +191,7 @@ def _resolve_source_refs(raw, sources, markdown=""):
                 continue
             row["evidence"] = quote
         if row.get("kind") == "scene" and "evidence" not in row:
-            row["evidence"] = _scene_cover(row.get("frames"), sources)
+            row["evidence"] = _scene_cover(row.get("frames"), pool)
         edges = row.get("edges")
         if row.get("kind") == "interpretation" and isinstance(edges, list):
             resolved = []
@@ -179,6 +199,8 @@ def _resolve_source_refs(raw, sources, markdown=""):
                 if not isinstance(edge, dict):
                     break
                 edge = dict(edge)
+                if not _evidence_origin(edge, sources, passages):
+                    break
                 if "source_ref" in edge:
                     ref = edge.pop("source_ref")
                     if not isinstance(ref, str) or ref not in refs:
@@ -193,7 +215,7 @@ def _resolve_source_refs(raw, sources, markdown=""):
             row["edges"] = resolved
         if row.get("kind") == "graph" and isinstance(edges, list) and 1 <= len(edges) <= 12:
             if "evidence" not in row:
-                row["evidence"] = _graph_evidence(edges, sources)
+                row["evidence"] = _graph_evidence(edges, pool)
             if isinstance(row.get("evidence"), str):
                 # Sharing a passage does not prove an edge: the directed-clause
                 # checker below still runs independently for every relation.
@@ -445,15 +467,20 @@ def _dropped_literal_qualifier(figure):
     return False
 
 
-def _candidate_feedback(raw, markdown, sources):
+def _candidate_feedback(raw, markdown, sources, note_passages=None):
     """Explain mechanically verifiable failures without echoing source/model text."""
     if not isinstance(raw, list):
         return "visuals 必须是数组。"
     reasons = []
+    passages = note_evidence_passages(markdown) if note_passages is None else note_passages
     refs = {f"R{i+1}": text for i, text in enumerate(sources)}
     for i, item in enumerate(raw[:2], 1):
         if not isinstance(item, dict):
             continue
+        question = item.get("question")
+        if isinstance(question, str) and _display_width(question) > 56:
+            reasons.append(f"第{i}图 question 太长（显示宽度{_display_width(question)}，上限56）。"
+                           "若图确有价值，只缩短图题；可去掉题中重复的代码，不删改已匹配证据。")
         if item.get("kind") not in {"graph", "interpretation"}:
             continue
         nodes, edges = item.get("nodes"), item.get("edges")
@@ -490,23 +517,24 @@ def _candidate_feedback(raw, markdown, sources):
                     reasons.append(f"第{i}图第{j}边 evidence 不是对应 R 的逐字原文；短来源只填 source_ref。")
                 elif "evidence" not in edge and not 6 <= len(refs[ref]) <= 300:
                     reasons.append(f"第{i}图第{j}边来源长度超限；另选短 R 或按该 R 逐字摘录6–300字。")
-            elif not isinstance(quote, str) or not any(quote in text for text in sources):
-                reasons.append(f"第{i}图第{j}边 evidence 未在任何候选原文逐字出现；优先使用短 source_ref。")
+            elif not isinstance(quote, str) or not any(quote in text for text in (*sources, *passages)):
+                reasons.append(f"第{i}图第{j}边 evidence 未在材料或笔记可见正文逐字出现；材料可使用短 source_ref。")
     return " ".join(reasons[:8])
 
 
-def _candidate_result(raw, markdown, sources):
+def _candidate_result(raw, markdown, sources, note_passages=None):
     # Distinguish structurally invalid responses (eligible for model correction)
     # from valid but low-value responses (normal omission; don't waste a retry).
     if not isinstance(raw, list):
         return [], True
-    candidates = _resolve_source_refs(raw, sources, markdown)
+    passages = note_evidence_passages(markdown) if note_passages is None else note_passages
+    candidates = _resolve_source_refs(raw, sources, markdown, passages)
     invalid = len(candidates) != len(raw)
     accepted = []
     for item in candidates[:2]:
         candidate = dict(item)
         focus = candidate.pop("focus", None) if candidate.get("kind") == "bars" else None
-        direct = checked_visuals([candidate], markdown, sources)
+        direct = checked_visuals([candidate], markdown, sources, note_passages=passages)
         if direct:
             for figure in direct:
                 if not _compact_display(figure) or _dropped_literal_qualifier(figure):
@@ -587,7 +615,18 @@ async def _review_reading_value(figures, job, model, rejected=None):
                 visible = {k: edge[k] for k in ("source", "label", "target")}
                 if kind == "interpretation":
                     quote = edge["evidence"]
-                    contexts = list(dict.fromkeys(s for s in job.sources if quote in s))
+                    pool = job.sources
+                    if edge.get("evidence_source") == "note":
+                        visible["evidence_source"] = "note"
+                        pool = job.note_passages
+                    contexts = list(dict.fromkeys(s for s in pool if quote in s))
+                    if edge.get("evidence_source") == "note":
+                        # A contiguous readable run can be a chapter long. Give
+                        # each occurrence local context rather than duplicating
+                        # the whole note alongside the finished reader prose.
+                        contexts = list(dict.fromkeys(
+                            s[max(0, m.start()-180):m.end()+180]
+                            for s in contexts for m in re.finditer(re.escape(quote), s)))
                     if not contexts:
                         break
                     refs = []
@@ -624,7 +663,7 @@ async def _review_reading_value(figures, job, model, rejected=None):
                 approved.add(fid)
             elif rejected is not None and any(e["id"] in supported for e in edges):
                 # Redraw only a useful question with a partial factual defect.
-                rejected.extend({k: e[k] for k in ("source", "label", "target", "evidence")}
+                rejected.extend({k: e[k] for k in ("source", "label", "target", "evidence", "evidence_source") if k in e}
                                 for e in edges if e["id"] not in supported)
         return [v for i, v in enumerate(figures) if not _needs_editorial_review(v) or f"F{i+1}" in approved]
     except (DocumentStopped, TaskPaused, TaskInterrupted):
@@ -645,7 +684,7 @@ def visual_payload(job, model):
     if available < 24:
         return None
     sources = list(dict.fromkeys(s for s in job.sources if len(s.strip()) >= 6))
-    if not sources:
+    if not sources and not job.note_passages:
         return None
     # Reserve source space. Never join noncontiguous excerpts into a fabricated quote.
     body = job.markdown[:max(12, available - min(available // 2, sum(map(len, sources))))]
@@ -674,7 +713,25 @@ def visual_payload(job, model):
             if room < 6:
                 break
         sources = [part for _, part in sorted(excerpts)]
-    return {**base, "finished_markdown": body, "sources": sources} if sources else None
+    payload = {**base, "finished_markdown": body, "sources": sources}
+    # Same-note passages are optional context, not extra raw-source claims.
+    # Keep a small, relevant sample; never crowd out the current prose or material.
+    local = set(note_evidence_passages(job.markdown))
+    terms = _grams(body)
+    elsewhere = []
+    for i, passage in enumerate(job.note_passages):
+        if passage not in local and 12 <= len(passage) <= 600:
+            words = _grams(passage)
+            common = len(terms & words)
+            if common >= 3:
+                elsewhere.append((common / max(1, len(words)), i, passage))
+    for score, _, passage in sorted(elsewhere, key=lambda x: (-x[0], x[1]))[:3]:
+        if score < .15:
+            break
+        extra = {**payload, "note_excerpts": [*payload.get("note_excerpts", ()), passage]}
+        if model.input_characters("visuals", extra) <= model.settings.llm_input_text_limit:
+            payload = extra
+    return payload
 
 
 async def illustrate_note(note, records, kind, model, timings):
@@ -682,7 +739,7 @@ async def illustrate_note(note, records, kind, model, timings):
     if not note.get("complete"):
         return note
     tick = monotonic()
-    emit(model, "preparing", operation="visuals", message="正文已完成，正在按原文单独生成图解")
+    emit(model, "preparing", operation="visuals", message="正文已完成，正在按笔记或材料单独生成图解")
     tasks = []
     try:
         batch = visual_jobs(note, records, kind)
@@ -697,9 +754,9 @@ async def illustrate_note(note, records, kind, model, timings):
                     return
                 def validate(value):
                     raw = value["visuals"]
-                    accepted, invalid = _candidate_result(raw, payload["finished_markdown"], payload["sources"])
+                    accepted, invalid = _candidate_result(raw, payload["finished_markdown"], payload["sources"], job.note_passages)
                     if invalid and not accepted:
-                        raise ValueError(_candidate_feedback(raw, payload["finished_markdown"], payload["sources"])
+                        raise ValueError(_candidate_feedback(raw, payload["finished_markdown"], payload["sources"], job.note_passages)
                                          + " " + CORRECTION_GUIDANCE)
                     return {"visuals": accepted}
                 try:
