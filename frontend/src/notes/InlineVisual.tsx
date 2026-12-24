@@ -7,12 +7,14 @@ import "../styles/inline-visual.css";
 import { ScenePlayer, type SceneSpec } from "./ScenePlayer";
 import { SceneMathText } from "./SceneMathText";
 import { Trajectory, type TrajectorySpec } from "./Trajectory";
+import { MatrixVisual, type MatrixSpec } from "./MatrixVisual";
 
 type VisualOperation = { source: number; ref: number; mode: "point" | "copy"; label: string };
 
 export type InlineVisualSpec =
   | SceneSpec
   | TrajectorySpec
+  | MatrixSpec
   | {
       kind: "compare";
       anchor: string;
@@ -383,6 +385,7 @@ function Bars({ visual }: { visual: Extract<InlineVisualSpec, { kind: "bars" }> 
 }
 
 const visualLabels = {
+  matrix: "形状示意",
   trajectory: "轨迹图",
   scene: "动态图解",
   compare: "对照图解",
@@ -404,6 +407,7 @@ export function InlineVisual({ visual }: { visual: InlineVisualSpec }) {
         visual.kind === "compare" ? <Comparison visual={visual} /> :
         visual.kind === "flow" ? <Flow visual={visual} /> :
         visual.kind === "trajectory" ? <Trajectory visual={visual} /> :
+        visual.kind === "matrix" ? <MatrixVisual visual={visual} /> :
         visual.kind === "scene" ? <ScenePlayer visual={visual} /> :
         visual.kind === "graph" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} evidence={visual.evidence} evidenceSource={visual.evidence_source} /> :
         visual.kind === "interpretation" ? <RelationshipGraph nodes={visual.nodes} edges={visual.edges} interpretation /> : <Bars visual={visual} />}

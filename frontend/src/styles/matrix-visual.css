@@ -1,0 +1,14 @@
+.matrix-visual { --matrix-accent: var(--reading-link, var(--primary, #365f50)); --matrix-line: var(--reading-muted, var(--text-secondary, #49544d)); }
+.matrix-source-label, .matrix-result { display: flex; justify-content: space-between; align-items: baseline; gap: 7px; overflow-wrap: anywhere; }
+.matrix-source-label { margin-bottom: 10px; color: var(--reading-title, var(--text)); font-size: .9rem; }
+.matrix-operations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; }
+.matrix-operation { min-width: 0; padding: 10px; border: 1px solid var(--reading-line, var(--border, #dce0d6)); border-radius: 8px; display: flex; flex-direction: column; align-items: center; gap: 9px; }
+.matrix-operation-label { font-weight: 650; overflow-wrap: anywhere; text-align: center; }
+.matrix-diagram { display: block; max-width: 100%; height: auto; margin: auto; }
+.matrix-grid rect { stroke: var(--matrix-line); fill: color-mix(in srgb, var(--matrix-accent) 10%, transparent); }
+.matrix-grid.is-output rect { stroke: var(--matrix-accent); fill: color-mix(in srgb, var(--matrix-accent) 29%, transparent); }
+.matrix-omitted { font-size: 11px; text-anchor: middle; fill: var(--matrix-line); }
+.matrix-mapping line, .matrix-mapping path { fill: none; stroke: var(--matrix-accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.matrix-result { font-size: .87rem; width: 100%; color: var(--reading-muted, var(--text-secondary)); }
+.matrix-result strong { color: var(--matrix-accent); flex-shrink: 0; }
+.matrix-ellipsis { font-size: .78rem; color: var(--reading-muted, var(--text-secondary)); margin-top: 7px; }

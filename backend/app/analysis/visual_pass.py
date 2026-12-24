@@ -12,6 +12,7 @@ from time import monotonic
 from .activity import emit
 from .inline_visuals import VISUAL_GUIDANCE, _section_anchor, checked_visuals, note_evidence_passages, evidence_segments, exact_note_evidence
 from .markdown import heading_parser
+from .matrix_visuals import matrix_note_candidate
 from .schemas import VisualReviews
 from .visual_rendering import reader_rendering
 from ..errors import AppError, DocumentStopped, TaskInterrupted, TaskPaused
@@ -1108,6 +1109,17 @@ async def illustrate_note(note, records, kind, model, timings):
                     for plan in result.get("plans", ()):
                         if len(candidates) >= 2:
                             break
+                        if plan["kind"] == "matrix":
+                            # The selection model may confuse a general axis
+                            # definition with an actual transformation. Prefer a
+                            # verified same-input pair if the visible note has one.
+                            draft = matrix_note_candidate(payload["finished_markdown"], job.note_passages)
+                            local = _checked_candidates([draft], payload["finished_markdown"], payload["sources"]) if draft else []
+                            if local:
+                                figure = local[0]
+                                if not any(f["anchor"] == figure["anchor"] or _figure_key(f) == _figure_key(figure) for f in candidates):
+                                    candidates.append(figure)
+                                continue
                         active = {**payload, "visual_plan": plan}
                         with_refs = {**active, "note_refs": _note_refs(payload)}
                         if model.input_characters("visuals", with_refs) <= model.settings.llm_input_text_limit:
