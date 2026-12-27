@@ -18,6 +18,7 @@ from .detailed import DetailedVideoGeneration
 from .notes import retain_two_notes
 from ..note_versions import is_complete_note
 from ..analysis.checkpoints import CheckpointCleanup
+from ..analysis.generation import run_until_stopped
 from ..analysis.activity import TaskActivity, in_session, merge_config
 from ..analysis.worker import claim_task
 from ..util.json_io import atomic_json
@@ -477,17 +478,15 @@ class Pipeline:
                                                         publish=publish_notes, segment_update=update_segment,
                                                         video_title=config["video_title"], outline_ready=publish_outline,
                                                         clipped_lines=clipped_lines)
-                        active, stopping = asyncio.create_task(generation.run()), asyncio.create_task(stopped.wait())
+
+                        def raise_stopped():
+                            self.checkpoint(task_id)
+                            raise TaskPaused()
+
                         try:
-                            await asyncio.wait([active, stopping], return_when=asyncio.FIRST_COMPLETED)
-                            if stopped.is_set():
-                                self.checkpoint(task_id)
-                                raise TaskPaused()
-                            return await active, model.usage, model.calls
+                            notes = await run_until_stopped(generation.run(), stopped, raise_stopped)
+                            return notes, model.usage, model.calls
                         finally:
-                            active.cancel()
-                            stopping.cancel()
-                            await asyncio.gather(active, stopping, return_exceptions=True)
                             logger.info("task=%s model_requests=%s cancelled=%s usage_reports=%s usage=%s usage_unknown=%s",
                                         task_id, model.calls, model.cancelled_calls, model.usage_reports,
                                         model.usage, max(0, model.calls - model.usage_reports))

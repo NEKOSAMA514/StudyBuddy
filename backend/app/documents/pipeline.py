@@ -6,6 +6,7 @@ from sqlalchemy import update
 from ..db import DocumentTask, now
 from ..errors import AppError, TaskInterrupted, DocumentStopped
 from ..analysis.checkpoints import CheckpointCleanup
+from ..analysis.generation import run_until_stopped
 from ..analysis.activity import TaskActivity, in_session
 from ..analysis.worker import claim_task
 from .detailed import DetailedDocumentGeneration
@@ -110,17 +111,13 @@ class DocumentPipeline:
                     lambda: self.check(task.id), lambda *args: self.stage(task.id, *args),
                     lambda value: self.publish(task.id, value, attempt=task.attempts))
                 generation.timings = timings
-                active, stopped = asyncio.create_task(generation.run()), asyncio.create_task(stop.wait())
-                try:
-                    await asyncio.wait([active, stopped], return_when=asyncio.FIRST_COMPLETED)
-                    if stop.is_set():
-                        self.check(task.id)
-                        raise DocumentStopped()
-                    return await active, generation.timings, model.usage
-                finally:
-                    active.cancel()
-                    stopped.cancel()
-                    await asyncio.gather(active, stopped, return_exceptions=True)
+
+                def raise_stopped():
+                    self.check(task.id)
+                    raise DocumentStopped()
+
+                notes = await run_until_stopped(generation.run(), stop, raise_stopped)
+                return notes, generation.timings, model.usage
         finally:
             with self.control_lock:
                 self.model_control = None

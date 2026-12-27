@@ -84,17 +84,28 @@ test("文档笔记复用清单与脚注修复，窄屏保留章节层级", async
   await page.route(`**/api/v1/document-analyses/${taskId}`, async route => {
     const response = await route.fetch();
     const result = await response.json();
-    result.chapters[0].markdown = "## 条件说明\n\n- [x] 已验证\n- [ ] 待复习\n\n结论[^1]。\n\n[^1]: 原文依据。";
+    const chapter = result.chapters[0];
+    result.chapters = [1, 2].map(i => ({ ...chapter, chapter_id: `C${i}`, title: `第${i}章`,
+      markdown: `## 条件说明\n\n- [x] 已验证\n- [ ] 待复习\n\n结论[^1]。\n\n[^1]: 第${i}章原文依据。` }));
     await route.fulfill({ response, json: result });
   });
   await page.setViewportSize({ width: 375, height: 871 });
   await page.goto(`/#summary/${doc.id}`);
   await expect(page.locator("#document-notes .overview .eyebrow")).toHaveText("材料导览");
-  const body = page.locator("#document-notes .note-markdown").first();
+  const bodies = page.locator("#document-notes .summary-section .note-markdown");
+  await expect(bodies).toHaveCount(2);
+  const body = bodies.first();
   await expect(body.getByRole("checkbox", { name: "已完成", exact: true })).toBeChecked();
   await expect(body.getByRole("checkbox", { name: "未完成", exact: true })).not.toBeChecked();
-  await body.locator("a[data-footnote-ref]").click();
-  await expect(body.locator("section[data-footnotes] li")).toBeFocused();
+  for (const [index, chapter] of (await bodies.all()).entries()) {
+    const ref = chapter.locator("a[data-footnote-ref]");
+    await ref.click();
+    const definition = chapter.locator("section[data-footnotes] li");
+    await expect(definition).toBeFocused();
+    await expect(definition).toContainText(`第${index + 1}章原文依据`);
+    await definition.locator("a[data-footnote-backref]").click();
+    await expect(ref).toBeFocused();
+  }
   const chapter = page.locator("#document-notes .summary-section > .note-heading > h3").first();
   expect(await chapter.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize)))
     .toBeGreaterThan(await body.locator("h2").first().evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize)));
@@ -140,7 +151,9 @@ for (const extension of ["pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md
     await expect(notes.getByRole("heading", { name: "文档主题总结", exact: true })).toBeVisible();
     expect(sourceRequests).toEqual([]);
     await page.getByRole("button", { name: "返回", exact: true }).click();
-    await expect(page.locator(".file-list tr").filter({ hasText: `笔记样本.${extension}` }).locator(".status-pill")).toHaveText("笔记已生成");
+    const row = page.locator(".file-list tr").filter({ has: page.getByTitle(`笔记样本.${extension}`, { exact: true }) });
+    await expect(row.locator(".file-name")).toHaveText("文档主题总结");
+    await expect(row.locator(".status-pill")).toHaveText("笔记已生成");
   });
 }
 
@@ -257,22 +270,26 @@ test("阅读已保存版本时停止继续只作用于新任务，完成后不�
   const notes = page.locator("#document-notes");
   await page.getByRole("button", { name: "版本与导出" }).click();
   await expect(page.getByRole("link", { name: "下载 TXT", exact: true })).toHaveAttribute("href", new RegExp(first));
-  await page.getByRole("button", { name: "最新笔记", exact: true }).click();
-  await notes.locator(".summary-section").first().evaluate(el => { el.dataset.retained = "yes"; });
-  await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "回到生成" }).click();
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("处理中");
   const second = (await (await request.get("/api/v1/documents")).json())[0].latest_task.id;
   expect(second).not.toBe(first);
+  // 启动新任务会跟随生成进度，此时再明确选中已保存的笔记。
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await page.getByRole("button", { name: "最新笔记", exact: true }).click();
+  await notes.locator(".summary-section").first().evaluate(el => { el.dataset.retained = "yes"; });
   await page.getByRole("button", { name: "停止处理", exact: true }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("已停止");
   expect((await (await request.get(`/api/v1/document-tasks/${first}`)).json()).status).toBe("succeeded");
   await page.getByRole("button", { name: "继续处理", exact: true }).click();
   await request.post(`/__test__/documents/${doc.id}/release`);
-  await expect(page.locator("#document-generation .status-pill")).toHaveText("已完成");
-  await expect(notes.getByRole("link", { name: "下载 TXT", exact: true })).toHaveAttribute("href", new RegExp(first));
+  await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${second}`)).json()).status).toBe("succeeded");
+  await expect(page.locator("#document-generation")).toHaveCount(0);
+  await page.getByRole("button", { name: "版本与导出" }).click();
+  await expect(page.getByRole("button", { name: "上一份笔记", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("link", { name: "下载 TXT", exact: true })).toHaveAttribute("href", new RegExp(first));
   await expect(notes.locator(".summary-section").first()).toHaveAttribute("data-retained", "yes");
 });
 

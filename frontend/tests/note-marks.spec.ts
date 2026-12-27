@@ -459,6 +459,7 @@ for (const { theme, width, size } of [
   { theme: "light", width: 1280, size: 17 },
   { theme: "dark", width: 1280, size: 17 },
   { theme: "dark", width: 375, size: 24 },
+  { theme: "light", width: 390, size: 17 },
 ]) test(`简洁视频阅读页对齐长短标题与右侧操作 [${theme}/${width}]`, async ({ page }, testInfo) => {
   const long = "基本术语与三要素：逻辑结构、存储结构、运算";
   await page.setViewportSize({ width, height: 871 });
@@ -533,4 +534,5 @@ for (const { theme, width, size } of [
   await expect(emphasis).toHaveCSS("background-image", "none");
   expect(await emphasis.locator("..").evaluate(p => parseFloat(getComputedStyle(p).lineHeight))).toBeCloseTo(size * 2.2);
   await page.screenshot({ path: testInfo.outputPath(`${theme}-${width}.png`) });
+  if (theme === "light") await rows.last().screenshot({ path: testInfo.outputPath(`heading-actions-${width}.png`) });
 });
