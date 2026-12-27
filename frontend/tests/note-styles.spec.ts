@@ -321,7 +321,7 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await page.route(`**/api/v1/analyses/${task_id}`, async route => {
     const response = await route.fetch();
     const value = await response.json();
-    value.chapters[0].markdown = "## 后讲的主题 [00:01](#video-time-1.25)\n\n解释概念。\n\n## 先讲的主题 [00:00](#video-time-0.25)\n\n核对边界。";
+    value.chapters[0].markdown = "## 后讲的主题 **[00:01](#video-time-1.25)**\n\n解释概念，[核对例子](#video-time-0.75)。\n\n## 先讲的主题 [00:00](#video-time-0.25)\n\n核对边界。";
     await route.fulfill({ response, json: value });
   });
   await page.reload();
@@ -331,6 +331,10 @@ test("简洁视频隐藏依据，正文时间支持点击和键盘，详尽版�
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(1.25, 2);
   await bodyTimes.nth(1).click();
   await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(0.25, 2);
+  await expect(page.locator("#video-notes .video-heading-row h2")).toHaveText(["后讲的主题", "先讲的主题"]);
+  await page.locator("#video-notes p").getByRole("link", { name: "核对例子" }).press("Enter");
+  await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeCloseTo(0.75, 2);
+  expect(page.url()).toBe(url);
   await page.unroute(`**/api/v1/analyses/${task_id}`);
   const detailed = await (await request.post(`/api/v1/videos/${video.id}/analyses`, { data: { note_style: "detailed", ocr_enabled: false } })).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/tasks/${detailed.task_id}`)).json()).status).toBe("succeeded");

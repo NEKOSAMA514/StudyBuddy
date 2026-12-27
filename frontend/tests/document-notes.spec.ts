@@ -84,17 +84,28 @@ test("文档笔记复用清单与脚注修复，窄屏保留章节层级", async
   await page.route(`**/api/v1/document-analyses/${taskId}`, async route => {
     const response = await route.fetch();
     const result = await response.json();
-    result.chapters[0].markdown = "## 条件说明\n\n- [x] 已验证\n- [ ] 待复习\n\n结论[^1]。\n\n[^1]: 原文依据。";
+    const chapter = result.chapters[0];
+    result.chapters = [1, 2].map(i => ({ ...chapter, chapter_id: `C${i}`, title: `第${i}章`,
+      markdown: `## 条件说明\n\n- [x] 已验证\n- [ ] 待复习\n\n结论[^1]。\n\n[^1]: 第${i}章原文依据。` }));
     await route.fulfill({ response, json: result });
   });
   await page.setViewportSize({ width: 375, height: 871 });
   await page.goto(`/#summary/${doc.id}`);
   await expect(page.locator("#document-notes .overview .eyebrow")).toHaveText("材料导览");
-  const body = page.locator("#document-notes .note-markdown").first();
+  const bodies = page.locator("#document-notes .summary-section .note-markdown");
+  await expect(bodies).toHaveCount(2);
+  const body = bodies.first();
   await expect(body.getByRole("checkbox", { name: "已完成", exact: true })).toBeChecked();
   await expect(body.getByRole("checkbox", { name: "未完成", exact: true })).not.toBeChecked();
-  await body.locator("a[data-footnote-ref]").click();
-  await expect(body.locator("section[data-footnotes] li")).toBeFocused();
+  for (const [index, chapter] of (await bodies.all()).entries()) {
+    const ref = chapter.locator("a[data-footnote-ref]");
+    await ref.click();
+    const definition = chapter.locator("section[data-footnotes] li");
+    await expect(definition).toBeFocused();
+    await expect(definition).toContainText(`第${index + 1}章原文依据`);
+    await definition.locator("a[data-footnote-backref]").click();
+    await expect(ref).toBeFocused();
+  }
   const chapter = page.locator("#document-notes .summary-section > .note-heading > h3").first();
   expect(await chapter.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize)))
     .toBeGreaterThan(await body.locator("h2").first().evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize)));
