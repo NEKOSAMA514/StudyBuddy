@@ -43,6 +43,44 @@ def flow(tmp_path, model_type=PlannerModel, evidence=None, budget=12000, concurr
     return coordinator, model
 
 
+def test_early_slide_follows_matching_speech_without_copying_into_previous_body(tmp_path):
+    from app.videos.model_input import pack_chapter_material
+
+    evidence = [
+        dict(id="a", kind="speech", start_seconds=0, end_seconds=12, text="机会留给到场的人"),
+        dict(id="b", kind="frame", start_seconds=10, end_seconds=70,
+             text="Showing up does not mean pushing\n画面独有的注释\nWhat it points to is steadiness"),
+        dict(id="c", kind="speech", start_seconds=12.5, end_seconds=22, text="showing up does not mean pushing yourself"),
+        dict(id="d", kind="speech", start_seconds=22, end_seconds=70, text="what it points to is steadiness."),
+    ]
+    coordinator, _ = flow(tmp_path, evidence=evidence, duration=70)
+    outline = {"chapters": plan([coordinator.anchors[0], coordinator.anchors[2]])}
+    first, second = coordinator.assign(outline)
+    assert first["end_seconds"] == second["start_seconds"] == 10
+    assert "独有" not in pack_chapter_material(first)[0]["primary"]
+    assert pack_chapter_material(second)[0]["primary"].count("独有") == 1
+    assert [e["id"] for e in second["primary"]] == ["E2", "E3", "E4"]
+
+
+@pytest.mark.parametrize("case", ["one_line", "previous_speech", "same_time", "brief_overlap"])
+def test_ambiguous_slide_keeps_planned_boundary(case):
+    from app.videos.model_input import align_slide_starts
+
+    text = "每一天只做一点点\n长期反复练习更重要"
+    evidence = [
+        dict(id="a", kind="speech", start_seconds=0, end_seconds=9,
+             text=text if case == "previous_speech" else "先讲机会"),
+        dict(id="b", kind="frame", start_seconds=10, end_seconds=13 if case == "brief_overlap" else 30,
+             text=text.splitlines()[0] if case == "one_line" else text),
+        dict(id="c", kind="speech", start_seconds=12, end_seconds=30, text=text),
+    ]
+    if case == "same_time":
+        evidence.insert(1, dict(id="d", kind="speech", start_seconds=10, end_seconds=11, text="上一章的结论"))
+    starts = [(0, 0), (12, 1)]
+    align_slide_starts(starts, evidence, [item["start_seconds"] for item in evidence], 30)
+    assert starts == [(0, 0), (12, 1)]
+
+
 def body_request_characters(coordinator, chapters, summary="主题", strategy=WRITING_STRATEGY):
     model = coordinator.model
     payload = coordinator.input_payload("chapters", {"chapters": chapters, "video_summary": summary,

@@ -15,6 +15,7 @@ CONTEXT_SECONDS = 60
 SPEECH_LINK_SECONDS = 1
 MATERIAL_PAUSE_SECONDS = 0.24
 MATERIAL_FRAME_TAIL_SECONDS = 5
+SLIDE_LEAD_SECONDS = 5
 MATERIAL_GROUP_CHARS = 180
 MATERIAL_TAIL_CHARS = 45
 TOPIC_STARTS = ("另一", "那么", "想要", "当然", "比如", "接下来", "下面", "我们再", "再看", "来看",
@@ -215,6 +216,36 @@ def nearby_speech_ids(primary, context):
                                                abs(item["start_seconds"] - t)))
         links[frame["id"]] = closest["id"]
     return links
+
+
+def align_slide_starts(starts, evidence, times, end):
+    """仅将紧邻口播、提前翻页且正文吻合的整页画面划给下一章。"""
+    def hits(lines, left, right):
+        speech = "".join(_speech_comparison_text(item["text"]).casefold()
+                         for item in evidence[left:right] if item["kind"] == "speech")
+        return {line for line in lines if line in speech}
+
+    for i in range(1, len(starts)):
+        start, owner = starts[i]
+        pos = bisect_left(times, start)
+        frame = evidence[pos - 1]
+        shown = times[pos - 1]
+        # 不拆同刻材料，不移动显式锚点或夹在画面和边界之间的其他记录。
+        if (frame["kind"] != "frame" or evidence[pos]["kind"] != "speech"
+                or shown <= starts[i - 1][0] or times[pos - 2] == shown
+                or start - shown > SLIDE_LEAD_SECONDS):
+            continue
+        stop = min(frame["end_seconds"], starts[i + 1][0] if i + 1 < len(starts) else end)
+        if stop - start <= start - shown:
+            continue
+        lines = {_speech_comparison_text(line).casefold() for line in frame["text"].splitlines()}
+        lines = {line for line in lines if len(line) >= 8}
+        if len(lines) < 2:
+            continue
+        after = hits(lines, pos, bisect_left(times, stop))
+        before = hits(lines, bisect_left(times, starts[i - 1][0]), pos)
+        if len(after - before) >= 2 and len(after) > len(before):
+            starts[i] = (shown, owner)
 
 
 def _speech_offsets(text):

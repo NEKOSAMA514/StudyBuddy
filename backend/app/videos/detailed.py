@@ -18,8 +18,8 @@ from .schemas import SCHEMAS, FORMAT_VERSION, ground_chapters
 from ..analysis.schemas import SourceIssue
 from ..analysis.budgets import NOTE_OUTPUT_TOKENS, note_output_tokens, video_body_limit, video_request_limit
 from ..analysis.markdown import normalize_heading_levels, validate_markdown
-from .model_input import (chapter_material_groups, find_source_quote, outline_source_aliases, pack_chapter_material,
-                          quote_source_text, split_chapter_context)
+from .model_input import (align_slide_starts, chapter_material_groups, find_source_quote, outline_source_aliases,
+                          pack_chapter_material, quote_source_text, split_chapter_context)
 from .segments import FLOW_VERSION, SegmentPlan, preceding_context, outline_overhead
 from ..errors import AppError, TaskPaused
 
@@ -441,6 +441,7 @@ class DetailedVideoGeneration:
         plans = outline["chapters"]
         starts = chapter_starts(plans, self.evidence, self.range_end)
         times = [item["start_seconds"] for item in self.evidence]
+        align_slide_starts(starts, self.evidence, times, self.range_end)
         chapters = []
         for index, plan in enumerate(plans):
             chapters.append({**plan, "chapter_id": f"C{self.chapter_offset + index + 1}",
