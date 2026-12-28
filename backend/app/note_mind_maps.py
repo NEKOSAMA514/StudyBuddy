@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .analysis.checkpoints import mind_map_path
 from .analysis.mind_map import MindMap, check_coverage, note_payload
+from .diagnostics import public_details
 from .errors import AppError
 from .note_versions import retained_note
 from .settings.model_profiles import find, for_profile
@@ -22,6 +23,42 @@ class GenerateMindMap(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     llm_profile_id: str = Field(min_length=1, max_length=64)
     replace_existing: StrictBool = False
+
+
+class MapDiagnostics:
+    """Model-side retry, validation and cleanup exceptions may contain the entire input."""
+    def __init__(self, target):
+        self.target = target
+
+    def redact(self, *_):
+        return "导图服务未能返回有效结果。"
+
+    def record(self, code, message, exc=None, **context):
+        # Keep the client's classification without logging the upstream response or traceback.
+        if isinstance(exc, AppError):
+            context.update(exc.details)
+        details = public_details({**context, "stage": "mind_map"})
+        status = details.get("upstream_status")
+        cause = {
+            "rate_limited": "模型请求过于频繁，请稍后重试。",
+            "upstream_5xx": "模型服务暂时不可用，请稍后重试。",
+            "provider_unavailable": "模型服务暂时不可用，请稍后重试。",
+            "upstream_timeout": "模型服务响应超时，请稍后重试。",
+            "upstream_conflict": "模型请求发生冲突，请稍后重试。",
+            "authentication_failed": "模型认证失败，请检查 API 密钥。",
+            "permission_denied": "当前账号没有该模型的访问权限。",
+            "insufficient_quota": "模型额度不足，请检查账号额度。",
+            "payment_required": "模型服务要求付费，请检查账号余额。",
+            "request_rejected": "模型服务拒绝了请求，请检查模型和请求参数。",
+            "tls_certificate": "模型服务的证书验证失败。",
+            "proxy_failed": "连接模型服务的代理失败。",
+        }.get(details.get("reason"))
+        if cause and "attempt" not in context:
+            message = cause
+        if status:
+            message = f"HTTP {status} · {message}"
+        return self.target.record(code, message, **details,
+            **{k: context[k] for k in ("attempt", "retry_delay_seconds", "kind", "task_id") if k in context})
 
 
 class MindMaps:
@@ -88,7 +125,7 @@ class MindMaps:
     async def generate(self, key, settings, note):
         try:
             model = self.model_factory(settings)
-            model.diagnostics = self.diagnostics
+            model.diagnostics = MapDiagnostics(self.diagnostics)
             payload = await run_in_threadpool(note_payload, model, note)
             async with model:
                 tree = await model.generate("mind_map", payload, lambda value: check_coverage(value, len(note["chapters"])))
@@ -101,8 +138,19 @@ class MindMaps:
                 raise
         except Exception as exc:
             code = exc.code if isinstance(exc, AppError) else "mind_map_generation_failed"
-            message = exc.message if isinstance(exc, AppError) else "思维导图生成失败，请重试。"
-            self.failures[key] = self.diagnostics.record(code, message, exc, kind=key[0], task_id=key[1])
+            message = {
+                "model_output_truncated": f"思维导图输出上限为 {settings.llm_output_tokens['mind_map']} Token，回答被截断。",
+                "model_input_budget": "导图材料超出当前输入预算，请检查生成设置。",
+                "invalid_model_output": "思维导图未通过格式或章节覆盖校验，可手动重试。",
+                "model_not_configured": "所选 API 配置不可用，请检查模型设置。",
+                "model_network_error": "连接模型服务失败，请检查网络。",
+                "model_timeout": "思维导图请求超时，请稍后重试。",
+                "model_unavailable": "模型服务暂时不可用，请稍后重试。",
+                "model_response_invalid": "模型服务未返回有效的导图响应。",
+                "model_output_filtered": "导图输出被模型平台拦截。",
+                "model_stream_error": "导图生成时模型响应中断。",
+            }.get(code, "思维导图生成失败，请检查所选 API 配置后重试。")
+            self.failures[key] = MapDiagnostics(self.diagnostics).record(code, message, exc, kind=key[0], task_id=key[1])
         finally:
             self.active.pop(key, None)
 
