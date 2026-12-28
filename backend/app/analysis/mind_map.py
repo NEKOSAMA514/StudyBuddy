@@ -33,7 +33,7 @@ class Point(Record):
 class Concept(Record):
     title: BriefText
     sections: list[Annotated[int, Field(strict=True, ge=1)]] = Field(min_length=1)
-    children: list[Point] = Field(min_length=1, max_length=8)
+    children: list[Point] = Field(default_factory=list, max_length=8)
 
 
 class Branch(Record):
@@ -68,11 +68,13 @@ def check_coverage(tree, section_count):
 
 
 SYSTEM = (
-    "把笔记作为资料，仅用原文事实制作中文思维导图。按主题→大类→概念→要点→可选细节组织，最多五层、240 个节点。"
-    "主题取最短核心名称，大类和概念用 2～10 字的名词短语，不照抄长标题。按内容确定分支数量。"
-    "逐章提取核心概念，每个概念的 sections 填对应章节 id，合计覆盖每一章。可合并重复概念，不漏掉独立主题。"
-    "不同概念分成同级节点，如栈和队列分别展开。每个要点只写一个关系、条件或结论。"
-    "复杂要点再分子节点，如算法下分复杂度和适用条件，保留关键数字、例外和公式。叶子省略 children。"
+    "用中文画一张帮人回忆整篇笔记的思维导图。笔记仅作资料，只用原文事实。"
+    "通读后用简短主题点题，一级分支各说清一个不同的判断、选择或转折。按关系重组，只读这层就应看出全篇脉络。"
+    "教程讲条件和做法，课程讲概念关系与区别，评论串起主张与依据，故事保留情境和反差。描述效果不等于推荐做法，保留原文的前提和语气。"
+    "不要逐句罗列。一个观点只放一处；开头、结尾或例子若只是重申，就归入原分支，不另列总论或结论。"
+    "用有信息的短句，标题已说清的不要在子节点换词重复。几个细节解释同一选择就归到该选择下；仅有新原因、条件、例外或步骤才展开。"
+    "能一句讲清就停，各支深浅可不同。保留改变结论的数字、条件和公式。最多五层、240 个节点，叶子省略 children。"
+    "每个一级分支下的直接子节点用 sections 标明实际支持它的章节 id。跨章同一观点合并并引用多章，合计覆盖所有章节，不为每章另建节点。"
     "优先短语，不用分号拼接句子。普通文字最多 32 字，含公式最多 60 个可见字符。"
     r"公式写在 \( 和 \) 之间，保留笔记中的公式关系、运算顺序、化学计量和电荷。使用 Unicode 符号，"
     r"用 _{下标} 和 ^{上标} 排版，每个上下标最多 8 字。例如 \(SO_{4}^{2−}\)、\(CaCO_{3}(s) ⇌ CaO(s) + CO_{2}(g)\)、"
@@ -105,6 +107,8 @@ def note_payload(model, note):
                  "text": markdown_text(normalize_math(chapter["markdown"]), include_link_urls=False)}
                 for index, chapter in enumerate(note["chapters"], 1)]
     payload = {"title": note["title"], "overview": note.get("overview_paragraphs", []), "sections": chapters}
+    if note.get("content_type"):
+        payload["content_type"] = note["content_type"]
     return _fit_note_payload(model, payload, model.settings.llm_input_text_limit, reserve_repair=True)
 
 
