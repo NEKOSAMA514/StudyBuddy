@@ -145,31 +145,34 @@ def test_map_limits_depth_size_and_combined_sentences():
         MindMap.model_validate(tree)
 
 
-@pytest.mark.parametrize("status,reason,attempts", [
-    (429, "rate_limited", 3), (503, "upstream_5xx", 3), (401, "authentication_failed", 1),
+@pytest.mark.parametrize("status,reason,attempts,detail", [
+    (429, "insufficient_quota", 1, "insufficient balance"),
+    (429, "rate_limited", 3, "too many requests"),
+    (503, "upstream_5xx", 3, "service unavailable"),
+    (401, "authentication_failed", 1, "invalid key: isolated-map-token"),
 ])
 def test_map_http_failure_keeps_cause_in_status_and_each_report(
-        app, client, model_api, monkeypatch, status, reason, attempts):
+        app, client, model_api, monkeypatch, status, reason, attempts, detail):
     store_note(app, "video", "first", 1)
     endpoint = "/api/v1/note-mind-maps/video/first"
-    marker = "private-note-from-provider"
 
     async def reject(_, request):
         model_api.calls.append(request)
-        return httpx.Response(status, json={"error": {"message": marker}})
+        return httpx.Response(status, json={"error": {"message": detail}})
 
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reject)
     start(client, endpoint, model_api)
     error = wait_state(client, endpoint, "failed")["error"]
     assert len(model_api.calls) == attempts
     assert error["upstream_status"] == status and error["reason"] == reason
-    assert f"HTTP {status}" in error["message"] and marker not in str(error)
+    expected = detail.replace("isolated-map-token", "[REDACTED]")
+    assert error["message"] == f"HTTP {status} · {expected}"
     reports = list(app.state.current_settings.read().log_dir.glob("*.log"))
     assert len(reports) == attempts
     for report in reports:
         text = report.read_text(encoding="utf-8")
         assert f'"upstream_status": {status}' in text and reason in text
-        assert marker not in text and "isolated-map-token" not in text
+        assert expected in text and "isolated-map-token" not in text
 
 
 def test_map_keeps_short_conclusions_and_merges_sources_without_extra_levels(app, client, model_api):
