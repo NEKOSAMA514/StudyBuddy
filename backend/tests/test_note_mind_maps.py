@@ -145,6 +145,53 @@ def test_map_limits_depth_size_and_combined_sentences():
         MindMap.model_validate(tree)
 
 
+@pytest.mark.parametrize("status,reason,attempts,detail", [
+    (429, "insufficient_quota", 1, "insufficient balance"),
+    (429, "rate_limited", 3, "too many requests"),
+    (503, "upstream_5xx", 3, "service unavailable"),
+    (401, "authentication_failed", 1, "invalid key: isolated-map-token"),
+])
+def test_map_http_failure_keeps_cause_in_status_and_each_report(
+        app, client, model_api, monkeypatch, status, reason, attempts, detail):
+    store_note(app, "video", "first", 1)
+    endpoint = "/api/v1/note-mind-maps/video/first"
+
+    async def reject(_, request):
+        model_api.calls.append(request)
+        return httpx.Response(status, json={"error": {"message": detail}})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reject)
+    start(client, endpoint, model_api)
+    error = wait_state(client, endpoint, "failed")["error"]
+    assert len(model_api.calls) == attempts
+    assert error["upstream_status"] == status and error["reason"] == reason
+    expected = detail.replace("isolated-map-token", "[REDACTED]")
+    assert error["message"] == f"HTTP {status} · {expected}"
+    reports = list(app.state.current_settings.read().log_dir.glob("*.log"))
+    assert len(reports) == attempts
+    for report in reports:
+        text = report.read_text(encoding="utf-8")
+        assert f'"upstream_status": {status}' in text and reason in text
+        assert expected in text and "isolated-map-token" not in text
+
+
+def test_map_keeps_short_conclusions_and_merges_sources_without_extra_levels(app, client, model_api):
+    store_note(app, "video", "first", 1)
+    endpoint = "/api/v1/note-mind-maps/video/first"
+    model_api.answers.append(json.dumps({"topic": "练习", "branches": [
+        {"title": "怎样坚持", "children": [
+            {"title": "先从五分钟开始", "sections": [1, 3]},
+            {"title": "中断后怎么回来", "sections": [2], "children": [{"title": "从上次停下处继续"}]},
+        ]},
+    ]}, ensure_ascii=False))
+    start(client, endpoint, model_api)
+    assert wait_state(client, endpoint, "idle")["map_revision"]
+    assert len(model_api.calls) == 1
+    short, expanded = client.get(endpoint + "/tree").json()["branches"][0]["children"]
+    assert short == {"title": "先从五分钟开始", "sections": [1, 3], "children": []}
+    assert expanded["children"] == [{"title": "从上次停下处继续", "children": []}]
+
+
 def test_incomplete_chapter_coverage_repairs_once_and_never_overwrites(app, client, model_api):
     path = store_note(app, "video", "first", 1)
     endpoint = "/api/v1/note-mind-maps/video/first"
@@ -220,7 +267,7 @@ def test_repair_fits_when_complete_note_uses_exact_input_budget(app, client, mod
     limit = model.settings.llm_input_text_limit
     with app.state.sessions.begin() as session:
         task = session.get(Task, "first")
-        original = task.result
+        original = {**task.result, "content_type": "操作教程"}
         remaining = limit - model.input_characters("mind_map", note_payload(model, original))
         first, *other = original["chapters"]
         task.result = {**original, "chapters": [{**first, "markdown": first["markdown"] + "字" * remaining}, *other]}
@@ -234,6 +281,7 @@ def test_repair_fits_when_complete_note_uses_exact_input_budget(app, client, mod
     assert [message["role"] for message in repair] == ["system", "user"]
     assert "上次输出未通过校验" in repair[0]["content"]
     whole, compressed = (json.loads(messages[1]["content"]) for messages in (first_request, repair))
+    assert whole["content_type"] == compressed["content_type"] == "操作教程"
     assert (compressed["title"], compressed["overview"]) == (whole["title"], whole["overview"])
     assert [chapter["title"] for chapter in compressed["sections"]] == ["第一章", "短章", "末章"]
     assert [chapter["text"][:4] for chapter in compressed["sections"]] == ["首章正文", "短章正文", "末章正文"]

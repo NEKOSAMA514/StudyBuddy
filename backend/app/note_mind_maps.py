@@ -102,7 +102,10 @@ class MindMaps:
         except Exception as exc:
             code = exc.code if isinstance(exc, AppError) else "mind_map_generation_failed"
             message = exc.message if isinstance(exc, AppError) else "思维导图生成失败，请重试。"
-            self.failures[key] = self.diagnostics.record(code, message, exc, kind=key[0], task_id=key[1])
+            error = self.diagnostics.record(code, message, exc, stage="mind_map", kind=key[0], task_id=key[1])
+            if status := error.get("upstream_status"):
+                error["message"] = f"HTTP {status} · {error['message']}"
+            self.failures[key] = error
         finally:
             self.active.pop(key, None)
 

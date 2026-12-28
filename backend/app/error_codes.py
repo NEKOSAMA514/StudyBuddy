@@ -78,7 +78,10 @@ def model_response_failure(default_code, body, status):
     error = body.get("error")
     sources = (body, error) if isinstance(error, dict) else (body,)
     markers = {str(source.get(field, "")).lower() for source in sources for field in ("code", "type")}
-    if markers & {"quota_exceeded", "insufficient_quota"}:
+    balance_exhausted = status == 429 and any(
+        str(source.get("message", "")).strip().casefold() == "insufficient balance" for source in sources
+    )
+    if balance_exhausted or markers & {"quota_exceeded", "insufficient_quota"}:
         return "model_access_denied", "insufficient_quota"
     if status == 401 or markers & {"401", "invalid_api_key", "invalidapikey", "authentication_error"}:
         return "model_access_denied", "authentication_failed"
