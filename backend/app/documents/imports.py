@@ -24,6 +24,13 @@ ACTIVE = {"queued", "running"}
 BATCH_LIMITS = {"mineru_agent": (20, 10 * 1024 * 1024), "mineru_vlm": (200, 200 * 1024 * 1024)}
 
 
+def _extraction_receipt(source_id, state):
+    return {
+        "source_id": source_id,
+        **{key: state.get(key) for key in ("status", "parser", "progress", "error", "document_id", "task_id")},
+    }
+
+
 class DocumentImports:
     def __init__(self, documents, analyses, get_settings, sessions, diagnostics, operation_lock):
         self.documents, self.analyses = documents, analyses
@@ -61,7 +68,7 @@ class DocumentImports:
         with self.sessions() as session:
             if session.get(Document, state.get("document_id") or identifier) is None:
                 return None
-        return {"source_id": identifier, **{key: state.get(key) for key in ("status", "parser", "progress", "error", "document_id", "task_id")}}
+        return _extraction_receipt(identifier, state)
 
     def summaries(self):
         # 一次读取每份导入状态，不能在资料列表中按每行反复扫描全部文件。
@@ -71,8 +78,7 @@ class DocumentImports:
             for path in paths:
                 state = read_json(path)
                 target = state.get("document_id") or path.parent.name
-                result[target] = {"source_id": path.parent.name, **{key: state.get(key) for key in
-                    ("status", "parser", "progress", "error", "document_id", "task_id")}}
+                result[target] = _extraction_receipt(path.parent.name, state)
         return result
 
     def report(self, identifier, branch, stage, message):
