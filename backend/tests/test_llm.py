@@ -490,6 +490,12 @@ def test_saved_prompt_reaches_every_generation_stage(client, app, monkeypatch, p
         messages = body["messages"]
         assert [m["role"] for m in messages] == (["system", "user", "user"] if prompt else ["system", "user"])
         assert body.get("response_format") == (None if operation == "chapters" else {"type": "json_object"})
+        # 接口模式不是发送给模型的协议；只查解析所需的标记，不查 Schema 标题或其排版。
+        if operation == "chapters":
+            assert "<!-- chapter:" in messages[0]["content"]
+        else:
+            field = "start_anchor_ids" if operation == "outline" else "overview_paragraphs"
+            assert f'"{field}"' in messages[0]["content"]
         if prompt:
             assert prompt in messages[1]["content"]
             assert prompt not in messages[0]["content"] and prompt not in messages[-1]["content"]
