@@ -73,15 +73,12 @@ KNOWN_ERRORS.update({"document_missing", "document_task_missing", "document_busy
                      "notes_unavailable", "mind_map_generation_failed"})
 
 
-def model_response_failure(default_code, body, status):
+def model_response_failure(default_code, body, status, message=""):
     """HTTP 状态与供应商标识分开取证，不能从提示文案猜网络原因。"""
     error = body.get("error")
     sources = (body, error) if isinstance(error, dict) else (body,)
     markers = {str(source.get(field, "")).lower() for source in sources for field in ("code", "type")}
-    balance_exhausted = status == 429 and any(
-        str(source.get("message", "")).strip().casefold() == "insufficient balance" for source in sources
-    )
-    if balance_exhausted or markers & {"quota_exceeded", "insufficient_quota"}:
+    if markers & {"quota_exceeded", "insufficient_quota"}:
         return "model_access_denied", "insufficient_quota"
     if status == 401 or markers & {"401", "invalid_api_key", "invalidapikey", "authentication_error"}:
         return "model_access_denied", "authentication_failed"
@@ -99,8 +96,13 @@ def model_response_failure(default_code, body, status):
         return "model_request_rejected", "request_rejected"
     if status is not None and 400 <= status < 500 and status not in {408, 409, 429}:
         return "model_request_rejected", "request_rejected"
-    if (status == 429 or markers & {"429", "rate_limit_exceeded", "rate_limit_error"}
-            or any(marker.startswith("throttling.") for marker in markers)):
+    if markers & {"rate_limit_exceeded", "rate_limit_error"} or any(m.startswith("throttling.") for m in markers):
+        return "model_unavailable", "rate_limited"
+    if status in {None, 429} and any(len(m) == 3 and m.startswith("5") and m.isdecimal() for m in markers):
+        return "model_unavailable", "provider_unavailable"
+    if status == 429 and message.strip().casefold() == "insufficient balance":
+        return "model_access_denied", "insufficient_quota"
+    if status == 429 or "429" in markers:
         return "model_unavailable", "rate_limited"
     if status == 408:
         return "model_unavailable", "upstream_timeout"
@@ -108,8 +110,6 @@ def model_response_failure(default_code, body, status):
         return "model_unavailable", "upstream_conflict"
     if status is not None and status >= 500:
         return "model_unavailable", "upstream_5xx"
-    if any(len(m) == 3 and m.startswith("5") and m.isdecimal() for m in markers):
-        return "model_unavailable", "provider_unavailable"
     return default_code, "provider_rejected"
 
 

@@ -1,6 +1,7 @@
 """按笔记版本管理后台导图生成与本地导图树。"""
 import asyncio
 import json
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Response
@@ -103,7 +104,8 @@ class MindMaps:
             code = exc.code if isinstance(exc, AppError) else "mind_map_generation_failed"
             message = exc.message if isinstance(exc, AppError) else "思维导图生成失败，请重试。"
             error = self.diagnostics.record(code, message, exc, stage="mind_map", kind=key[0], task_id=key[1])
-            if status := error.get("upstream_status"):
+            status = error.get("upstream_status")
+            if status and not re.search(rf"\bHTTP\s+{status}\b", error["message"], re.I):
                 error["message"] = f"HTTP {status} · {error['message']}"
             self.failures[key] = error
         finally:

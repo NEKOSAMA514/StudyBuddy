@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 import httpx
 from pydantic import ValidationError
-from ..errors import AppError, model_error_message
+from ..errors import AppError, model_error_message, model_upstream_error
 from ..diagnostics import Diagnostics, certificate_failure, exception_chain
 from .budgets import message_characters
 from .markdown import parse_chapters
@@ -254,14 +254,9 @@ class ModelClient:
         return diagnostics.redact(text, (self.settings.llm_key,))
 
     def response_error(self, code, raw, cause=None):
-        try:
-            body = json.loads(raw)
-        except (ValueError, TypeError, RecursionError):
-            body = None
         status = cause.response.status_code if isinstance(cause, httpx.HTTPStatusError) else None
-        code, reason = model_response_failure(code, body if isinstance(body, dict) else {}, status)
-        raise AppError(code, self.redact_error(model_error_message(raw)), reason=reason,
-                       upstream_status=status) from (cause or RuntimeError("模型接口原始报错：" + self.redact_error(raw)))
+        raise model_upstream_error(code, raw, status, self.redact_error) from (
+            cause or RuntimeError("模型接口原始报错：" + self.redact_error(raw)))
 
     @staticmethod
     def check_finish(reason):

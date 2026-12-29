@@ -32,7 +32,12 @@ export function errorText(
   error: ErrorReference,
   fallback = "出现了未知错误，请查看错误报告。",
 ) {
-  const message = error.message || fallback;
+  let message = error.message || fallback;
+  const status = error.upstream_status;
+  if (error.code?.startsWith("model_") && Number.isInteger(status)
+      && !new RegExp(`\\bHTTP\\s+${status}\\b`, "i").test(message)) {
+    message = `HTTP ${status} · ${message}`;
+  }
   const id = error.error_id ? `（错误编号：${error.error_id}）` : "";
   if (error.log_saved === false) return `${message}\n${logWriteFailed}${id}`;
   return error.log_file
