@@ -81,6 +81,13 @@ def test_concise_request_uses_available_then_selected_type(model_type, selected)
     later = model.messages("concise", later_payload)
     assert sorted(sent_types(first)) == sorted(CONTENT_TYPES)
     assert sent_types(later) == [selected]
+    if model_type is ModelClient:
+        from app.videos.prompts import VIDEO_STYLES
+
+        for messages, expected in ((first, set(CONTENT_TYPES)), (later, {selected})):
+            prompt = next(m["content"] for m in messages if m["role"] == "system")
+            sent_styles = {name for name, rule in VIDEO_STYLES.items() if rule in prompt}
+            assert sent_styles == expected
     for messages, material in ((first, payload), (later, later_payload)):
         assert any(preference in m["content"] for m in messages if m["role"] == "user")
         assert messages[-1]["role"] == "user" and json.loads(messages[-1]["content"]) == material
