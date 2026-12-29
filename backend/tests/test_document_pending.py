@@ -95,8 +95,9 @@ def test_local_pdf_source_format_depends_on_entry(client, app, deferred, fmt, ex
     assert snapshot(material)["character_count"] == count
 
 
-def test_pending_survives_reopen_and_failure_keeps_original(client, app, monkeypatch):
+def test_pending_survives_reopen_and_failure_keeps_original(client, app):
     from app.config import Settings
+    from app.db import Document
     from app.main import create_app
     from fastapi.testclient import TestClient
     pending = import_file(client, 'pdf', b'invalid retained until processing')
@@ -107,8 +108,28 @@ def test_pending_survives_reopen_and_failure_keeps_original(client, app, monkeyp
         assert other.get('/api/v1/documents').json()[0]['id'] == pending['id']
         state = finish(other, reopened, pending['id'])
         assert state['status'] == 'failed'
-        assert other.get(f"/api/v1/documents/{pending['id']}/original").content == b'invalid retained until processing'
+        path = f"/api/v1/documents/{pending['id']}"
+        assert other.get(path + '/original').content == b'invalid retained until processing'
         assert other.get('/api/v1/documents').json()[0]['extracted'] is False
+
+        imports = reopened.state.document_imports
+        state_path = imports.folder(pending['id']) / 'state.json'
+        intact = state_path.read_bytes()
+        failed = imports.state(pending['id'])
+        failed['parser_runs']['local'] = 'different-run'
+        imports.write(pending['id'], failed)
+        damaged = state_path.read_bytes()
+        # 先删除，不给其他入口提前写诊断的机会。
+        delete, retry = other.delete(path), other.post(path + '/extract', json={'parser': 'local'})
+        assert delete.status_code == retry.status_code == 409
+        error = delete.json()['error']
+        assert error['reason'] == 'corrupt_import_state' and error['error_id'] == retry.json()['error']['error_id']
+        assert state_path.read_bytes() == damaged
+        assert other.get(path + '/original').content == b'invalid retained until processing'
+        with reopened.state.sessions() as session:
+            assert session.get(Document, pending['id']) is not None
+        state_path.write_bytes(intact)
+        assert other.delete(path).status_code == 200  # 同一正常 failed 不受旧诊断影响。
 
 
 def test_extract_only_without_model_key_keeps_selected_local_mode_on_retry(client, app, monkeypatch):

@@ -48,8 +48,8 @@ def _identifier(value):
     return isinstance(value, str) and re.fullmatch(r"[\w-][\w.-]*", value) is not None
 
 
-def _record_problem(state, retry):
-    """只读最小契约：终态旧回执可以很稀疏，真正要执行才需要完整的提交身份与快照。"""
+def _record_problem(state, *, receipt_only):
+    """回执允许终态缺少执行字段；重试和删除不能据此认定 failed 记录完整。"""
     if not isinstance(state, dict) or state.get("status") not in IMPORT_STATUSES:
         return "status"
     for key in ("document_id", "task_id"):
@@ -61,15 +61,21 @@ def _record_problem(state, retry):
     for key in ("progress", "error"):
         if state.get(key) is not None and not isinstance(state[key], dict):
             return key
-    if state["status"] not in RECOVERABLE and not (retry and state["status"] == "failed"):
-        return None
-
-    if state.get("parser") not in PARSERS or not _identifier(state.get("run_id")):
+    if state["status"] == "done":
+        return None  # 不再执行的旧终态只需回执。
+    needs_snapshot = state["status"] in RECOVERABLE or not receipt_only
+    parser, run_id = state.get("parser"), state.get("run_id")
+    if parser is None or run_id is None:
+        return "parser_run" if needs_snapshot else None
+    # 稀疏回执可以没有运行身份；若同时留有当前编号和切换历史，两者不能互相矛盾。
+    if not _identifier(run_id):
         return "parser_run"
     runs = state.get("parser_runs", {})  # 旧版没有解析器切换历史。
     if (not isinstance(runs, dict) or any(k not in PARSERS or not _identifier(v) for k, v in runs.items())
-            or runs.get(state["parser"], state["run_id"]) != state["run_id"]):
+            or runs.get(parser, run_id) != run_id):
         return "parser_runs"
+    if not needs_snapshot:
+        return None
     if "document_id" not in state or not isinstance(state.get("progress"), dict):
         return "material"
     if not state["document_id"]:
@@ -133,7 +139,7 @@ class DocumentImports:
             paths.sort(key=lambda item: item[0])
         return [path for _, path in paths]
 
-    def _read_state(self, path, *, retry=False):
+    def _read_state(self, path, *, receipt_only):
         source_id = path.parent.name
         try:
             raw = path.read_text(encoding="utf-8")
@@ -147,7 +153,7 @@ class DocumentImports:
         except (ValueError, RecursionError):
             state, problem = None, "json"
         else:
-            problem = _record_problem(state, retry)
+            problem = _record_problem(state, receipt_only=receipt_only)
             if problem is None:
                 return state
         target = state.get("document_id") if isinstance(state, dict) else None
@@ -161,9 +167,9 @@ class DocumentImports:
         error.reference = self._corrupt_reports[source_id][1]
         raise error from None
 
-    def state(self, identifier, *, retry=False):
+    def state(self, identifier, *, receipt_only=False):
         with self.lock:
-            return self._read_state(self.folder(identifier) / "state.json", retry=retry)
+            return self._read_state(self.folder(identifier) / "state.json", receipt_only=receipt_only)
 
     def write(self, identifier, state):
         with self.lock:
@@ -178,7 +184,7 @@ class DocumentImports:
             for path in self._paths():
                 source = path.parent.name
                 try:
-                    state = self._read_state(path)
+                    state = self._read_state(path, receipt_only=False)
                 except _CorruptImport as exc:
                     if source == identifier or exc.document_id in (None, identifier):
                         raise
@@ -198,7 +204,7 @@ class DocumentImports:
         return sources
 
     def public(self, identifier):
-        state = self.state(identifier)
+        state = self.state(identifier, receipt_only=True)
         return self._public_state(identifier, state)
 
     def _public_state(self, identifier, state):
@@ -222,7 +228,7 @@ class DocumentImports:
     def _readable_states(self, *, oldest_first=False):
         for path in self._paths(oldest_first=oldest_first):
             try:
-                state = self._read_state(path)
+                state = self._read_state(path, receipt_only=True)
             except _CorruptImport:
                 continue
             if state is not None:
@@ -239,7 +245,7 @@ class DocumentImports:
         with self.operation_lock, self.lock:
             if self.stopping.is_set():
                 raise AppError("document_busy", "服务正在关闭，请稍后重试。", 409)
-            previous = self.state(identifier, retry=True)
+            previous = self.state(identifier)
             if previous and previous["status"] in ACTIVE | {"done"}:
                 return self._public_state(identifier, previous)
             current = self.get_settings()
