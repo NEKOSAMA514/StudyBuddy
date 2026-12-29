@@ -37,7 +37,7 @@ async function workspace(page: Page, kind: "video" | "document") {
       }
       return route.fulfill({ json: [] });
     }
-    if (/^\/(tasks|document-tasks)\/tracked$/.test(path)) {
+    if (path === (kind === "video" ? "/tasks/tracked" : "/document-tasks/tracked")) {
       state.reads++;
       if (state.missing) return route.fulfill({ status: 404, json: { error: { message: "任务不存在", error_id: "missing" } } });
       if (state.failures-- > 0) return route.fulfill({ status: 503, json: { error: { message: "暂时断开", error_id: "read" } } });
@@ -552,25 +552,26 @@ for (const kind of ["video", "document"] as const) {
   });
 }
 
-for (const pinBeforeRelease of [true, false]) {
-  test(`文档回执：${pinBeforeRelease ? "旧列表挂起时" : "旧列表应用后"}置顶，新刷新失败仍自动跟踪`, async ({ page }) => {
-    const state = await workspace(page, "document");
+for (const [kind, pinBeforeRelease] of [["document", true], ["document", false], ["video", true]] as const) {
+  test(`${kind === "video" ? "视频" : "文档"}回执：${pinBeforeRelease ? "旧列表挂起时" : "旧列表应用后"}置顶，新刷新失败仍自动跟踪`, async ({ page }) => {
+    const state = await workspace(page, kind);
+    const files = kind === "video" ? "videos" : "documents";
     state.latest = false; state.failures = 1;
     await page.clock.install({ time: new Date("2026-10-27T00:00:00Z") });
     await page.clock.pauseAt(new Date("2026-10-27T00:00:01Z"));
     await page.goto("/#summary/file");
-    const firstFailure = page.waitForResponse(r => r.url().endsWith("/document-tasks/tracked") && r.status() === 503);
-    await page.getByRole("button", { name: "生成笔记", exact: true }).click();
+    const firstFailure = page.waitForResponse(r => r.url().endsWith(kind === "video" ? "/tasks/tracked" : "/document-tasks/tracked") && r.status() === 503);
+    await page.getByRole("button", { name: kind === "video" ? "开始处理" : "生成笔记", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true }).click();
     await firstFailure;
     await page.locator(".detail-back").focus(); await page.keyboard.press("Enter");
     const list = page.locator(".file-list"), pill = list.locator(".status-pill");
-    await expect(pill).toHaveText("已提取");
+    await expect(pill).toHaveText(kind === "video" ? "未生成笔记" : "已提取");
 
     state.latest = true; // 旧读取已取得 running 快照，但尚未返回给页面。
     let release!: () => void, pins = 0;
     state.listGate = new Promise<void>(resolve => { release = resolve; });
-    await page.route("**/api/v1/documents/file", route => {
+    await page.route(`**/api/v1/${files}/file`, route => {
       expect(route.request().method()).toBe("PATCH");
       expect(route.request().postDataJSON()).toEqual({ pinned: true });
       pins++; state.pinned = true;
@@ -580,7 +581,7 @@ for (const pinBeforeRelease of [true, false]) {
       await page.clock.runFor(2100);
       await expect.poll(() => state.active).toBe(1);
       if (!pinBeforeRelease) { release(); await expect(pill).toHaveText("处理中"); }
-      await page.route("**/api/v1/documents", route => route.fulfill({
+      await page.route(`**/api/v1/${files}`, route => route.fulfill({
         status: 503, json: { error: { message: "列表暂不可用", error_id: "list" } },
       }), { times: 1 });
       await list.getByRole("button", { name: "管理文件：恢复测试" }).click();
@@ -591,7 +592,7 @@ for (const pinBeforeRelease of [true, false]) {
 
     state.task.status = "succeeded";
     await page.clock.runFor(6500); // 不点重试，只让资料库自动轮询。
-    expect(state.writes).toEqual(["/documents/file/analyses"]);
+    expect(state.writes).toEqual([`/${files}/file/analyses`]);
     expect(pins).toBe(1);
     try {
       await expect(pill).toHaveText("笔记已生成");
@@ -602,32 +603,34 @@ for (const pinBeforeRelease of [true, false]) {
   });
 }
 
-test("同编号继续时，离页迟到的旧终态不能覆盖精确进度", async ({ page }) => {
-  const state = await workspace(page, "document");
-  state.listStatus = "paused"; state.failures = 1;
-  await page.clock.install({ time: new Date("2026-10-27T00:00:00Z") });
-  await page.clock.pauseAt(new Date("2026-10-27T00:00:01Z"));
-  await page.goto("/#summary/file");
-  await page.getByRole("button", { name: "继续处理", exact: true }).click();
-  await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
-  await expect.poll(() => state.reads).toBe(1);
-  await page.locator(".detail-back").focus(); await page.keyboard.press("Enter");
-  const pill = page.locator(".file-list .status-pill");
-  await expect(pill).toHaveText("已停止");
-  await page.clock.runFor(2100);
-  await expect(pill).toHaveText("处理中");
-  state.failures = 1;
-  await page.clock.runFor(2100);
-  await expect.poll(() => state.reads).toBe(3);
-  await expect(pill).toHaveText("处理中");
-  state.listStatus = ""; state.task.status = "succeeded";
-  await page.clock.runFor(2100);
-  await expect(pill).toHaveText("笔记已生成");
-  await page.clock.runFor(6500);
-  expect(state.reads).toBe(3);
-  expect(state.writes).toEqual(["/document-tasks/tracked/resume"]);
-  await receiptHistory(state, "同编号继续；列表两次返回旧 paused，第二次精确读取失败也不倒退；新终态出现后结束读取");
-});
+for (const kind of ["video", "document"] as const) {
+  test(`${kind} 同编号继续时，离页迟到的旧终态不能覆盖精确进度`, async ({ page }) => {
+    const state = await workspace(page, kind);
+    state.listStatus = "paused"; state.failures = 1;
+    await page.clock.install({ time: new Date("2026-10-27T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-10-27T00:00:01Z"));
+    await page.goto("/#summary/file");
+    await page.getByRole("button", { name: "继续处理", exact: true }).click();
+    await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
+    await expect.poll(() => state.reads).toBe(1);
+    await page.locator(".detail-back").focus(); await page.keyboard.press("Enter");
+    const pill = page.locator(".file-list .status-pill");
+    await expect(pill).toHaveText("已停止");
+    await page.clock.runFor(2100);
+    await expect(pill).toHaveText("处理中");
+    state.failures = 1;
+    await page.clock.runFor(2100);
+    await expect.poll(() => state.reads).toBe(3);
+    await expect(pill).toHaveText("处理中");
+    state.listStatus = ""; state.task.status = "succeeded";
+    await page.clock.runFor(2100);
+    await expect(pill).toHaveText("笔记已生成");
+    await page.clock.runFor(6500);
+    expect(state.reads).toBe(3);
+    expect(state.writes).toEqual([kind === "video" ? "/tasks/tracked/resume" : "/document-tasks/tracked/resume"]);
+    await receiptHistory(state, "同编号继续；列表两次返回旧 paused，第二次精确读取失败也不倒退；新终态出现后结束读取");
+  });
+}
 
 test("未收到写回执时只重新查资料，不编造新任务", async ({ page }) => {
   const state = await workspace(page, "video"); state.latest = false; state.dropWrite = true;

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { api } from "../api";
+import { api, readDocumentTask } from "../api";
 import type { DocumentFile, DocumentTask, NoteStyle, TaskLink, TaskReceipt } from "../types";
 import { useTaskTracking } from "../shared/useTaskTracking";
 
@@ -8,7 +8,7 @@ export function useDocumentTask(document: DocumentFile, onChanged: (task: Docume
   refresh: () => Promise<unknown>, onError: (error: unknown) => void, onBusyChange: (busy: boolean) => void,
   link: TaskLink) {
   const tracking = useTaskTracking({ initial: document.latest_task || null,
-    read: (id, signal) => api<DocumentTask>(`/document-tasks/${id}`, { signal, errorPolicy: "silent" }),
+    read: readDocumentTask,
     onChanged, refresh, onError, onBusyChange, link });
   // 历史已完成提取记录不能覆盖后来手动创建的任务。
   const extraction = document.extraction;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, ReportedError, writeResultUnknown, type ErrorReference, type RequestErrorPolicy } from "../api";
+import { api, errorText, readDocumentTask, readVideoTask, ReportedError, writeResultUnknown, type ErrorReference, type RequestErrorPolicy } from "../api";
 import type { DocumentExtraction, DocumentFile, DocumentTask, Health, LibraryFile, PendingTask, Task, TaskIdReceipt, TaskLink, Video } from "../types";
 import { notifyInfo, notifySuccess } from "../notifications";
 import { confirmsReceipt, supersedesReceipt } from "../shared/useTaskTracking";
@@ -202,8 +202,8 @@ export function useFiles({
           if (latest && confirmsReceipt(ticket, latest)) { finish(ticket); continue; }
           // 列表缺项、仍为旧终态或已指向别的编号，不能用它冒充这次操作的回执。
           try {
-            const path = ticket.kind === "document" ? "/document-tasks/" : "/tasks/";
-            const exact = await api<Task | DocumentTask>(path + ticket.task_id, { signal: controller.signal, errorPolicy: "silent" });
+            const read = ticket.kind === "document" ? readDocumentTask : readVideoTask;
+            const exact = await read(ticket.task_id, controller.signal);
             if (!valid(ticket) || !confirmsReceipt(ticket, exact)) continue;
             const superseded = latest && supersedesReceipt(ticket, latest, exact);
             if (!superseded) setLibrary(files => orderFiles(files.map(file => fileKey(file) === key ? withTask(file, exact) : file)));
