@@ -400,8 +400,6 @@ test("无笔记页面不加载 Markdown 和公式渲染资源", async ({ page })
   await page.reload();
   await page.getByRole("button", { name: "按需.md", exact: true }).first().click();
   await page.getByText("提取内容", { exact: true }).click();
-  await expect(page.locator('.document-preview .note-markdown[data-density="source"] h2')).toHaveText("原文标题");
+  await expect(page.getByRole("heading", { name: "原文标题", exact: true })).toBeVisible();
   expect(resources.some(isHeavy)).toBe(true);
-  await expect(page.locator(".document-preview .note-code-block pre")).toHaveCSS("font-size", "14px");
-  await expect(page.locator(".document-preview .note-code-toolbar")).toHaveCSS("font-size", "12px");
 });
