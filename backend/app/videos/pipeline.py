@@ -6,7 +6,7 @@ import threading
 import time
 import sys
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from sqlalchemy import select, update as sql_update
 from ..db import Evidence, Task, Video, now
@@ -34,6 +34,29 @@ from ..video_download.subtitles import fetch_subtitles, subtitle_cache, content_
 from ..settings.network_settings import effective_proxy
 
 logger = logging.getLogger("studybuddy")
+
+
+@dataclass(frozen=True)
+class PreparedVideoMaterial:
+    """本次识别的交接物；folder 供生成读写原检查点，不需要打开媒体或重新识别。"""
+    folder: Path
+    filename: str
+    duration: float
+    evidence: list[dict]
+    clipped_lines: dict[str, list[tuple[int, str, str]]]
+    recognition: dict
+    basis: list[str]
+
+
+@dataclass
+class VideoTaskRun:
+    """单次执行的任务状态；与原始证据分开，不新增持久化格式。"""
+    task_id: str
+    attempt: int
+    config: dict
+    stage: str = "checking"
+    warnings: list[str] = field(default_factory=list)
+    timings: dict = field(default_factory=dict)
 
 
 # 执行单个视频任务，统一连接字幕、识别缓存、章节生成和状态落盘。
@@ -177,6 +200,127 @@ class Pipeline:
             with self.control_lock:
                 self.subtitle_control = None
 
+    def _write_generation_config(self, run, **changes):
+        run.config.update(changes)
+        self.update(run.task_id, config=dict(run.config))
+
+    def _count_request(self, run):
+        self.checkpoint(run.task_id)
+        self._write_generation_config(run, request_count=run.config.get("request_count", 0) + 1)
+
+    def _update_segment(self, run, progress):
+        old = run.config.get("segment_progress", {})
+        if old.get("generation_key") == progress["generation_key"]:
+            phases = {"planning": 0, "summarizing": 1, "issues": 2, "completed": 3, "overview": 4}
+            position = lambda item: (item["completed"], item["current"], phases[item["phase"]])
+            if position(old) > position(progress):
+                return
+        if old.get("current") == progress["current"] and old.get("phase") == progress["phase"]:
+            progress = {**old, **progress}
+        self._write_generation_config(run, segmented=True, segment_progress=progress)
+
+    def _model_stage(self, run, value):
+        run.stage = value.split(":", 1)[0]
+        if run.config.get("segmented") and run.stage in {"planning", "summarizing"}:
+            if run.stage == "summarizing" and ":" in value:
+                done, total = map(int, value.split(":", 1)[1].split("/"))
+                saved = run.config["segment_progress"]
+                if saved.get("chapter_total") == total:
+                    done = max(done, saved.get("chapter_processed", 0))
+                run.config["segment_progress"] = {**saved, "chapter_processed": done, "chapter_total": total}
+            run.stage, value = "segments", "segments"
+            self.update(run.task_id, config=dict(run.config))
+        self.update(run.task_id, stage=value, warnings=run.warnings, timings=run.timings)
+
+    def _publish_partial(self, run, notes, *, concise, snapshot, activity):
+        """仅当前尝试已确认且未倒退的稿件可发布；成功事务不在这里。"""
+        with self.sessions.begin() as session:
+            current = session.get(Task, run.task_id)
+            if not current or current.attempts != run.attempt:
+                return
+            old = current.result or {}
+            if old.get("generation_key") == notes["generation_key"]:
+                covered = old.get("covered_until_seconds", -1)
+                if concise and old.get("completed_segments", 0) >= notes["completed_segments"]:
+                    return
+                if not concise and (covered > notes["covered_until_seconds"] or
+                        covered == notes["covered_until_seconds"] and
+                        old.get("segment_guides", []) == notes.get("segment_guides", [])):
+                    return
+            result = snapshot(notes)
+            result["notes_revision"] = old.get("notes_revision", 0) + 1
+            saved = session.execute(sql_update(Task).where(Task.id == run.task_id,
+                Task.attempts == run.attempt, Task.status.in_(["running", "stopping"]))
+                .values(result=result, updated_at=now())).rowcount
+            if not saved:
+                return
+        activity("saved", message="本段笔记已校验并保存")
+
+    async def generate(self, run: VideoTaskRun, settings, material: PreparedVideoMaterial):
+        """以已领取的尝试和非空、有序的原始证据生成笔记；只返回成稿，不标记任务成功。"""
+        task_id, config = run.task_id, run.config
+        concise = settings.note_style == "concise"
+
+        def result_values(notes, usage, calls):
+            return {**notes, "recognition": dict(material.recognition),
+                    "evidence_ids": notes.get("evidence_ids", [e["id"] for e in material.evidence]),
+                    "model": settings.llm_model, "prompt_version": config["prompt_version"],
+                    "usage": usage, "model_requests": config.get("request_count", calls), "basis": list(material.basis),
+                    "coverage_note": "各片段优先依据带时间的讲解文本定位，无讲解文本时使用画面采样时间。自动定位为近似值，引用有效不等于内容一定正确，请核对原文。"}
+
+        loop, stopped = asyncio.get_running_loop(), asyncio.Event()
+        with self.control_lock:
+            self.model_control = (task_id, loop, stopped)
+        try:
+            def check():
+                self.checkpoint(task_id)
+
+            check()
+            async with self.model_factory(settings) as model:
+                model.material_dir = material.folder / "note-materials" / task_id
+                model.diagnostics = self.diagnostics
+                model.activity = TaskActivity(self.sessions, Task, task_id, run.attempt, self.diagnostics)
+                model.check_stop = check
+                model.before_request = lambda: self._count_request(run)
+
+                def partial_values(notes):
+                    result = result_values(notes, dict(model.usage), model.calls)
+                    result["title"] = notes["title"] if concise else material.filename
+                    return result
+
+                def publish(notes):
+                    self._publish_partial(run, notes, concise=concise, snapshot=partial_values, activity=model.activity)
+
+                def stage(value):
+                    self._model_stage(run, value)
+
+                if concise:
+                    from .concise import ConciseVideoGeneration
+                    generation = ConciseVideoGeneration(task_id, model, settings, material.folder, material.evidence,
+                        material.duration, stopped, check, stage, publish, config["video_title"])
+                else:
+                    generation = DetailedVideoGeneration(task_id, model, settings, material.folder, material.evidence,
+                        material.duration, stopped, check, stage, run.timings, publish=publish,
+                        segment_update=lambda value: self._update_segment(run, value), video_title=config["video_title"],
+                        outline_ready=lambda value: self._write_generation_config(run, outline_preview=value),
+                        clipped_lines=material.clipped_lines)
+
+                def raise_stopped():
+                    check()
+                    raise TaskPaused()
+
+                try:
+                    notes = await run_until_stopped(generation.run(), stopped, raise_stopped)
+                    usage, calls = model.usage, model.calls
+                finally:
+                    logger.info("task=%s model_requests=%s cancelled=%s usage_reports=%s usage=%s usage_unknown=%s",
+                                task_id, model.calls, model.cancelled_calls, model.usage_reports,
+                                model.usage, max(0, model.calls - model.usage_reports))
+        finally:
+            with self.control_lock:
+                self.model_control = None
+        return result_values(notes, usage, calls)
+
     # 领取任务后按原执行快照复用或补做识别，再运行对应笔记风格的生成器。
     def run(self, task_id, *, shutdown=None, attempt=None):
         settings = self.get_settings()
@@ -184,24 +328,24 @@ class Pipeline:
         if task is None:
             return
         self.shutdown = shutdown
-        warnings, timings = [], {}
-        stage = "checking"
+        run = VideoTaskRun(task_id, task.attempts, task.config)
+        warnings, timings = run.warnings, run.timings
         total = time.monotonic()
         tick = total
 
         def advance_stage(next_stage):
-            nonlocal stage, tick
+            nonlocal tick
             boundary = time.monotonic()
-            timings[stage] = round(boundary - tick, 3)
-            stage, tick = next_stage, boundary
-            self.update(task_id, stage=stage, warnings=warnings, timings=timings)
+            timings[run.stage] = round(boundary - tick, 3)
+            run.stage, tick = next_stage, boundary
+            self.update(task_id, stage=run.stage, warnings=warnings, timings=timings)
 
         def finish_timings():
             if "total" in timings:
                 return
             end = time.monotonic()
-            if stage in {"checking", "transcribing", "ocr", "concise"} and stage not in timings:
-                timings[stage] = round(end - tick, 3)
+            if run.stage in {"checking", "transcribing", "ocr", "concise"} and run.stage not in timings:
+                timings[run.stage] = round(end - tick, 3)
             timings["total"] = round(end - total, 3)
 
         try:
@@ -222,7 +366,7 @@ class Pipeline:
             recognizer.cancel = shutdown
             recognizer.check_stop = lambda: self.checkpoint(task_id)
             extraction = extraction_config(settings, task.config)
-            config = {**task.config, "execution_started": True}
+            run.config = config = {**task.config, "execution_started": True}
             self.update(task_id, config=config)
             self.checkpoint(task_id)
             folder = settings.data_dir / "videos" / video.id
@@ -256,7 +400,7 @@ class Pipeline:
                         if not ocr_enabled:
                             raise AppError("asr_failed", "语音识别失败，请重试或开启画面文字识别后重新生成。") from exc
                         reference = self.diagnostics.record("asr_failed", "语音识别未完成，继续使用画面文字。", exc,
-                                                            task_id=task_id, stage=stage)
+                                                            task_id=task_id, stage=run.stage)
                         activity("preparing", message=reference["message"], level="warning", error=reference)
                         logger.warning("task=%s stage=transcribing failed; OCR continues", task_id)
                         speech = []
@@ -268,7 +412,7 @@ class Pipeline:
                     warnings.append("视频没有音轨，本次仅依据抽样画面文字。")
             bound = with_ocr_speech(config, speech)
             if bound != config:
-                config = bound
+                run.config = config = bound
                 self.update(task_id, config=dict(config))
             signature = extraction_signature(config)
             recognition_signature = ocr_cache_signature(config)
@@ -304,7 +448,7 @@ class Pipeline:
                     except Exception as exc:
                         self.checkpoint(task_id)
                         reference = self.diagnostics.record("ocr_failed", "画面文字识别失败。", exc,
-                                                            task_id=task_id, stage=stage)
+                                                            task_id=task_id, stage=run.stage)
                         warnings.append(reference["message"] + error_log_location(reference))
                         activity("preparing", message=reference["message"], level="warning", error=reference)
                     else:
@@ -347,7 +491,7 @@ class Pipeline:
                         self.checkpoint(task_id)
                         item = None
                         failures += 1
-                        ocr_log = self.diagnostics.record("ocr_failed", "画面识别失败。", exc, task_id=task_id, stage=stage, frame=index, seconds=seconds)
+                        ocr_log = self.diagnostics.record("ocr_failed", "画面识别失败。", exc, task_id=task_id, stage=run.stage, frame=index, seconds=seconds)
                     self.complete_frame(task_id, video.id, item if item and item["text"].strip() else None,
                                         f"ocr:{index + 1}/{len(positions)}")
             finally:
@@ -385,118 +529,17 @@ class Pipeline:
             if settings.note_style == "concise":
                 advance_stage("concise")
             else:
-                timings[stage] = round(time.monotonic() - tick, 3)
+                timings[run.stage] = round(time.monotonic() - tick, 3)
 
-            def result_values(notes, usage, calls):
-                return {**notes, "recognition": {**extraction,
-                        **({"frame_interval": video.duration / config["frame_count"]} if "frame_count" in config else {}),
-                        **({"transcript_source": config["transcript_source"]} if "transcript_source" in config else {})},
-                        "evidence_ids": notes.get("evidence_ids", [e["id"] for e in evidence]),
-                        "model": settings.llm_model, "prompt_version": config["prompt_version"],
-                        "usage": usage, "model_requests": config.get("request_count", calls), "basis": sorted(kinds),
-                        "coverage_note": "各片段优先依据带时间的讲解文本定位，无讲解文本时使用画面采样时间。自动定位为近似值，引用有效不等于内容一定正确，请核对原文。"}
-
-            async def generate_notes():
-                nonlocal stage
-                loop, stopped = asyncio.get_running_loop(), asyncio.Event()
-                with self.control_lock:
-                    self.model_control = (task_id, loop, stopped)
-                try:
-                    self.checkpoint(task_id)
-                    async with self.model_factory(settings) as model:
-                        model.material_dir = folder / "note-materials" / task_id
-                        model.diagnostics = self.diagnostics
-                        model.activity = activity
-                        model.check_stop = lambda: self.checkpoint(task_id)
-                        def reserve_request():
-                            self.checkpoint(task_id)
-                            config["request_count"] = config.get("request_count", 0) + 1
-                            self.update(task_id, config=dict(config))
-                        model.before_request = reserve_request
-                        def publish_outline(summary):
-                            config["outline_preview"] = summary
-                            self.update(task_id, config=dict(config))
-
-                        def update_segment(progress):
-                            old = config.get("segment_progress", {})
-                            if old.get("generation_key") == progress["generation_key"]:
-                                phases = {"planning": 0, "summarizing": 1, "issues": 2, "completed": 3, "overview": 4}
-                                position = lambda item: (item["completed"], item["current"], phases[item["phase"]])
-                                if position(old) > position(progress):
-                                    return
-                            if old.get("current") == progress["current"] and old.get("phase") == progress["phase"]:
-                                progress = {**old, **progress}
-                            config.update(segmented=True, segment_progress=progress)
-                            self.update(task_id, config=dict(config))
-
-                        def publish_notes(notes):
-                            with self.sessions.begin() as session:
-                                current = session.get(Task, task_id)
-                                if not current or current.attempts != task.attempts:
-                                    return
-                                old = current.result or {}
-                                if old.get("generation_key") == notes["generation_key"]:
-                                    covered = old.get("covered_until_seconds", -1)
-                                    if (settings.note_style == "concise" and old.get("completed_segments", 0) >= notes["completed_segments"]):
-                                        return
-                                    if settings.note_style != "concise" and (covered > notes["covered_until_seconds"] or
-                                            covered == notes["covered_until_seconds"] and
-                                            old.get("segment_guides", []) == notes.get("segment_guides", [])):
-                                        return
-                                snapshot = result_values(notes, dict(model.usage), model.calls)
-                                snapshot["title"] = notes["title"] if settings.note_style == "concise" else video.filename
-                                snapshot["notes_revision"] = old.get("notes_revision", 0) + 1
-                                saved = session.execute(sql_update(Task).where(Task.id == task_id,
-                                    Task.attempts == task.attempts, Task.status.in_(["running", "stopping"]))
-                                    .values(result=snapshot, updated_at=now())).rowcount
-                                if not saved:
-                                    return
-                            activity("saved", message="本段笔记已校验并保存")
-
-                        def update_model_stage(value):
-                            nonlocal stage
-                            stage = value.split(":", 1)[0]
-                            if config.get("segmented") and stage in {"planning", "summarizing"}:
-                                if stage == "summarizing" and ":" in value:
-                                    done, total = map(int, value.split(":", 1)[1].split("/"))
-                                    saved = config["segment_progress"]
-                                    if saved.get("chapter_total") == total:
-                                        done = max(done, saved.get("chapter_processed", 0))
-                                    config["segment_progress"] = {**config["segment_progress"],
-                                                                  "chapter_processed": done, "chapter_total": total}
-                                stage, value = "segments", "segments"
-                                self.update(task_id, config=dict(config))
-                            self.update(task_id, stage=value, warnings=warnings, timings=timings)
-                        if settings.note_style == "concise":
-                            from .concise import ConciseVideoGeneration
-                            generation = ConciseVideoGeneration(task_id, model, settings, folder, evidence, video.duration,
-                                stopped, lambda: self.checkpoint(task_id), update_model_stage, publish_notes,
-                                config["video_title"])
-                        else:
-                            generation = DetailedVideoGeneration(task_id, model, settings, folder, evidence, video.duration,
-                                                        stopped, lambda: self.checkpoint(task_id), update_model_stage, timings,
-                                                        publish=publish_notes, segment_update=update_segment,
-                                                        video_title=config["video_title"], outline_ready=publish_outline,
-                                                        clipped_lines=clipped_lines)
-
-                        def raise_stopped():
-                            self.checkpoint(task_id)
-                            raise TaskPaused()
-
-                        try:
-                            notes = await run_until_stopped(generation.run(), stopped, raise_stopped)
-                            return notes, model.usage, model.calls
-                        finally:
-                            logger.info("task=%s model_requests=%s cancelled=%s usage_reports=%s usage=%s usage_unknown=%s",
-                                        task_id, model.calls, model.cancelled_calls, model.usage_reports,
-                                        model.usage, max(0, model.calls - model.usage_reports))
-                finally:
-                    with self.control_lock:
-                        self.model_control = None
-
-            notes, usage, calls = asyncio.run(generate_notes())
+            material = PreparedVideoMaterial(
+                folder=folder, filename=video.filename, duration=video.duration, evidence=evidence,
+                clipped_lines=clipped_lines, basis=sorted(kinds),
+                recognition={**extraction,
+                    **({"frame_interval": video.duration / config["frame_count"]} if "frame_count" in config else {}),
+                    **({"transcript_source": config["transcript_source"]} if "transcript_source" in config else {})},
+            )
+            result = asyncio.run(self.generate(run, settings, material))
             self.checkpoint(task_id)
-            result = result_values(notes, usage, calls)
             with self.sessions() as session:
                 result["notes_revision"] = (session.get(Task, task_id).result or {}).get("notes_revision", 0) + 1
             finish_timings()
@@ -511,15 +554,15 @@ class Pipeline:
             with self.sessions() as session:
                 stopping = session.get(Task, task_id).status == "stopping"
             if stopping:
-                reference = self.diagnostics.record("stopped_operation_failed", "停止前的当前操作未能完成，继续时会重做。", exc, task_id=task_id, stage=stage)
+                reference = self.diagnostics.record("stopped_operation_failed", "停止前的当前操作未能完成，继续时会重做。", exc, task_id=task_id, stage=run.stage)
                 message = reference["message"] + error_log_location(reference)
                 self.update(task_id, status="paused", error=None, warnings=[*warnings, message], timings=timings)
                 return
             error = exc if isinstance(exc, AppError) else AppError("processing_failed", "处理失败；已保存的证据不会删除，请检查环境后重试。")
-            reference = self.diagnostics.record(error.code, error.message, exc, task_id=task_id, stage=stage,
+            reference = self.diagnostics.record(error.code, error.message, exc, task_id=task_id, stage=run.stage,
                                                 asr_engine=settings.asr_engine, ocr_engine=settings.ocr_engine, llm_model=settings.llm_model)
             self.update(task_id, status="failed", error=reference, warnings=warnings, timings=timings)
-            logger.warning("task=%s status=failed stage=%s code=%s", task_id, stage, error.code)
+            logger.warning("task=%s status=failed stage=%s code=%s", task_id, run.stage, error.code)
         finally:
             finish_timings()
             try:
