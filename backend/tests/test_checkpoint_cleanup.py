@@ -276,7 +276,12 @@ def test_cleanup_includes_split_and_temp_files_but_keeps_unknown_files(tmp_path)
     path = checkpoint_path(tmp_path, "task", 4, "chapters", "c" * 16)
     for suffix in (".json", ".split.json", ".tmp", ".split.tmp"):
         path.with_suffix(suffix).write_bytes(b"checkpoint")
-    unknown = path.with_suffix(".jpg")
-    unknown.write_bytes(b"unrelated")
+    for stage in ("concise-manifest", "concise-type", "concise-body", "concise-arrange"):
+        checkpoint_path(tmp_path, "task", 4, stage, "c" * 16).write_bytes(b"checkpoint")
+    keep = [path.with_suffix(".jpg"),
+            checkpoint_path(tmp_path, "task-2", 4, "concise-body", "c" * 16),
+            checkpoint_path(tmp_path, "task", 4, "concise-body-extra", "c" * 16)]
+    for file in keep:
+        file.write_bytes(b"unrelated")
     clear_checkpoints(tmp_path, "task")
-    assert list(tmp_path.iterdir()) == [unknown]
+    assert {p: p.read_bytes() for p in tmp_path.iterdir()} == {p: b"unrelated" for p in keep}
