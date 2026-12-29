@@ -4,7 +4,7 @@ import httpx
 from sqlalchemy import select
 from ..config import Settings
 from ..db import Task, ACTIVE_TASK_STATUSES
-from ..errors import AppError, model_error_message
+from ..errors import AppError, model_upstream_error
 from ..diagnostics import Diagnostics
 from ..analysis.llm import ModelClient
 from ..recognition.extraction import extraction_config
@@ -125,8 +125,10 @@ class SettingsService:
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             message = "暂时无法读取模型列表，请检查密钥和网络；也可以手动填写模型 ID。"
             if response is not None:
-                message = model_error_message(response.text)
-            raise AppError("model_list_failed", self.diagnostics.redact(message, (current.llm_key,))) from exc
+                status = response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                raise model_upstream_error("model_list_failed", response.text, status,
+                                           lambda text: self.diagnostics.redact(text, (current.llm_key,))) from exc
+            raise AppError("model_list_failed", message) from exc
 
     def get_model_profiles(self):
         return model_profiles.public_profiles(self.current)

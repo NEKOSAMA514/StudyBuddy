@@ -160,6 +160,25 @@ def test_document_notes_end_to_end_without_recognizers(client, app, document_mod
     assert all("视频" not in request[0].content.decode() for request in document_models)
 
 
+def test_valid_note_with_unusable_optional_usage_is_published_once(client, app, document_models):
+    answer = {"content_type": "课程或教材", "title": "读回正文",
+              "markdown": "## 关键条件 [来源](#source-D1)\n\n正文已保留。"}
+    document_models.hook = lambda *_: httpx.Response(200, json={
+        "choices": [{"message": {"content": json.dumps(answer, ensure_ascii=False)}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": "14", "completion_tokens": "not a count"},
+    })
+    doc = upload(client)
+    client.put("/api/v1/settings/model", json={"token": "isolated-token", "stream": False})
+    task_id = client.post(f'/api/v1/documents/{doc["id"]}/analyses', json={"note_style": "concise"}).json()["task_id"]
+    app.state.document_pipeline.run(task_id)
+    task = client.get(f"/api/v1/document-tasks/{task_id}").json()
+    assert task["status"] == "succeeded" and task["request_count"] == len(document_models) == 1
+    result = client.get(f"/api/v1/document-analyses/{task_id}").json()
+    assert result["complete"] and "正文已保留。" in result["chapters"][0]["markdown"]
+    with app.state.sessions() as session:
+        assert session.get(DocumentTask, task_id).result["usage"]["prompt_tokens"] == 14
+
+
 @pytest.mark.parametrize("filename, stem", [("第5章 循环结构.pptx", "第5章 循环结构"), ("课程.v2.txt", "课程.v2")])
 def test_download_filename_uses_original_material_name(client, app, document_models, filename, stem):
     extension = filename.rsplit(".", 1)[-1]

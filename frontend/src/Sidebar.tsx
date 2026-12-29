@@ -72,7 +72,7 @@ export function Sidebar({
               return (
                 <div
                   className={`library-row ${activeFileId === file.id ? "selected" : ""}`}
-                  key={file.id}
+                  key={`${file.kind ?? "video"}:${file.id}`}
                 >
                   <a
                     href={busy ? undefined : "#summary/" + encodeURIComponent(file.id)}

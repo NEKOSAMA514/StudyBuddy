@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ReportedError } from "../api";
+import { api, ReportedError, writeResultUnknown } from "../api";
 import type { DocumentExtraction, DocumentFile, DocumentImportSelection, LibraryFile, TaskReceipt } from "../types";
 
 const pending = (value?: DocumentExtraction | null) => !!value && ["queued", "running", "interrupted"].includes(value.status);
@@ -29,10 +29,11 @@ export function useDocumentImport({ targetId, target, allowMissingRecovery, read
   async function processDocument(document: DocumentFile, selection: Partial<DocumentImportSelection>) {
     if (!beginOperation()) return false;
     const signal = lifetime.current.signal;
+    const sourceId = document.extraction?.source_id || document.id;
     setOperation({ id: document.id, stage: "正在提取文档，内嵌图片按需 OCR…", error: "" });
     onError("");
     try {
-      const extraction = await api<DocumentExtraction>(`/documents/${document.extraction?.source_id || document.id}/extract`, {
+      const extraction = await api<DocumentExtraction>(`/documents/${sourceId}/extract`, {
         method: "POST", errorPolicy: "caller", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(selection) });
       if (signal.aborted) return false;
       onState(document.id, extraction);
@@ -40,8 +41,19 @@ export function useDocumentImport({ targetId, target, allowMissingRecovery, read
       return true;
     } catch (error) {
       if (!signal.aborted) {
-        setOperation({ id: document.id, stage: "", error: error instanceof Error ? error.message : String(error) });
-        onError(error);
+        if (writeResultUnknown(error)) {
+          const message = `暂时无法确认提交结果，正在查看提取状态；不会自动重新提交。\n${error.message}`;
+          setOperation({ id: document.id, stage: "", error: message });
+          onError(new ReportedError(message));
+          void readFiles().catch(() => {});
+          try {
+            const actual = await api<DocumentExtraction>(`/documents/${sourceId}/extraction`, { signal, errorPolicy: "silent" });
+            if (!signal.aborted && actual?.source_id === sourceId) onState(document.id, actual);
+          } catch { /* 未知状态不再提交提取。 */ }
+        } else {
+          setOperation({ id: document.id, stage: "", error: error instanceof Error ? error.message : String(error) });
+          onError(error);
+        }
       }
       return false;
     } finally {

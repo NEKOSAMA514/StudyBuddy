@@ -1,26 +1,37 @@
 import json
-from .error_codes import INPUT_PROBLEMS
+from .error_codes import INPUT_PROBLEMS, model_response_failure
 
 
 class TaskInterrupted(Exception):
     """服务关闭；任务在安全点退出，保留已完成材料。"""
 
 
-def model_error_message(raw):
-    """接口消息优先；解析失败仍保留原始报错正文。"""
+def _model_error_parts(raw):
+    """同一次解析供展示和分类使用；无法提取结构化消息时保留原文。"""
     if not raw.strip():
-        return "出现了未知错误，请查看错误报告。"
+        return {}, "出现了未知错误，请查看错误报告。"
     try:
         body = json.loads(raw)
     except (ValueError, TypeError, RecursionError):
-        return raw
-    if isinstance(body, dict):
-        error = body.get("error")
-        for value in (error.get("message") if isinstance(error, dict) else None,
-                      body.get("message"), error):
-            if isinstance(value, str) and value.strip():
-                return value
-    return raw
+        body = None
+    if not isinstance(body, dict):
+        return {}, raw
+    error = body.get("error")
+    for value in (error.get("message") if isinstance(error, dict) else None, body.get("message"), error):
+        if isinstance(value, str) and value.strip():
+            return body, value
+    return body, raw
+
+
+def model_error_message(raw):
+    return _model_error_parts(raw)[1]
+
+
+def model_upstream_error(default_code, raw, status, redact):
+    body, message = _model_error_parts(raw)
+    code, reason = model_response_failure(default_code, body, status, message)
+    return AppError(default_code if default_code == "model_list_failed" else code, redact(message),
+                    reason=reason, upstream_status=status)
 
 
 # 携带稳定业务错误码、用户提示和 HTTP 状态，由统一请求边界转换为响应。

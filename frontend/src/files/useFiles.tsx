@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ReportedError, type ErrorReference, type RequestErrorPolicy } from "../api";
-import type { DocumentExtraction, DocumentFile, DocumentTask, Health, LibraryFile, Task, TaskReceipt, Video } from "../types";
+import { api, errorText, ReportedError, writeResultUnknown, type ErrorReference, type RequestErrorPolicy } from "../api";
+import type { DocumentExtraction, DocumentFile, DocumentTask, Health, LibraryFile, PendingTask, Task, TaskIdReceipt, TaskLink, Video } from "../types";
+import { notifyInfo, notifySuccess } from "../notifications";
+import { confirmsReceipt, supersedesReceipt } from "../shared/useTaskTracking";
 import { terminal } from "../shared/taskStatus";
 import { FileEditDialog, type FileAction } from "./FileActions";
 import { uploadFile } from "./upload";
@@ -16,6 +18,12 @@ function orderFiles(files: LibraryFile[]) {
       Date.parse(b.created_at) - Date.parse(a.created_at) ||
       a.id.localeCompare(b.id),
   );
+}
+
+function fileKey(file: LibraryFile) { return (file.kind ?? "video") + "/" + file.id; }
+
+function sameFile(a: LibraryFile, b: LibraryFile) {
+  return a.id === b.id && (a.kind ?? "video") === (b.kind ?? "video");
 }
 
 function withTask(file: LibraryFile, task: Task | DocumentTask): LibraryFile {
@@ -34,7 +42,7 @@ export function useFiles({
   health: Health | null;
   activeFileId?: string;
   blocked: boolean;
-  onUploaded: (file: LibraryFile, receipt?: Pick<TaskReceipt, "task_id">) => void;
+  onUploaded: (file: LibraryFile, receipt?: TaskIdReceipt) => void;
   onDeleted: (id: string) => void;
   onError: (error: unknown) => void;
 }) {
@@ -49,6 +57,10 @@ export function useFiles({
     action: "rename" | "delete";
   } | null>(null);
   const inFlight = useRef(false);
+  const selected = library.find(file => file.id === activeFileId);
+  const activeKey = selected && fileKey(selected);
+  const currentKey = useRef(activeKey);
+  currentKey.current = activeKey;
   const active = useRef(activeFileId);
   const trackedTask = useRef<Task | DocumentTask | null>(null);
   if (active.current !== activeFileId) {
@@ -56,6 +68,37 @@ export function useFiles({
     trackedTask.current = null;
   }
   const refreshSequence = useRef(0);
+  // 跨页仅保留尚未被新读取确认的回执；同一 task_id 的继续/重试也是新一代。
+  const pending = useRef(new Map<string, PendingTask>());
+  const generation = useRef(0);
+  const [, registryChanged] = useState(0);
+  const register = useCallback((file: LibraryFile, value: TaskIdReceipt): PendingTask => {
+    if (typeof value?.task_id !== "string" || !value.task_id.trim()) throw new ReportedError("未收到任务编号。");
+    const before = file.latest_task;
+    const ticket = { task_id: value.task_id, status: value.status, generation: ++generation.current, fileId: file.id, kind: file.kind ?? "video",
+      before: before && { id: before.id, status: before.status, updated_at: before.updated_at } };
+    pending.current.set(fileKey(file), ticket);
+    ++refreshSequence.current;
+    registryChanged(n => n + 1);
+    return ticket;
+  }, []);
+  const finish = useCallback((ticket: PendingTask, notFound = false) => {
+    const key = ticket.kind + "/" + ticket.fileId;
+    if (pending.current.get(key)?.generation !== ticket.generation) return;
+    pending.current.delete(key);
+    if (notFound) {
+      if (currentKey.current === key && trackedTask.current?.id === ticket.task_id) trackedTask.current = null;
+      setLibrary(files => files.map(file => fileKey(file) === key && file.latest_task?.id === ticket.task_id
+        ? { ...file, latest_task: null } : file));
+    }
+    registryChanged(n => n + 1);
+  }, []);
+  const confirm = useCallback((ticket: PendingTask, exact: Task | DocumentTask) => {
+    if (pending.current.get(ticket.kind + "/" + ticket.fileId) !== ticket) return;
+    // 详情先显示精确结果；仍活动且列表未追上时保留编号给离页后的交接。
+    if (terminal.has(exact.status) || ticket.task_id !== exact.id) finish(ticket);
+    else { ticket.detailConfirmed = true; registryChanged(n => n + 1); }
+  }, [finish]);
   const reads = useRef<Promise<unknown>>(Promise.resolve());
   const mounted = useRef(false);
   const lifetime = useRef(new AbortController());
@@ -71,9 +114,9 @@ export function useFiles({
 
   // 所有列表读取进入同一串行队列，普通轮询排队时不作废当前响应。
   const readFiles = useCallback((errorPolicy: RequestErrorPolicy = "caller") => {
+    const sequence = refreshSequence.current;
     const request = reads.current.catch(() => {}).then(async () => {
       if (!mounted.current) return [];
-      const sequence = refreshSequence.current;
       setLoading(true);
       try {
         const signal = lifetime.current.signal;
@@ -85,16 +128,24 @@ export function useFiles({
         const entries: LibraryFile[] = [...videos, ...documents];
         if (mounted.current && sequence === refreshSequence.current) {
           // 详情的任务快照单向同步列表；列表请求不能让正在跟踪的任务倒退。
+          for (const file of entries) {
+            const ticket = pending.current.get(fileKey(file));
+            if (ticket?.detailConfirmed && file.latest_task && confirmsReceipt(ticket, file.latest_task)) finish(ticket);
+          }
           const snapshot = trackedTask.current;
-          setLibrary(
-            orderFiles(
-              entries.map((file) =>
-                file.id === active.current && snapshot
-                  ? withTask(file, snapshot)
-                  : file,
-              ),
-            ),
-          );
+          setLibrary(previous => orderFiles([
+            ...entries.map(file => {
+              if (fileKey(file) === currentKey.current && snapshot) return withTask(file, snapshot);
+              const ticket = pending.current.get(fileKey(file));
+              const known = ticket && previous.find(item => sameFile(item, file))?.latest_task;
+              // 精确读取已看到进度时，不让仍为空或停在上一次操作的列表抢先覆盖。
+              return ticket && known && confirmsReceipt(ticket, known)
+                && (!file.latest_task || !confirmsReceipt(ticket, file.latest_task) && !supersedesReceipt(ticket, file.latest_task, known))
+                ? withTask(file, known) : file;
+            }),
+            // 未知结果期间不因一份缺项列表卸载详情；精确 404 或删除回执才清除。
+            ...previous.filter(file => pending.current.has(fileKey(file)) && !entries.some(row => sameFile(row, file))),
+          ]));
           setLoaded(true);
           setLoadError(false);
         }
@@ -108,7 +159,7 @@ export function useFiles({
     });
     reads.current = request;
     return request;
-  }, []);
+  }, [finish]);
   const refresh = useCallback((errorPolicy: RequestErrorPolicy = "caller") => {
     // 显式刷新使操作前的读取失效；普通轮询只排队，不作废当前响应。
     ++refreshSequence.current;
@@ -127,23 +178,55 @@ export function useFiles({
   useEffect(() => {
     void readFiles().catch(onError);
   }, [readFiles, onError]);
-  const backgroundProcessing = library.some(
-    (file) =>
-      file.id !== activeFileId &&
-      (file.latest_task && !terminal.has(file.latest_task.status) || file.kind === "document" &&
-        file.extraction && ["queued", "running"].includes(file.extraction.status)),
+  const backgroundProcessing = [...pending.current.values()].some(p => p.kind + "/" + p.fileId !== activeKey) || library.some(
+    file => fileKey(file) !== activeKey && (file.latest_task && !terminal.has(file.latest_task.status)
+      || file.kind === "document" && file.extraction && ["queued", "running"].includes(file.extraction.status)),
   );
   useEffect(() => {
     if (!backgroundProcessing) return;
-    let stopped = false;
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
-      try { await readFiles("silent"); } catch { /* 保留上次成功列表，并显示手动重读入口。 */ }
-      if (!stopped) timer = setTimeout(poll, 2000);
+      // 已作废的列表不能交接回执；其后续精确查询也留给下一轮。
+      const sequence = refreshSequence.current;
+      const valid = (ticket: PendingTask) => sequence === refreshSequence.current && !controller.signal.aborted
+        && ticket.kind + "/" + ticket.fileId !== currentKey.current && pending.current.get(ticket.kind + "/" + ticket.fileId) === ticket;
+      const tickets = [...pending.current.values()].filter(valid);
+      try {
+        const entries = await readFiles("silent").catch(() => undefined);
+        for (const ticket of tickets) {
+          if (!valid(ticket)) continue;
+          const key = ticket.kind + "/" + ticket.fileId;
+          const row = entries?.find(file => fileKey(file) === key);
+          const latest = row?.latest_task;
+          if (latest && confirmsReceipt(ticket, latest)) { finish(ticket); continue; }
+          // 列表缺项、仍为旧终态或已指向别的编号，不能用它冒充这次操作的回执。
+          try {
+            const path = ticket.kind === "document" ? "/document-tasks/" : "/tasks/";
+            const exact = await api<Task | DocumentTask>(path + ticket.task_id, { signal: controller.signal, errorPolicy: "silent" });
+            if (!valid(ticket) || !confirmsReceipt(ticket, exact)) continue;
+            const superseded = latest && supersedesReceipt(ticket, latest, exact);
+            if (!superseded) setLibrary(files => orderFiles(files.map(file => fileKey(file) === key ? withTask(file, exact) : file)));
+            if (superseded || terminal.has(exact.status)) finish(ticket);
+          } catch (error) {
+            if (valid(ticket) && error instanceof ReportedError && error.status === 404) {
+              finish(ticket, true);
+              if (entries && !row) setLibrary(files => files.filter(file => fileKey(file) !== key));
+            }
+          }
+        }
+      } catch { /* 保留已确认资料与待确认编号，下次只重读。 */ }
+      if (!controller.signal.aborted) timer = setTimeout(poll, 2000);
     }
     timer = setTimeout(poll, 2000);
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [backgroundProcessing, readFiles, onError]);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [backgroundProcessing, activeKey, readFiles, finish]);
+
+  function taskLink(file: LibraryFile): TaskLink {
+    const ticket = pending.current.get(fileKey(file));
+    return { pending: ticket?.detailConfirmed ? undefined : ticket, register: value => register(file, value), confirm, finish,
+      rereadFile: async () => (await refresh("silent")).find(row => sameFile(row, file)) };
+  }
 
   // 上传、提取和文件写操作共用同步防重入口，避免一次渲染内重复提交。
   const beginOperation = useCallback(() => {
@@ -159,7 +242,22 @@ export function useFiles({
   const readImportFiles = useCallback(() => readFiles("silent"), [readFiles]);
   const importing = useDocumentImport({ targetId: activeFileId, target: library.find(file => file.id === activeFileId),
     allowMissingRecovery: loaded && !loadError, readFiles: readImportFiles, refresh, beginOperation, endOperation,
-    onState: extractionChanged, onReady: onUploaded, onError });
+    onState: extractionChanged, onReady: (file, receipt) => {
+      if (receipt) register(file, receipt);
+      onUploaded(file, receipt);
+    }, onError });
+
+  const remember = useCallback((file: LibraryFile) => {
+    // 去重回执不更新已存资料；保留列表和详情获得的任务、提取状态及笔记标题。
+    setLibrary(files => files.some(item => sameFile(item, file)) ? files : orderFiles([...files, file]));
+  }, []);
+  const reread = () => { void refresh("silent").catch(() => {}); }; // loadError 提供只读恢复入口。
+  async function writeFailed(error: unknown, reconcile?: (files: LibraryFile[]) => void) {
+    if (writeResultUnknown(error)) {
+      onError(new ReportedError(`未能确认操作结果，正在重新读取资料列表；不会自动重新提交。\n${error.message}`));
+      try { const entries = await refresh("silent"); reconcile?.(entries); } catch { /* 保留未知状态及只读重试。 */ }
+    } else onError(error);
+  }
 
   // 校验单个文件后上传并刷新列表，文档只保存原件，提取由详情页发起。
   async function upload(files: FileList | null) {
@@ -184,17 +282,13 @@ export function useFiles({
     setUploadPercent(0);
     try {
       const uploaded = await uploadFile(file, setUploadPercent, document);
-      if (uploaded.kind === "document") {
-        await refresh();
-      } else {
-        // 成功回执足以显示任务卡，即使紧随其后的列表读取暂时失败。
-        setLibrary(files => files.some(item => item.id === uploaded.id) ? files : orderFiles([...files, uploaded]));
-        await refresh().catch(onError);
-      }
+      if (!uploaded?.id) throw new ReportedError("上传响应缺少资料编号。");
+      remember(uploaded);
+      reread();
       onUploaded(uploaded);
       importing.uploaded();
     } catch (error) {
-      onError(error);
+      await writeFailed(error);
     } finally {
       endOperation();
       setUploadPercent(null);
@@ -214,32 +308,49 @@ export function useFiles({
     const endpoint = `/${file.kind === "document" ? "documents" : "videos"}/${file.id}`;
     try {
       if (action === "delete") {
-        const removed = await api<{
-          warning?: ErrorReference;
-        }>(endpoint, { method: "DELETE", errorPolicy: "caller" });
-        await refresh();
+        const removed = await api<{ deleted: boolean; warning?: ErrorReference }>(endpoint,
+          { method: "DELETE", errorPolicy: "caller" });
+        if (removed?.deleted !== true) throw new ReportedError("未收到删除确认。");
+        const ticket = pending.current.get(fileKey(file));
+        if (ticket) finish(ticket);
+        setLibrary(files => files.filter(item => !sameFile(item, file)));
+        if (active.current === file.id) trackedTask.current = null;
+        reread();
+        setEdit(null);
         onDeleted(file.id);
-        if (removed.warning)
-          onError(ReportedError.fromReference(removed.warning));
+        if (removed.warning) notifyInfo(errorText(removed.warning));
+        else notifySuccess("资料已删除。");
       } else {
-        await api<LibraryFile>(endpoint, {
+        const result = await api<LibraryFile>(endpoint, {
           method: "PATCH", errorPolicy: "caller",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            action === "pin" ? { pinned: !file.pinned } : { filename: name },
-          ),
+          body: JSON.stringify(action === "pin" ? { pinned: !file.pinned } : { filename: name }),
         });
-        await refresh();
+        if (!result || result.id !== file.id || (action === "pin"
+            ? typeof result.pinned !== "boolean" : typeof result.filename !== "string"))
+          throw new ReportedError("未收到资料变更确认。");
+        const confirmed = action === "pin" ? { pinned: result.pinned! } : { filename: result.filename };
+        setLibrary(files => orderFiles(files.map(item => sameFile(item, file) ? { ...item, ...confirmed } : item)));
+        reread();
+        setEdit(null);
       }
-      setEdit(null);
     } catch (error) {
-      onError(error);
+      await writeFailed(error, entries => {
+        const found = entries.find(item => sameFile(item, file));
+        if (action === "delete" && !found) {
+          const ticket = pending.current.get(fileKey(file));
+          if (ticket) finish(ticket);
+          setLibrary(files => files.filter(item => !sameFile(item, file)));
+          setEdit(null); onDeleted(file.id);
+        }
+        if (action === "rename" && found?.filename === name) setEdit(null);
+      });
     } finally {
       endOperation();
     }
   }
   return {
-    remember: (file: LibraryFile) => setLibrary(files => orderFiles([...files.filter(item => item.id !== file.id), file])),
+    remember, taskLink, register,
     library,
     loaded,
     loading,

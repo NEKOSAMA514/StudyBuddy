@@ -29,6 +29,10 @@ export function useNotifications() {
     setOccurrence(++sequence.current);
     setNotice(value);
   }), []);
-  return { onError, notification: <ErrorNotification message={notice?.message || ""} kind={notice?.kind}
+  const clearPageError = useCallback(() => {
+    ++sequence.current;
+    setNotice(value => value?.kind === "error" ? null : value);
+  }, []);
+  return { onError, clearPageError, notification: <ErrorNotification message={notice?.message || ""} kind={notice?.kind}
     link={notice?.link} occurrence={occurrence} onClose={() => onError("")} /> };
 }

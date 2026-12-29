@@ -50,6 +50,7 @@ try {
     Set-TestEnv 'LLM_API_KEY' ''
     Set-TestEnv 'LLM_FREE_TIER_CONFIRMED' 'false'
     if ($Suite -in @('All', 'Backend')) {
+        Set-TestEnv 'STUDYBUDDY_PYTEST_ROOT' $output
         Invoke-Checked 'dependencies' $pythonPath @('-m', 'pip', 'check')
         Push-Location backend
         try {

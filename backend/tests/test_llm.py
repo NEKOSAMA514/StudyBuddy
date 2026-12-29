@@ -46,6 +46,8 @@ def test_empty_usage_is_unknown_rather_than_reported_zero():
     async def scenario():
         model.record_usage({})
         model.record_usage(None)
+        for bad in (True, -1, 1.2, "1.5", {}, [], "bad"):
+            model.record_usage({"prompt_tokens": bad})
         assert model.usage_reports == 0
         model.record_usage({"prompt_tokens": 0, "completion_tokens": 0})
         assert model.usage_reports == 1 and model.usage == {"prompt_tokens": 0, "completion_tokens": 0}
@@ -740,15 +742,17 @@ def test_cumulative_stream_usage_is_counted_once_per_http_attempt(monkeypatch):
     original_client = httpx.AsyncClient
     class Stream(httpx.AsyncByteStream):
         async def __aiter__(self):
-            for completion in (2, 5):
-                value = {"choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}],
-                         "usage": {"prompt_tokens": 10, "completion_tokens": completion}}
+            values = ({"prompt_tokens": "10", "completion_tokens": 2}, {"prompt_tokens": 10, "completion_tokens": 2},
+                      {"completion_tokens": "5", "prompt_tokens": False}, {"completion_tokens": "bad"})
+            for index, usage in enumerate(values):
+                value = {"choices": [{"delta": {"content": "answer" if not index else ""}, "finish_reason": "stop"}],
+                         "usage": usage}
                 yield f"data: {json.dumps(value)}\n\n".encode()
             yield b"data: [DONE]\n\n"
     async def respond(request):
         return httpx.Response(200, stream=Stream())
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(respond), **kwargs))
-    assert run_model(model, "request", [], max_tokens=1024) == "answeranswer"
+    assert run_model(model, "request", [], max_tokens=1024) == "answer"
     assert model.calls == model.usage_reports == 1
     assert model.usage == {"prompt_tokens": 10, "completion_tokens": 5}
 

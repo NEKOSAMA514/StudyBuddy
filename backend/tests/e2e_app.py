@@ -186,10 +186,25 @@ def factory():
         return {"released": True}
 
     @app.get("/__test__/document-samples/{extension}")
-    def document_sample(extension: str):
+    def document_sample(extension: str, unique: bool = False):
         from fastapi.responses import Response
         from .document_samples import sample
-        return Response(sample(extension), media_type="application/octet-stream")
+        data = sample(extension)
+        if unique:
+            # 文件名不参与文档去重；让每次上传的原件都独有，保留正文和页数。
+            tag = uuid.uuid4().hex.encode("ascii")
+            if extension in {"docx", "pptx", "xlsx"}:
+                from io import BytesIO
+                from zipfile import ZipFile
+                stream = BytesIO(data)
+                with ZipFile(stream, "a") as archive:
+                    archive.comment = tag
+                data = stream.getvalue()
+            elif extension == "ppt":
+                data += tag.ljust(512, b"\0")  # 未被目录引用的尾部扇区
+            else:
+                data += b"\n%" + tag + b"\n"
+        return Response(data, media_type="application/octet-stream")
 
     @app.get("/__test__/identity")
     def identity():

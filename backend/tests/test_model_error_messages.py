@@ -569,3 +569,18 @@ def test_known_rejection_does_not_retry_when_reading_error_body_fails(monkeypatc
         run_model(model, "request", [], max_tokens=1024)
     assert model.calls == len(responses) == 1 and responses[0].is_closed
     assert caught.value.details == {"reason": reason, "upstream_status": status}
+
+@pytest.mark.parametrize("raw,reason,attempts", [
+    ("insufficient balance", "insufficient_quota", 1),
+    ('{"error":"  InSuFfIcIeNt BaLaNcE  "}', "insufficient_quota", 1),
+    ('{"message":"insufficient balance"}', "insufficient_quota", 1),
+    ('{"code":"rate_limit_error","message":"insufficient balance"}', "rate_limited", 3),
+    ("<html>insufficient balance</html>", "rate_limited", 3),
+])
+def test_http_429_uses_one_effective_message_unless_a_machine_reason_is_known(monkeypatch, raw, reason, attempts):
+    requests, _ = substitute(monkeypatch, raw, 429)
+    model = ModelClient(Settings(llm_key="fake-only"))
+    with pytest.raises(AppError) as caught:
+        run_model(model, "request", [], max_tokens=1024)
+    assert caught.value.details == {"reason": reason, "upstream_status": 429}
+    assert len(requests) == attempts

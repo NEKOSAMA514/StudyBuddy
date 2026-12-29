@@ -1,32 +1,68 @@
-import { test, expect, type APIRequestContext } from "@playwright/test";
+import { test as base, expect, type APIRequestContext } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-async function upload(request: APIRequestContext, name: string, text: string) {
-  const response = await request.post("/api/v1/documents", { multipart: { file: { name, mimeType: "text/plain", buffer: Buffer.from(text) } } });
-  expect(response.ok()).toBe(true);
-  return response.json();
-}
-
-async function clearDocuments(request: APIRequestContext) {
-  for (const doc of await (await request.get("/api/v1/documents")).json()) {
-    if (doc.latest_task && ["queued", "running", "stopping"].includes(doc.latest_task.status)) {
-      await request.post(`/api/v1/document-tasks/${doc.latest_task.id}/stop`);
-      await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${doc.latest_task.id}`)).json()).status).toBe("paused");
-    }
-    expect((await request.delete(`/api/v1/documents/${doc.id}`)).ok()).toBe(true);
-  }
-}
-
-test.beforeEach(async ({ request }) => {
-  expect((await (await request.get("/__test__/identity")).json()).fake_services_used).toBe(true);
-  await request.put("/api/v1/settings/model", { data: { token: "fake-document-browser", stream: false } });
-  await clearDocuments(request);
+const test = base.extend<{ owned: Set<string> }>({
+  owned: async ({}, use) => { await use(new Set<string>()); },
 });
-test.afterEach(async ({ request }) => { await clearDocuments(request); });
 
-test("文档切换 API 按全局预算重新预检，超过八段仍可生成", async ({ page, request }) => {
-  const doc = await upload(request, "预算预检.txt", "原文".repeat(6500));
-  const created = await request.post("/api/v1/settings/model/profiles", { data: {
+async function isolated(request: APIRequestContext) {
+  const response = await request.get("/__test__/identity", { maxRedirects: 0 });
+  expect(response.ok(), "No writable isolated test service").toBe(true);
+  expect((await response.json()).fake_services_used).toBe(true);
+}
+
+async function write(request: APIRequestContext, method: "post" | "put" | "patch" | "delete",
+                     url: string, options?: Parameters<APIRequestContext["post"]>[1]) {
+  await isolated(request);
+  return request[method](url, { ...options, maxRedirects: 0 });
+}
+
+async function upload(request: APIRequestContext, owned: Set<string>, name: string, sample: string | Buffer) {
+  const id = randomUUID();
+  const filename = name.replace(/(\.[^.]+)$/, `-${id}$1`);
+  const buffer = typeof sample === "string" ? Buffer.from(`${sample}\n${id}`) : sample;
+  const response = await write(request, "post", "/api/v1/documents", { multipart: {
+    file: { name: filename, mimeType: "application/octet-stream", buffer },
+  } });
+  expect(response.ok()).toBe(true);
+  const doc = await response.json();
+  expect(doc.reused).toBe(false);
+  expect(doc.filename).toBe(filename);
+  expect(typeof doc.id).toBe("string");
+  expect(doc.id).not.toBe("");
+  owned.add(doc.id);
+  return doc;
+}
+
+test.beforeEach(async ({ request, context, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  await context.route("**/*", async route => {
+    if (["GET", "HEAD", "OPTIONS"].includes(route.request().method())) return route.fallback();
+    if (new URL(route.request().url()).origin !== origin) return route.abort();
+    try { await isolated(request); } catch { return route.abort(); }
+    return route.fallback();
+  });
+  await write(request, "put", "/api/v1/settings/model", { data: { token: "fake-document-browser", stream: false } });
+});
+
+test.afterEach(async ({ request, owned }) => {
+  await isolated(request);
+  for (const id of owned) {
+    const docs = await (await request.get("/api/v1/documents")).json();
+    const task = docs.find((row: { id: string }) => row.id === id)?.latest_task;
+    if (task && ["queued", "running", "stopping"].includes(task.status)) {
+      await write(request, "post", `/api/v1/document-tasks/${task.id}/stop`);
+      await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${task.id}`)).json()).status)
+        .not.toMatch(/^(queued|running|stopping)$/);
+    }
+    expect((await write(request, "delete", `/api/v1/documents/${id}`)).ok()).toBe(true);
+  }
+});
+
+test("文档切换 API 按全局预算重新预检，超过八段仍可生成", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "预算预检.txt", "原文".repeat(6500));
+  const created = await write(request, "post", "/api/v1/settings/model/profiles", { data: {
     name: "另一文档连接", token: "fake-preview",
   } });
   expect(created.ok()).toBe(true);
@@ -60,7 +96,7 @@ test("文档切换 API 按全局预算重新预检，超过八段仍可生成", 
   const stylePath = "/api/v1/settings/note-style";
   const original = await (await request.get(stylePath)).json();
   try {
-    expect((await request.put(stylePath, { data: { ...original, input_text_limit: 6000 } })).ok()).toBe(true);
+    expect((await write(request, "put", stylePath, { data: { ...original, input_text_limit: 6000 } })).ok()).toBe(true);
     await picker.selectOption(profile);
     await expect(dialog.getByText(/预计 (?:9|[1-9]\d+) 段/)).toBeVisible();
     await expect(start).toBeEnabled();
@@ -71,13 +107,13 @@ test("文档切换 API 按全局预算重新预检，超过八段仍可生成", 
     await expect(dialog.getByText(/预计 (?:9|[1-9]\d+) 段/)).toBeVisible();
     await dialog.getByRole("button", { name: "取消", exact: true }).click();
   } finally {
-    await request.put(stylePath, { data: original });
+    await write(request, "put", stylePath, { data: original });
   }
 });
 
-test("文档笔记复用清单与脚注修复，窄屏保留章节层级", async ({ page, request }) => {
-  const doc = await upload(request, "正文结构.txt", "概念讲解与相关依据。");
-  const created = await request.post(`/api/v1/documents/${doc.id}/analyses`, { data: {} });
+test("文档笔记复用清单与脚注修复，窄屏保留章节层级", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "正文结构.txt", "概念讲解与相关依据。");
+  const created = await write(request, "post", `/api/v1/documents/${doc.id}/analyses`, { data: {} });
   expect(created.ok()).toBe(true);
   const { task_id: taskId } = await created.json();
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${taskId}`)).json()).status).toBe("succeeded");
@@ -113,12 +149,9 @@ test("文档笔记复用清单与脚注修复，窄屏保留章节层级", async
 });
 
 for (const extension of ["pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md"]) {
-  test(`${extension}文档生成和双格式下载无需识别模型`, async ({ page, request }) => {
-    const sample = await request.get(`/__test__/document-samples/${extension}`);
-    const uploaded = await request.post("/api/v1/documents", { multipart: {
-      file: { name: `笔记样本.${extension}`, mimeType: "application/octet-stream", buffer: await sample.body() },
-    } });
-    const doc = await uploaded.json();
+  test(`${extension}文档生成和双格式下载无需识别模型`, async ({ page, request, owned }) => {
+    const sample = await request.get(`/__test__/document-samples/${extension}?unique=true`);
+    const doc = await upload(request, owned, `笔记样本.${extension}`, await sample.body());
     const recognizers: string[] = [];
     const sourceRequests: string[] = [];
     page.on("request", request => { if (request.url().includes("/settings/recognition")) recognizers.push(request.url()); });
@@ -151,17 +184,17 @@ for (const extension of ["pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md
     await expect(notes.getByRole("heading", { name: "文档主题总结", exact: true })).toBeVisible();
     expect(sourceRequests).toEqual([]);
     await page.getByRole("button", { name: "返回", exact: true }).click();
-    const row = page.locator(".file-list tr").filter({ has: page.getByTitle(`笔记样本.${extension}`, { exact: true }) });
+    const row = page.locator(".file-list tr").filter({ has: page.getByTitle(doc.filename, { exact: true }) });
     await expect(row.locator(".file-name")).toHaveText("文档主题总结");
     await expect(row.locator(".status-pill")).toHaveText("笔记已生成");
   });
 }
 
-test("两版本各自下载和跨分页提取预览，旧版本阅读不触发生成", async ({ page, request }, testInfo) => {
-  const doc = await upload(request, "多页来源.txt", Array.from({ length: 2300 }, (_, i) => `第${i + 1}行：章节依据`).join("\n"));
+test("两版本各自下载和跨分页提取预览，旧版本阅读不触发生成", async ({ page, request, owned }, testInfo) => {
+  const doc = await upload(request, owned, "多页来源.txt", Array.from({ length: 2300 }, (_, i) => `第${i + 1}行：章节依据`).join("\n"));
   const ids: string[] = [];
   for (let i = 0; i < 3; i++) {
-    const result = await (await request.post(`/api/v1/documents/${doc.id}/analyses`)).json();
+    const result = await (await write(request, "post", `/api/v1/documents/${doc.id}/analyses`)).json();
     ids.push(result.task_id);
     await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${result.task_id}`)).json()).status).toBe("succeeded");
   }
@@ -223,17 +256,17 @@ test("两版本各自下载和跨分页提取预览，旧版本阅读不触发�
   await page.screenshot({ path: testInfo.outputPath("document-notes-mobile.png") });
 });
 
-test("停止、继续和 API 配置快照保持同一任务，关闭设置取消迟到预检", async ({ page, request }) => {
-  const doc = await upload(request, `e2e-document-held-resume-${Date.now()}.txt`, "需要生成的文档原文。");
+test("停止、继续和 API 配置快照保持同一任务，关闭设置取消迟到预检", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, `e2e-document-held-resume-${Date.now()}.txt`, "需要生成的文档原文。");
   await page.goto(`/#summary/${doc.id}`);
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("处理中");
-  const current = (await (await request.get("/api/v1/documents")).json())[0].latest_task.id;
+  const current = (await (await request.get("/api/v1/documents")).json()).find((row: { id: string }) => row.id === doc.id).latest_task.id;
   await page.getByRole("button", { name: "停止处理", exact: true }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("已停止");
   await page.getByRole("button", { name: "继续处理", exact: true }).click();
-  await request.post(`/__test__/documents/${doc.id}/release`);
+  await write(request, "post", `/__test__/documents/${doc.id}/release`);
   await page.getByRole("button", { name: "版本与导出" }).click();
   await page.getByRole("button", { name: "回到生成" }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("已完成");
@@ -251,8 +284,8 @@ test("停止、继续和 API 配置快照保持同一任务，关闭设置取消
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-test("超限材料保留预览但禁止生成", async ({ page, request }) => {
-  const doc = await upload(request, "超限文档.txt", "字".repeat(100001));
+test("超限材料保留预览但禁止生成", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "超限文档.txt", "字".repeat(100001));
   await page.goto(`/#summary/${doc.id}`);
   await page.locator(".document-preview summary").click();
   await expect(page.locator(".document-unit").first()).toBeVisible();
@@ -261,11 +294,11 @@ test("超限材料保留预览但禁止生成", async ({ page, request }) => {
   await expect(page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true })).toBeDisabled();
 });
 
-test("阅读已保存版本时停止继续只作用于新任务，完成后不打断旧笔记", async ({ page, request }) => {
-  const doc = await upload(request, "原笔记.txt", "原文内容及其条件。\n".repeat(200));
-  const first = (await (await request.post(`/api/v1/documents/${doc.id}/analyses`)).json()).task_id;
+test("阅读已保存版本时停止继续只作用于新任务，完成后不打断旧笔记", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "原笔记.txt", "原文内容及其条件。\n".repeat(200));
+  const first = (await (await write(request, "post", `/api/v1/documents/${doc.id}/analyses`)).json()).task_id;
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${first}`)).json()).status).toBe("succeeded");
-  await request.patch(`/api/v1/documents/${doc.id}`, { data: { filename: `e2e-document-held-old-reading-${Date.now()}.txt` } });
+  await write(request, "patch", `/api/v1/documents/${doc.id}`, { data: { filename: `e2e-document-held-old-reading-${Date.now()}.txt` } });
   await page.goto(`/#summary/${doc.id}`);
   const notes = page.locator("#document-notes");
   await page.getByRole("button", { name: "版本与导出" }).click();
@@ -274,7 +307,7 @@ test("阅读已保存版本时停止继续只作用于新任务，完成后不�
   await page.getByRole("button", { name: "重新生成笔记", exact: true }).click();
   await page.getByRole("button", { name: "生成笔记", exact: true }).click();
   await expect(page.locator("#document-generation .status-pill")).toHaveText("处理中");
-  const second = (await (await request.get("/api/v1/documents")).json())[0].latest_task.id;
+  const second = (await (await request.get("/api/v1/documents")).json()).find((row: { id: string }) => row.id === doc.id).latest_task.id;
   expect(second).not.toBe(first);
   // 启动新任务会跟随生成进度，此时再明确选中已保存的笔记。
   await page.getByRole("button", { name: "版本与导出" }).click();
@@ -284,7 +317,7 @@ test("阅读已保存版本时停止继续只作用于新任务，完成后不�
   await expect(page.locator("#document-generation .status-pill")).toHaveText("已停止");
   expect((await (await request.get(`/api/v1/document-tasks/${first}`)).json()).status).toBe("succeeded");
   await page.getByRole("button", { name: "继续处理", exact: true }).click();
-  await request.post(`/__test__/documents/${doc.id}/release`);
+  await write(request, "post", `/__test__/documents/${doc.id}/release`);
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${second}`)).json()).status).toBe("succeeded");
   await expect(page.locator("#document-generation")).toHaveCount(0);
   await page.getByRole("button", { name: "版本与导出" }).click();
@@ -293,11 +326,11 @@ test("阅读已保存版本时停止继续只作用于新任务，完成后不�
   await expect(notes.locator(".summary-section").first()).toHaveAttribute("data-retained", "yes");
 });
 
-test("快速切换版本取消迟到正文，不覆盖当前阅读或弹旧错误", async ({ page, request }) => {
-  const doc = await upload(request, "版本隔离.txt", "不同版本的原文内容。");
+test("快速切换版本取消迟到正文，不覆盖当前阅读或弹旧错误", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "版本隔离.txt", "不同版本的原文内容。");
   const ids: string[] = [];
   for (let i = 0; i < 2; i++) {
-    const result = await (await request.post(`/api/v1/documents/${doc.id}/analyses`)).json();
+    const result = await (await write(request, "post", `/api/v1/documents/${doc.id}/analyses`)).json();
     ids.push(result.task_id);
     await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${result.task_id}`)).json()).status).toBe("succeeded");
   }
@@ -325,9 +358,9 @@ test("快速切换版本取消迟到正文，不覆盖当前阅读或弹旧错�
   await expect(notes.locator(".cite-button, .document-sources")).toHaveCount(0);
 });
 
-for (const theme of ["light", "dark"]) test(`文档章节导航使用原文位置，窄屏键盘跳转与${theme}主题`, async ({ page, request }, testInfo) => {
-  const doc = await upload(request, `导航-${theme}.txt`, "原文中的核心条件与解释。\n".repeat(1200));
-  const { task_id } = await (await request.post(`/api/v1/documents/${doc.id}/analyses`)).json();
+for (const theme of ["light", "dark"]) test(`文档章节导航使用原文位置，窄屏键盘跳转与${theme}主题`, async ({ page, request, owned }, testInfo) => {
+  const doc = await upload(request, owned, `导航-${theme}.txt`, "原文中的核心条件与解释。\n".repeat(1200));
+  const { task_id } = await (await write(request, "post", `/api/v1/documents/${doc.id}/analyses`)).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${task_id}`)).json()).status).toBe("succeeded");
   await page.addInitScript(value => localStorage.setItem("studybuddy-theme", value), theme);
   await page.setViewportSize({ width: 598, height: 871 });
@@ -378,13 +411,10 @@ for (const theme of ["light", "dark"]) test(`文档章节导航使用原文位�
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
 });
 
-test("简洁PPT小标题来源显示幻灯片范围并可回看", async ({ page, request }, testInfo) => {
-  const sample = await request.get("/__test__/document-samples/pptx");
-  const response = await request.post("/api/v1/documents", { multipart: { file: {
-    name: "简洁页码来源.pptx", mimeType: "application/octet-stream", buffer: await sample.body(),
-  } } });
-  const doc = await response.json();
-  const { task_id } = await (await request.post(`/api/v1/documents/${doc.id}/analyses`, { data: { note_style: "concise" } })).json();
+test("简洁PPT小标题来源显示幻灯片范围并可回看", async ({ page, request, owned }, testInfo) => {
+  const sample = await request.get("/__test__/document-samples/pptx?unique=true");
+  const doc = await upload(request, owned, "简洁页码来源.pptx", await sample.body());
+  const { task_id } = await (await write(request, "post", `/api/v1/documents/${doc.id}/analyses`, { data: { note_style: "concise" } })).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${task_id}`)).json()).status).toBe("succeeded");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`/#summary/${doc.id}`);
@@ -409,9 +439,9 @@ test("简洁PPT小标题来源显示幻灯片范围并可回看", async ({ page,
   }
 });
 
-test("简洁文档小标题来源跨页定位、键盘跳转且不影响重点编号", async ({ page, request }, testInfo) => {
-  const doc = await upload(request, "简洁来源定位.txt", "循环条件。\n".repeat(2300));
-  const response = await request.post(`/api/v1/documents/${doc.id}/analyses`, { data: { note_style: "concise" } });
+test("简洁文档小标题来源跨页定位、键盘跳转且不影响重点编号", async ({ page, request, owned }, testInfo) => {
+  const doc = await upload(request, owned, "简洁来源定位.txt", "循环条件。\n".repeat(2300));
+  const response = await write(request, "post", `/api/v1/documents/${doc.id}/analyses`, { data: { note_style: "concise" } });
   const { task_id } = await response.json();
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${task_id}`)).json()).status).toBe("succeeded");
   const result = await (await request.get(`/api/v1/document-analyses/${task_id}`)).json();
@@ -457,9 +487,9 @@ test("简洁文档小标题来源跨页定位、键盘跳转且不影响重点�
   }
 });
 
-test("文档草稿追加保留已有章节、来源标签与阅读位置", async ({ page, request }) => {
-  const doc = await upload(request, "草稿追加.txt", "前后章节均有原文依据。\n".repeat(400));
-  const { task_id } = await (await request.post(`/api/v1/documents/${doc.id}/analyses`)).json();
+test("文档草稿追加保留已有章节、来源标签与阅读位置", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "草稿追加.txt", "前后章节均有原文依据。\n".repeat(400));
+  const { task_id } = await (await write(request, "post", `/api/v1/documents/${doc.id}/analyses`)).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${task_id}`)).json()).status).toBe("succeeded");
   const saved = await (await request.get(`/api/v1/document-tasks/${task_id}`)).json();
   const notes = await (await request.get(`/api/v1/document-analyses/${task_id}`)).json();
@@ -489,10 +519,10 @@ test("文档草稿追加保留已有章节、来源标签与阅读位置", async
   expect(Math.abs(await page.evaluate(() => scrollY) - top)).toBeLessThan(8);
 });
 
-test("从阅读页重新生成文档，正文和下载自动跟随新版本，仍可手动回到旧版", async ({ page, request }) => {
-  const doc = await upload(request, "重读文档.txt", "同一文档可以生成详尽或简洁笔记。");
+test("从阅读页重新生成文档，正文和下载自动跟随新版本，仍可手动回到旧版", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "重读文档.txt", "同一文档可以生成详尽或简洁笔记。");
   const endpoint = `/api/v1/documents/${doc.id}/analyses`;
-  const first = await (await request.post(endpoint, { data: { note_style: "detailed" } })).json();
+  const first = await (await write(request, "post", endpoint, { data: { note_style: "detailed" } })).json();
   await expect.poll(async () => (await (await request.get(`/api/v1/document-tasks/${first.task_id}`)).json()).status).toBe("succeeded");
   await page.goto(`/#summary/${doc.id}`);
   const notes = page.locator("#document-notes");
@@ -516,8 +546,8 @@ test("从阅读页重新生成文档，正文和下载自动跟随新版本，�
   await expect(page.getByRole("link", { name: "下载 TXT" })).toHaveAttribute("href", `/api/v1/document-analyses/${first.task_id}/notes?format=txt`);
 });
 
-test("文档材料预检失败能原地重试，成功之前不提交", async ({ page, request }) => {
-  const doc = await upload(request, "重试预检.txt", "已有提取内容。");
+test("文档材料预检失败能原地重试，成功之前不提交", async ({ page, request, owned }) => {
+  const doc = await upload(request, owned, "重试预检.txt", "已有提取内容。");
   const pattern = `**/documents/${doc.id}/analysis-preview?*`;
   let reads = 0;
   await page.route(pattern, route => ++reads === 1

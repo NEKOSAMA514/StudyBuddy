@@ -1,4 +1,19 @@
+import os
+from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
+
+
+# Settings 的 dataclass 默认目录在导入时确定，不能等到 pytest fixture 才隔离。
+_runner_root = os.environ.get("STUDYBUDDY_PYTEST_ROOT")
+_dirs = ("DATA_DIR", "MODEL_DIR", "LOG_DIR")
+if not (_runner_root and all(os.environ.get(k) and
+        Path(os.environ[k]).resolve().is_relative_to(Path(_runner_root).resolve()) for k in _dirs)):
+    _test_root = TemporaryDirectory(prefix="studybuddy-pytest-", ignore_cleanup_errors=True)
+    for _key, _folder in zip(_dirs, ("data", "models", "log")):
+        os.environ[_key] = str(Path(_test_root.name) / _folder)
+os.environ.update(MODELSCOPE_TOKEN="", LLM_API_KEY="", LLM_FREE_TIER_CONFIRMED="false")
+
 import pytest
 import httpx
 from fastapi.testclient import TestClient
