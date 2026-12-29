@@ -91,7 +91,7 @@ try {
     if ($Suite -in @('All', 'Backend')) {
         Invoke-Suite 'backend' {
             Invoke-Checked 'backend-dependencies' 'docker' ($dockerArgs + @($image, 'python', '-m', 'pip', 'check'))
-            Invoke-Checked 'backend' 'docker' ($dockerArgs + @($image, 'python', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--junitxml=/test-output/backend.xml'))
+            Invoke-Checked 'backend' 'docker' ($dockerArgs + @('-e', 'STUDYBUDDY_PYTEST_ROOT=/test-output', $image, 'python', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--junitxml=/test-output/backend.xml'))
         }
     }
     if ($Suite -in @('All', 'Frontend', 'Browser')) {
