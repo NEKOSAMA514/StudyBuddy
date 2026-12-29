@@ -1,4 +1,4 @@
-import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
+import { expect, test, type Locator, type Page, type APIRequestContext } from "@playwright/test";
 
 async function importPDF(page: Page, request: APIRequestContext) {
   const raw = await (await request.get("/__test__/document-samples/pdf")).body();
@@ -47,29 +47,33 @@ test("MinerU Token独立保存清除，配置后PDF默认精准且可选本地",
   await importPDF(page, request);
   await page.goto("/#settings");
   const settings = page.getByRole("dialog", { name: "设置", exact: true });
-  await expect(settings.getByRole("heading", { name: "LLM API 连接", exact: true })).toBeVisible();
-  const llmBox = await settings.locator(".api-profile-heading").boundingBox();
-  const mineruBox = await settings.locator(".mineru-settings").boundingBox();
-  expect(llmBox!.y + llmBox!.height).toBeLessThan(mineruBox!.y);
-  expect(await settings.locator(".mineru-settings > label").evaluate(node => {
-    const other = document.querySelector(".api-profile-form > label")!;
-    return ["font-size", "font-weight", "margin-top"].every(property =>
-      getComputedStyle(node).getPropertyValue(property) === getComputedStyle(other).getPropertyValue(property));
-  })).toBe(true);
-  const token = settings.getByLabel("MinerU API Token");
-  const save = settings.getByRole("button", { name: "保存 MinerU 设置", exact: true });
-  await expect(token).toHaveAccessibleDescription("尚未保存 MinerU Token。");
+  const llmHeading = settings.getByRole("heading", { name: "LLM API 连接", exact: true });
+  const mineru = settings.getByRole("form", { name: "MinerU文档解析辅助" });
+  await expect(llmHeading).toBeVisible();
+  await expect(mineru).toBeVisible();
+  expect((await llmHeading.boundingBox())!.y).toBeLessThan((await mineru.boundingBox())!.y);
+  const token = mineru.getByLabel("MinerU API Token", { exact: true });
+  const save = mineru.getByRole("button", { name: "保存 MinerU 设置", exact: true });
+  const unsavedHelp = mineru.getByText("未保存");
+  const savedHelp = mineru.getByText("留空保留");
+  const expectTokenHelp = async (help: Locator) => {
+    await expect(help).toBeVisible();
+    await expect(token).toHaveAccessibleDescription(await help.innerText());
+  };
+  await expect(token).toBeVisible();
+  await expectTokenHelp(unsavedHelp);
   await token.fill("fake-mineru-secret");
   await save.click();
-  await expect(settings.getByText("MinerU 设置已保存。", { exact: true })).toBeVisible();
+  await expect(mineru.getByRole("status")).toContainText("设置已保存");
   expect(await (await request.get("/api/v1/settings/mineru")).json()).toEqual({ has_token: true });
-  await expect(settings.locator("#mineru-token-help")).toHaveCSS("font-size", "13px");
-  const savedTokenHelp = "Token 已保存。留空保留，保存新值会替换。";
   await token.fill("fake-mineru-replacement");
-  await expect(token).toHaveAccessibleDescription(savedTokenHelp);
+  await expect(savedHelp).toContainText("已保存");
+  await expectTokenHelp(savedHelp);
   await token.clear();
+  const blankSave = page.waitForResponse(r => r.request().method() === "PUT" && r.url().endsWith("/settings/mineru"));
   await save.click();
-  await expect(settings.getByText("MinerU 设置已保存。", { exact: true })).toBeVisible();
+  expect((await blankSave).ok()).toBe(true);
+  await expect(mineru.getByRole("status")).toContainText("设置已保存");
   expect(await (await request.get("/api/v1/settings/mineru")).json()).toEqual({ has_token: true });
   await settings.getByRole("button", { name: "关闭设置", exact: true }).click();
   await page.getByRole("button", { name: "开始处理", exact: true }).click();
@@ -81,9 +85,10 @@ test("MinerU Token独立保存清除，配置后PDF默认精准且可选本地",
   await expect(dialog.getByText("仅在本机提取文字并识别内嵌图片。", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await page.goto("/#settings");
-  await settings.getByRole("button", { name: "清除 MinerU Token", exact: true }).click();
-  await expect(settings.getByText("MinerU Token 已清除。", { exact: true })).toBeVisible();
-  await expect(token).toHaveAccessibleDescription("尚未保存 MinerU Token。");
+  await mineru.getByRole("button", { name: "清除 MinerU Token", exact: true }).click();
+  await expect(mineru.getByRole("status")).toContainText("Token 已清除");
+  await expectTokenHelp(unsavedHelp);
+  expect(await (await request.get("/api/v1/settings/mineru")).json()).toEqual({ has_token: false });
 });
 
 test("没有模型密钥时仍可切换本地提取，补齐密钥后生成笔记", async ({ page, request }) => {

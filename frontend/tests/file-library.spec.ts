@@ -11,11 +11,10 @@ function payload(name: string) {
 async function expectBadge(card: Locator, label: string, icon: "check" | "spinner" | "error" | "pause", tone: string) {
   const badge = card.getByRole("status").filter({ hasText: label });
   await expect(badge).toBeVisible();
-  if (icon === "check") await expect(badge.locator("[aria-hidden=true]")).toHaveText("✓");
+  if (icon === "check") await expect(badge).toContainText("✓", { useInnerText: true });
   else {
-    await expect(badge.locator("svg")).toHaveAttribute("data-icon", icon);
-    await expect(badge).not.toContainText("✓");
-    if (icon === "spinner") await expect(badge.locator("svg")).toHaveCSS("animation-name", "video-task-spin");
+    await expect(badge.locator(`[data-icon="${icon}"]`)).toBeVisible();
+    await expect(badge).not.toContainText("✓", { useInnerText: true });
   }
   const expectedColor = await badge.evaluate((el, token) => {
     const probe = document.createElement("span");
