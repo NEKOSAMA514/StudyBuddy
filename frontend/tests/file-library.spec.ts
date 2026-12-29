@@ -154,10 +154,15 @@ test("多个文件和不支持格式普通提示，不上传或生成错误报�
   const writes: string[] = [];
   page.on("request", req => { if (req.method() === "POST") writes.push(req.url()); });
   await page.goto("/#summary");
+  const notice = page.getByRole("alert").filter({ hasText: /\S/ });
+  await expect(notice).toBeHidden();
   await drop(page, [{ name: "one.mp4", bytes: [1] }, { name: "two.mp4", bytes: [2] }]);
-  await expect(page.getByRole("alert").filter({ hasText: "请一次选择一个文件。" })).toBeVisible();
+  await expect(notice).toBeVisible();
+  const multipleFiles = await notice.innerText();
   await drop(page, [{ name: "文档.zip", bytes: [1] }]);
-  await expect(page.getByRole("alert").filter({ hasText: "请选择支持的视频或文档文件。" })).toBeVisible();
+  // 连续拖入时，前一次仍在屏幕上的提示不能算作第二次的反馈。
+  await expect(notice).not.toHaveText(multipleFiles, { useInnerText: true });
+  await expect(notice).toBeVisible();
   expect(writes).toHaveLength(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });

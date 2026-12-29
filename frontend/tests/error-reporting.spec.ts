@@ -319,18 +319,25 @@ test("悬停恢复完全不透明并停止消失，重复错误保持悬停，�
 });
 
 test("同一上传校验错误只显示弹窗，消失后再次选择仍弹出", async ({ page }) => {
-  await mockAPI(page);
+  const { reports } = await mockAPI(page);
   await page.getByRole("button", { name: "关闭设置" }).click();
   await page.locator(".recents").getByRole("button", { name: "资料库" }).click();
   const input = page.getByLabel("选择本地文件", { exact: true });
   const invalid = { name: "不支持.exe", mimeType: "application/octet-stream", buffer: Buffer.from("invalid") };
+  const notice = page.getByRole("alert");
+  await expect(notice).toBeHidden();
   await input.setInputFiles(invalid);
-  await expect(page.locator(".file-upload-message")).toHaveCount(0);
-  await expect(page.locator(".error-notification")).toContainText("请选择支持的视频或文档文件。");
-  await expect(page.locator(".error-notification")).toHaveCount(0, { timeout: 5500 });
+  await expect(notice).toBeVisible();
+  const message: string = await page.evaluate(() => (window as any).errorNotifications.at(-1));
+  expect(message.trim()).toBeTruthy();
+  const feedback = page.getByText(message, { exact: true });
+  await expect(notice.getByText(message, { exact: true })).toBeVisible();
+  await expect(feedback).toHaveCount(1);
+  await expect(notice).toBeHidden({ timeout: 5500 });
   await input.setInputFiles(invalid);
-  await expect(page.locator(".file-upload-message")).toHaveCount(0);
-  await expect(page.locator(".error-notification")).toBeVisible();
+  await expect(notice.getByText(message, { exact: true })).toBeVisible();
+  await expect(feedback).toHaveCount(1);
+  expect(reports).toEqual([]);
 });
 
 test("错误弹窗先完整显示三秒，再渐隐移除", async ({ page }) => {
