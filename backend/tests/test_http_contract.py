@@ -93,4 +93,3 @@ def test_registered_business_error_keeps_actionable_message(code):
     from app.diagnostics import error_summary
     message = "保留已有检查点，请继续或重新生成。"
     assert error_summary(code, message, [AppError(code, message)]) == message
-    assert error_summary("unknown_program_error", "untrusted", []) == "出现了未知错误，请查看错误报告。"

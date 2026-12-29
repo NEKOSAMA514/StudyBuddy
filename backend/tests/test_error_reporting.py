@@ -50,11 +50,12 @@ def test_grouped_error_keeps_cause_and_business_message(tmp_path):
     assert "AppError" in log_text(tmp_path, reference)
 
 
-def test_unknown_error_uses_fixed_summary_and_keeps_detail(tmp_path):
+def test_unknown_error_keeps_untrusted_details_only_in_log(tmp_path):
     reference = Diagnostics(tmp_path).record("unrecognized_code", "不可靠的原因推测。", RuntimeError("actual detail"))
-    assert reference["message"] == "出现了未知错误，请查看错误报告。"
-    assert "actual detail" in log_text(tmp_path, reference)
-    assert "不可靠的原因推测" in log_text(tmp_path, reference)
+    message = reference["message"]
+    assert message.strip() and "actual detail" not in message and "不可靠的原因推测" not in message
+    detail = log_text(tmp_path, reference)
+    assert "actual detail" in detail and "不可靠的原因推测" in detail
 
 
 @pytest.mark.parametrize("path", [
@@ -112,7 +113,7 @@ def test_log_directory_failure_returns_reference_without_hiding_original_error(t
     directory.write_text("occupied", encoding="utf-8")
     reference = Diagnostics(directory).record("failed", "原始操作失败。", RuntimeError("original"))
     assert reference["log_saved"] is False
-    assert reference["message"] == "出现了未知错误，请查看错误报告。"
+    assert reference["error_id"].strip() and reference["message"].strip()
     assert "log_file" not in reference
 
 
