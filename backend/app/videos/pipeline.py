@@ -26,7 +26,7 @@ from ..settings.model_profiles import execution_settings
 from ..recognition.media import Recognizer
 from ..recognition.extraction import (extraction_config, extraction_signature, frame_times, line_ocr_cache_path,
                                      line_ocr_evidence, ocr_cache_path, ocr_cache_signature, recognizer_key,
-                                     speech_cache_path, speech_signature, uses_line_ocr)
+                                     speech_cache_path, speech_evidence, speech_signature, uses_line_ocr)
 from .video_reader import extract_audio, extract_frame, source_path, UniformFrameReader
 from .transcripts import save_transcript, with_ocr_speech
 from ..diagnostics import error_log_location
@@ -57,6 +57,22 @@ class VideoTaskRun:
     stage: str = "checking"
     warnings: list[str] = field(default_factory=list)
     timings: dict = field(default_factory=dict)
+
+
+@dataclass
+class _ExtractionEvidence:
+    """一次提取的原件、两种既有签名和原始记录；不携带任务控制、生成设置或服务。"""
+    video: Video
+    folder: Path
+    media: Path
+    signature: str
+    ocr_signature: str
+    items: list[dict]
+    clipped_lines: dict[str, list[tuple[int, str, str]]] = field(default_factory=dict)
+
+    def save_transcript(self, config):
+        save_transcript(self.folder, self.signature, self.items, filename=self.video.filename,
+                        duration=self.video.duration, transcript_source=config.get("transcript_source"))
 
 
 # 执行单个视频任务，统一连接字幕、识别缓存、章节生成和状态落盘。
@@ -200,6 +216,189 @@ class Pipeline:
             with self.control_lock:
                 self.subtitle_control = None
 
+    def _local_speech(self, run, video, media, cache, recognizer, activity):
+        if not video.audio_codec:
+            if run.config.get("ocr_enabled", True):
+                run.warnings.append("视频没有音轨，本次仅依据抽样画面文字。")
+            return []
+        if cache.exists():
+            speech = json.loads(cache.read_text(encoding="utf-8"))
+            activity("cached", message="复用已完成的语音识别结果")
+            return speech
+        try:
+            audio = cache.parent / "audio.wav"
+            if not audio.exists():
+                activity("preparing", message="正在提取讲解音频")
+                extract_audio(media, audio, video.media_info, **({"cancel": self.shutdown} if self.shutdown is not None else {}))
+            activity("preparing", message="正在识别讲解语音，等待当前推理完成")
+            speech = recognizer.transcribe(audio)
+            atomic_json(cache, speech)
+            self.checkpoint(run.task_id)
+            return speech
+        except (TaskInterrupted, TaskPaused):
+            raise
+        except Exception as exc:
+            self.checkpoint(run.task_id)
+            if not run.config.get("ocr_enabled", True):
+                raise AppError("asr_failed", "语音识别失败，请重试或开启画面文字识别后重新生成。") from exc
+            reference = self.diagnostics.record("asr_failed", "语音识别未完成，继续使用画面文字。", exc,
+                                                task_id=run.task_id, stage=run.stage)
+            activity("preparing", message=reference["message"], level="warning", error=reference)
+            logger.warning("task=%s stage=transcribing failed; OCR continues", run.task_id)
+            run.warnings.append(f"{reference['message']}{error_log_location(reference)}重试时会再次尝试识别。")
+            return []
+
+    def _collect_line_frames(self, run, batch, recognizer, activity):
+        try:
+            rows = self.read_video_lines(run, batch, recognizer, activity)
+        except (TaskInterrupted, TaskPaused):
+            raise
+        except Exception as exc:
+            self.checkpoint(run.task_id)
+            reference = self.diagnostics.record("ocr_failed", "画面文字识别失败。", exc,
+                                                task_id=run.task_id, stage=run.stage)
+            run.warnings.append(reference["message"] + error_log_location(reference))
+            activity("preparing", message=reference["message"], level="warning", error=reference)
+            return
+        frames = line_ocr_evidence(rows, batch.video.id, batch.signature, batch.ocr_signature)
+        batch.clipped_lines = {
+            frame["id"]: [(line, frames[before]["id"], frames[after]["id"])
+                          for line, before, after in row["clipped_lines"]]
+            for row, frame in zip(rows, frames, strict=True) if "clipped_lines" in row
+        }
+        self.persist_evidence(batch.video.id, frames)
+        batch.items.extend(frames)
+        self.checkpoint(run.task_id)
+
+    def _legacy_frame(self, batch, recognizer, reader, index, seconds):
+        image_name = f"frame-{batch.ocr_signature}-{index:05d}.jpg"
+        image = batch.folder / image_name
+        cache = ocr_cache_path(batch.folder, batch.ocr_signature, index)
+        if cache.exists():
+            return json.loads(cache.read_text(encoding="utf-8")), True
+        if not image.exists():
+            options = {"cancel": self.shutdown} if self.shutdown is not None else {}
+            if reader:
+                reader.save(image, seconds, **options)
+            else:
+                extract_frame(batch.media, image, seconds, batch.video.media_info, **options)
+        text, confidence = recognizer.ocr(image)
+        item = {"id": f"{batch.video.id}-{batch.signature}-frame-{index}", "kind": "frame",
+                "start_seconds": seconds, "end_seconds": seconds, "text": text,
+                "image_name": image_name, "confidence": confidence}
+        atomic_json(cache, item)
+        return item, False
+
+    def _collect_frames(self, run, batch, recognizer, activity):
+        task_id, config = run.task_id, run.config
+        failures = cache_hits = 0
+        ocr_log = None
+        use_lines = uses_line_ocr(config)
+        positions = [] if use_lines else frame_times(config, batch.video.duration)
+        reader = UniformFrameReader(batch.media, batch.video.media_info) if positions and "frame_count" in config else None
+        try:
+            if use_lines:
+                self._collect_line_frames(run, batch, recognizer, activity)
+            for index, seconds in enumerate(positions):
+                self.checkpoint(task_id)
+                try:
+                    item, cached = self._legacy_frame(batch, recognizer, reader, index, seconds)
+                    cache_hits += cached
+                    item = {**item, "id": f"{batch.video.id}-{batch.signature}-frame-{index}"}
+                    if item["text"].strip():
+                        batch.items.append(item)
+                except (TaskInterrupted, TaskPaused):
+                    raise
+                except Exception as exc:
+                    self.checkpoint(task_id)
+                    item = None
+                    failures += 1
+                    ocr_log = self.diagnostics.record("ocr_failed", "画面识别失败。", exc,
+                                                      task_id=task_id, stage=run.stage, frame=index, seconds=seconds)
+                self.complete_frame(task_id, batch.video.id, item if item and item["text"].strip() else None,
+                                    f"ocr:{index + 1}/{len(positions)}")
+        finally:
+            original_error = sys.exc_info()[0] is not None
+            if reader:
+                try:
+                    reader.close()
+                except Exception as exc:
+                    if not original_error:
+                        raise
+                    self.diagnostics.record("frame_reader_close_failed", "解码器清理失败，保留原始退出原因。", exc, task_id=task_id)
+            try:
+                batch.save_transcript(config)
+            except Exception as exc:
+                if not original_error:
+                    raise
+                self.diagnostics.record("transcript_save_failed", "停止或失败时保存转录未完成，识别缓存已保留。", exc, task_id=task_id)
+        if failures:
+            message = f"有 {failures} 张画面未能完成识别，其余结果已保留。"
+            run.warnings.append(message + ocr_log["message"] + error_log_location(ocr_log))
+            activity("preparing", message=message, level="warning", error=ocr_log)
+        if cache_hits:
+            activity("cached", message=f"复用 {cache_hits} 张画面的文字识别结果")
+
+    def prepare_material(self, run: VideoTaskRun, settings, video, activity, material_stage) -> PreparedVideoMaterial:
+        """按本次冻结配置复用或补做识别。先保存语音，随后加入画面；没有有效证据不交接。"""
+        task_id = run.task_id
+        key = recognizer_key(settings)
+        if self.recognizer is None or self.recognizer_config != key:
+            self.recognizer = self.recognizer_factory(settings)
+            self.recognizer_config = key
+        recognizer = self.recognizer
+        recognizer.cancel = self.shutdown
+        recognizer.check_stop = lambda: self.checkpoint(task_id)
+        extraction = extraction_config(settings, run.config)
+        run.config = {**run.config, "execution_started": True}
+        self.update(task_id, config=run.config)
+        self.checkpoint(task_id)
+        folder = settings.data_dir / "videos" / video.id
+        media = source_path(folder, video.media_info)
+
+        material_stage("transcribing")
+        ocr_enabled = run.config.get("ocr_enabled", True)
+        speech = self.read_subtitles(task_id, run.config, settings, folder, video.duration, run.warnings, activity)
+        self.update(task_id, config=dict(run.config))
+        self.checkpoint(task_id)
+        cache = speech_cache_path(folder, speech_signature(run.config))
+        if speech is None:
+            speech = self._local_speech(run, video, media, cache, recognizer, activity)
+        bound = with_ocr_speech(run.config, speech)
+        if bound != run.config:
+            run.config = bound
+            self.update(task_id, config=dict(run.config))
+        signature = extraction_signature(run.config)
+        ocr_signature = ocr_cache_signature(run.config)
+        evidence = speech_evidence(speech, video.id, signature, video.duration, run.warnings)
+        batch = _ExtractionEvidence(video, folder, media, signature, ocr_signature, evidence)
+        self.persist_evidence(video.id, evidence)
+        batch.save_transcript(run.config)
+        self.checkpoint(task_id)
+
+        if ocr_enabled:
+            material_stage("ocr")
+        self._collect_frames(run, batch, recognizer, activity)
+        evidence.sort(key=lambda e: (e["start_seconds"], e["kind"]))
+        if not evidence:
+            if not ocr_enabled:
+                raise AppError("no_evidence", "没有可用的字幕或语音，请开启「识别画面文字（OCR）」后重新生成。")
+            raise AppError("no_evidence", "没有识别到有效语音或画面文字，不能生成有依据的总结。")
+        kinds = {e["kind"] for e in evidence}
+        if ocr_enabled and kinds == {"speech"}:
+            run.warnings.append("没有提取到有效画面文字，本次总结仅依据讲解文本。")
+        elif kinds == {"frame"} and video.audio_codec:
+            run.warnings.append("本次总结仅依据抽样画面文字，不能代表未识别的语音内容。")
+        material_stage("ready")
+        config = run.config
+        return PreparedVideoMaterial(
+            folder=folder, filename=video.filename, duration=video.duration, evidence=evidence,
+            clipped_lines=batch.clipped_lines, basis=sorted(kinds),
+            recognition={**extraction,
+                **({"frame_interval": video.duration / config["frame_count"]} if "frame_count" in config else {}),
+                **({"transcript_source": config["transcript_source"]} if "transcript_source" in config else {})},
+        )
+
     def _write_generation_config(self, run, **changes):
         run.config.update(changes)
         self.update(run.task_id, config=dict(run.config))
@@ -333,10 +532,15 @@ class Pipeline:
         total = time.monotonic()
         tick = total
 
-        def advance_stage(next_stage):
+        def material_stage(next_stage):
             nonlocal tick
             boundary = time.monotonic()
             timings[run.stage] = round(boundary - tick, 3)
+            if next_stage == "ready":
+                # 材料已校验；保留原计时边界，只有简洁写作在此发布新阶段。
+                if settings.note_style != "concise":
+                    return
+                next_stage = "concise"
             run.stage, tick = next_stage, boundary
             self.update(task_id, stage=run.stage, warnings=warnings, timings=timings)
 
@@ -358,186 +562,7 @@ class Pipeline:
             fields = ("asr_model", "asr_engine", "asr_language", "ocr_engine", "ocr_languages", "ocr_min_confidence",
                       "frame_interval")
             settings = replace(settings, **{key: task.config[key] for key in fields if key in task.config})
-            key = recognizer_key(settings)
-            if self.recognizer is None or self.recognizer_config != key:
-                self.recognizer = self.recognizer_factory(settings)
-                self.recognizer_config = key
-            recognizer = self.recognizer
-            recognizer.cancel = shutdown
-            recognizer.check_stop = lambda: self.checkpoint(task_id)
-            extraction = extraction_config(settings, task.config)
-            run.config = config = {**task.config, "execution_started": True}
-            self.update(task_id, config=config)
-            self.checkpoint(task_id)
-            folder = settings.data_dir / "videos" / video.id
-            media = source_path(folder, video.media_info)
-            evidence = []
-            clipped_lines = {}
-            advance_stage("transcribing")
-            ocr_enabled = config.get("ocr_enabled", True)
-            speech = self.read_subtitles(task_id, config, settings, folder, video.duration, warnings, activity)
-            self.update(task_id, config=dict(config))
-            self.checkpoint(task_id)
-            speech_cache = speech_cache_path(folder, speech_signature(config))
-            if speech is None and video.audio_codec:
-                if speech_cache.exists():
-                    speech = json.loads(speech_cache.read_text(encoding="utf-8"))
-                    activity("cached", message="复用已完成的语音识别结果")
-                else:
-                    try:
-                        audio = folder / "audio.wav"
-                        if not audio.exists():
-                            activity("preparing", message="正在提取讲解音频")
-                            extract_audio(media, audio, video.media_info, **({"cancel": shutdown} if shutdown is not None else {}))
-                        activity("preparing", message="正在识别讲解语音，等待当前推理完成")
-                        speech = recognizer.transcribe(audio)
-                        atomic_json(speech_cache, speech)
-                        self.checkpoint(task_id)
-                    except (TaskInterrupted, TaskPaused):
-                        raise
-                    except Exception as exc:
-                        self.checkpoint(task_id)
-                        if not ocr_enabled:
-                            raise AppError("asr_failed", "语音识别失败，请重试或开启画面文字识别后重新生成。") from exc
-                        reference = self.diagnostics.record("asr_failed", "语音识别未完成，继续使用画面文字。", exc,
-                                                            task_id=task_id, stage=run.stage)
-                        activity("preparing", message=reference["message"], level="warning", error=reference)
-                        logger.warning("task=%s stage=transcribing failed; OCR continues", task_id)
-                        speech = []
-                        log_message = error_log_location(reference)
-                        warnings.append(f"{reference['message']}{log_message}重试时会再次尝试识别。")
-            elif speech is None:
-                speech = []
-                if ocr_enabled:
-                    warnings.append("视频没有音轨，本次仅依据抽样画面文字。")
-            bound = with_ocr_speech(config, speech)
-            if bound != config:
-                run.config = config = bound
-                self.update(task_id, config=dict(config))
-            signature = extraction_signature(config)
-            recognition_signature = ocr_cache_signature(config)
-            if speech:
-                for index, item in enumerate(speech):
-                    start, end = float(item["start_seconds"]), float(item["end_seconds"])
-                    if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start or start >= video.duration:
-                        warnings.append("有一条语音时间范围异常，已排除。")
-                        continue
-                    evidence.append({"id": f"{video.id}-{signature}-speech-{index}", "kind": "speech",
-                                     "start_seconds": start, "end_seconds": min(end, video.duration),
-                                     "text": item["text"], "image_name": None, "confidence": None})
-            self.persist_evidence(video.id, evidence)
-            save_transcript(folder, signature, evidence, filename=video.filename, duration=video.duration,
-                            transcript_source=config.get("transcript_source"))
-            self.checkpoint(task_id)
-
-            if ocr_enabled:
-                advance_stage("ocr")
-            failures = 0
-            cache_hits = 0
-            ocr_log = None
-            use_lines = uses_line_ocr(config)
-            positions = [] if use_lines else frame_times(config, video.duration)
-            reader = UniformFrameReader(media, video.media_info) if positions and "frame_count" in config else None
-            try:
-                if use_lines:
-                    try:
-                        rows = self.read_video_lines(task_id, video, media, config, recognition_signature,
-                                                     recognizer, activity, evidence)
-                    except (TaskInterrupted, TaskPaused):
-                        raise
-                    except Exception as exc:
-                        self.checkpoint(task_id)
-                        reference = self.diagnostics.record("ocr_failed", "画面文字识别失败。", exc,
-                                                            task_id=task_id, stage=run.stage)
-                        warnings.append(reference["message"] + error_log_location(reference))
-                        activity("preparing", message=reference["message"], level="warning", error=reference)
-                    else:
-                        frames = line_ocr_evidence(rows, video.id, signature, recognition_signature)
-                        clipped_lines = {
-                            frame["id"]: [(line, frames[before]["id"], frames[after]["id"])
-                                          for line, before, after in row["clipped_lines"]]
-                            for row, frame in zip(rows, frames, strict=True) if "clipped_lines" in row
-                        }
-                        self.persist_evidence(video.id, frames)
-                        evidence.extend(frames)
-                        self.checkpoint(task_id)
-                for index, seconds in enumerate(positions):
-                    self.checkpoint(task_id)
-                    image_name = f"frame-{recognition_signature}-{index:05d}.jpg"
-                    image = folder / image_name
-                    cache = ocr_cache_path(folder, recognition_signature, index)
-                    item = None
-                    try:
-                        if cache.exists():
-                            item = json.loads(cache.read_text(encoding="utf-8"))
-                            cache_hits += 1
-                        else:
-                            if not image.exists():
-                                if reader:
-                                    reader.save(image, seconds, **({"cancel": shutdown} if shutdown is not None else {}))
-                                else:
-                                    extract_frame(media, image, seconds, video.media_info, **({"cancel": shutdown} if shutdown is not None else {}))
-                            text, confidence = recognizer.ocr(image)
-                            item = {"id": f"{video.id}-{signature}-frame-{index}", "kind": "frame",
-                                    "start_seconds": seconds, "end_seconds": seconds, "text": text,
-                                    "image_name": image_name, "confidence": confidence}
-                            atomic_json(cache, item)
-                        item = {**item, "id": f"{video.id}-{signature}-frame-{index}"}
-                        if item["text"].strip():
-                            evidence.append(item)
-                    except (TaskInterrupted, TaskPaused):
-                        raise
-                    except Exception as exc:
-                        self.checkpoint(task_id)
-                        item = None
-                        failures += 1
-                        ocr_log = self.diagnostics.record("ocr_failed", "画面识别失败。", exc, task_id=task_id, stage=run.stage, frame=index, seconds=seconds)
-                    self.complete_frame(task_id, video.id, item if item and item["text"].strip() else None,
-                                        f"ocr:{index + 1}/{len(positions)}")
-            finally:
-                original_error = sys.exc_info()[0] is not None
-                if reader:
-                    try:
-                        reader.close()
-                    except Exception as exc:
-                        if not original_error:
-                            raise
-                        self.diagnostics.record("frame_reader_close_failed", "解码器清理失败，保留原始退出原因。", exc, task_id=task_id)
-                try:
-                    save_transcript(folder, signature, evidence, filename=video.filename, duration=video.duration,
-                                    transcript_source=config.get("transcript_source"))
-                except Exception as exc:
-                    if not original_error:
-                        raise
-                    self.diagnostics.record("transcript_save_failed", "停止或失败时保存转录未完成，识别缓存已保留。", exc, task_id=task_id)
-            if failures:
-                message = f"有 {failures} 张画面未能完成识别，其余结果已保留。"
-                warnings.append(message + ocr_log["message"] + error_log_location(ocr_log))
-                activity("preparing", message=message, level="warning", error=ocr_log)
-            if cache_hits:
-                activity("cached", message=f"复用 {cache_hits} 张画面的文字识别结果")
-            evidence.sort(key=lambda e: (e["start_seconds"], e["kind"]))
-            if not evidence:
-                if not ocr_enabled:
-                    raise AppError("no_evidence", "没有可用的字幕或语音，请开启「识别画面文字（OCR）」后重新生成。")
-                raise AppError("no_evidence", "没有识别到有效语音或画面文字，不能生成有依据的总结。")
-            kinds = {e["kind"] for e in evidence}
-            if ocr_enabled and kinds == {"speech"}:
-                warnings.append("没有提取到有效画面文字，本次总结仅依据讲解文本。")
-            elif kinds == {"frame"} and video.audio_codec:
-                warnings.append("本次总结仅依据抽样画面文字，不能代表未识别的语音内容。")
-            if settings.note_style == "concise":
-                advance_stage("concise")
-            else:
-                timings[run.stage] = round(time.monotonic() - tick, 3)
-
-            material = PreparedVideoMaterial(
-                folder=folder, filename=video.filename, duration=video.duration, evidence=evidence,
-                clipped_lines=clipped_lines, basis=sorted(kinds),
-                recognition={**extraction,
-                    **({"frame_interval": video.duration / config["frame_count"]} if "frame_count" in config else {}),
-                    **({"transcript_source": config["transcript_source"]} if "transcript_source" in config else {})},
-            )
+            material = self.prepare_material(run, settings, video, activity, material_stage)
             result = asyncio.run(self.generate(run, settings, material))
             self.checkpoint(task_id)
             with self.sessions() as session:
@@ -586,8 +611,10 @@ class Pipeline:
             raise TaskPaused()
         self.checkpoint(task_id)
 
-    def read_video_lines(self, task_id, video, media, config, recognition_signature, recognizer, activity, speech):
-        cache = line_ocr_cache_path(media.parent, recognition_signature)
+    def read_video_lines(self, run, batch, recognizer, activity):
+        task_id, config = run.task_id, run.config
+        video, media = batch.video, batch.media
+        cache = line_ocr_cache_path(media.parent, batch.ocr_signature)
         if cache.is_file():
             rows = json.loads(cache.read_text(encoding="utf-8"))
             activity("cached", message="复用已完成的画面文字识别结果")
@@ -607,7 +634,7 @@ class Pipeline:
 
         with closing(UniformFrameReader(media, video.media_info)) as reader:
             samples = reader.samples(video.duration, interval, self.shutdown)
-            rows = recognizer.ocr_video(samples, on_sample, extract_version=config["extract_version"], speech=speech)
+            rows = recognizer.ocr_video(samples, on_sample, extract_version=config["extract_version"], speech=batch.items)
         atomic_json(cache, rows)
         return rows
 

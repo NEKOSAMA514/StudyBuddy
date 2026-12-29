@@ -121,6 +121,19 @@ def line_ocr_cache_path(folder, signature):
     return folder / f"ocr-{signature}-lines.json"
 
 
+def speech_evidence(speech, video_id, signature, duration, warnings):
+    items = []
+    for index, item in enumerate(speech or ()):
+        start, end = float(item["start_seconds"]), float(item["end_seconds"])
+        if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start or start >= duration:
+            warnings.append("有一条语音时间范围异常，已排除。")
+            continue
+        items.append({"id": f"{video_id}-{signature}-speech-{index}", "kind": "speech",
+                      "start_seconds": start, "end_seconds": min(end, duration),
+                      "text": item["text"], "image_name": None, "confidence": None})
+    return items
+
+
 def line_ocr_evidence(rows, video_id, signature, recognition_signature):
     return [{**{key: value for key, value in row.items() if key != "clipped_lines"},
              "id": f"{video_id}-{signature}-frame-{index}", "kind": "frame",
