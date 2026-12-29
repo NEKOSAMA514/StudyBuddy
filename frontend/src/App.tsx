@@ -1,8 +1,8 @@
 import { displayTitle } from "./files/fileStatus";
 import { ReaderContext } from "./notes/ReaderTools";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { Health, LibraryFile, TaskReceipt } from "./types";
+import type { Health, LibraryFile } from "./types";
 import { terminal } from "./shared/taskStatus";
 import { usePageRoute, noteCenterLink } from "./navigation";
 import { useNotifications } from "./useNotifications";
@@ -86,12 +86,6 @@ export function App() {
     } catch { /* 存储不可用时仍显示当前卡片。 */ }
   }
   const activeFileId = route.mode === "summary" ? route.fileId : undefined;
-  // 下载建任务后的回执只在应用层短期交接，详情接管或离开目标页后清除。
-  const [handoff, setHandoff] = useState<{ id: string; receipt: Pick<TaskReceipt, "task_id"> } | null>(null);
-  const taken = useCallback(() => setHandoff(null), []);
-  useEffect(() => {
-    if (handoff && activeFileId !== handoff.id) setHandoff(null);
-  }, [activeFileId, handoff]);
   function navigate(
     mode: Parameters<typeof navigation.navigate>[0],
     fileId?: string,
@@ -118,7 +112,6 @@ export function App() {
         if (route.fileId || route.mode === "notes") navigate("home");
         return;
       }
-      if (receipt) setHandoff({ id: file.id, receipt });
       navigate("summary", file.id);
     },
     onDeleted: (id) => {
@@ -133,7 +126,7 @@ export function App() {
     onOpen: (video, receipt, source) => {
       if (source === "upload" && uploadId === video.id) showUpload(null);
       files.remember(video);
-      setHandoff({ id: video.id, receipt });
+      files.register(video, receipt);
       navigate("summary", video.id);
     },
     onBusyChange: setDownloadBusy,
@@ -266,7 +259,7 @@ export function App() {
         ) : selectedFile.kind === "document" ? (
             <>
           <DocumentDetail key={selectedFile.id} document={selectedFile} target={route.target} onBack={backToList} onError={onError}
-            receipt={handoff?.id === selectedFile.id ? handoff.receipt : undefined} onTaken={taken}
+            link={files.taskLink(selectedFile)}
             processDocument={files.processDocument} processing={files.busy} processingStage={files.importStage} processingError={files.importError}
               extractionReconnecting={files.extractionReconnecting}
             onTaskChanged={files.taskChanged} refresh={files.refresh} onBusyChange={setDetailBusy} settingsOpen={settingsOpen} />
@@ -276,8 +269,7 @@ export function App() {
             key={selectedFile.id}
             videoView={route.videoView}
             video={selectedFile}
-            receipt={handoff?.id === selectedFile.id ? handoff.receipt : undefined}
-            onTaken={taken}
+            link={files.taskLink(selectedFile)}
             target={route.target}
             health={health}
             blocked={files.busy || downloadBusy}

@@ -1,7 +1,7 @@
 import { Icon } from "../Icon";
 import { ReaderAside } from "../notes/ReaderTools";
 import { lazy, Suspense, useEffect, useState } from "react";
-import type { DocumentFile, DocumentTask, DocumentNotesResult, TaskReceipt } from "../types";
+import type { DocumentFile, DocumentTask, DocumentNotesResult, TaskLink } from "../types";
 import { taskStatusLabels, terminal } from "../shared/taskStatus";
 import { useDocumentTask } from "./useDocumentTask";
 import { useNoteVersions } from "../notes/useNoteVersions";
@@ -49,7 +49,7 @@ function documentProgress(task: DocumentTask | null) {
 
 // 组合提取进度、笔记任务和原文预览，材料先就绪时也能进入详情阅读。
 export function DocumentDetail({ document, onBack, onError, onTaskChanged, refresh, onBusyChange, settingsOpen, target: noteTarget,
-  processDocument, processing, processingStage, processingError, extractionReconnecting, receipt, onTaken }: {
+  processDocument, processing, processingStage, processingError, extractionReconnecting, link }: {
   document: DocumentFile;
   onBack: () => void;
   onError: (error: unknown) => void;
@@ -63,11 +63,10 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
   processingStage: string;
   processingError: string;
   extractionReconnecting?: boolean;
-  receipt?: Pick<TaskReceipt, "task_id">;
-  onTaken?: () => void;
+  link: TaskLink;
 }) {
-  const analysis = useDocumentTask(document, onTaskChanged, refresh, onError, onBusyChange, receipt, onTaken);
-  const syncing = !!(receipt || analysis.receipt);
+  const analysis = useDocumentTask(document, onTaskChanged, refresh, onError, onBusyChange, link);
+  const syncing = !!(link.pending || analysis.receipt);
   const extraction = document.extraction;
   const extracting = !!extraction && ["queued", "running", "interrupted"].includes(extraction.status);
   const versions = useNoteVersions({ scope: `document/${document.id}`, path: `/documents/${document.id}/analyses`, current: analysis.task, timestamp: versionTime, onError,
@@ -189,7 +188,7 @@ export function DocumentDetail({ document, onBack, onError, onTaskChanged, refre
         disabled={analysis.busy || analysis.missing || processing || !document.character_count}>
         <Icon name="restart" /><span>重新生成</span>
       </button>}
-    </> } : undefined} key={`document/${document.id}/${versions.task?.id || analysis.receipt?.task_id || receipt?.task_id || "empty"}`} result={result} reading={reading} versionReading={versions} task={versions.task} versions={versions.versions}
+    </> } : undefined} key={`document/${document.id}/${versions.task?.id || analysis.receipt?.task_id || link.pending?.task_id || "empty"}`} result={result} reading={reading} versionReading={versions} task={versions.task} versions={versions.versions}
       select={versions.select} returnToGeneration={returnToGeneration} jump={reader.jumpSource} />
     {!pending && (inReader ? expanded && <ReaderAside title="提取内容" onClose={() => setExpanded(false)}>
       {sourcePanel}

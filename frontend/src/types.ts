@@ -3,6 +3,12 @@ import type { TaskStatus } from "./shared/taskStatus";
 export type NoteStyle = "concise" | "detailed";
 // 回执只确认操作已接受，不能替代随后读取的完整任务状态。
 export type TaskReceipt = { task_id: string; status: TaskStatus; reused?: boolean };
+export type TaskIdReceipt = Pick<TaskReceipt, "task_id"> & Partial<Pick<TaskReceipt, "status">>;
+export type PendingTask = TaskIdReceipt & { generation: number; detailConfirmed?: boolean; fileId: string; kind: "video" | "document";
+  before?: Pick<Task, "id" | "status" | "updated_at"> | null };
+export type TaskLink = { pending?: PendingTask; register: (value: TaskIdReceipt) => PendingTask;
+  confirm: (value: PendingTask, exact: Task | DocumentTask) => void;
+  finish: (value: PendingTask, notFound?: boolean) => void; rereadFile: () => Promise<LibraryFile | undefined> };
 export type ActivityError = ErrorReference;
 // 后端已记录的动态快照与有限历史，和生成配置、笔记正文分别读取。
 export type TaskActivityData = {
@@ -164,7 +170,7 @@ export type DocumentExtraction = {
   progress: Record<string, { stage: string; message: string }>;
   error: ErrorReference | null;
   document_id: string | null;
-  task_id: string;
+  task_id: string | null;
 };
 export type DocumentFile = {
   extraction?: DocumentExtraction | null;

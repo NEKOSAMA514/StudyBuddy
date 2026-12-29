@@ -3,7 +3,7 @@ import { ReaderAside } from "../notes/ReaderTools";
 import { PlayerPanel, useReaderPlayer } from "./PlayerPanel";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
-import type { Health, Task, TaskReceipt, Video } from "../types";
+import type { Health, Task, TaskLink, Video } from "../types";
 import { clock } from "../util/time";
 import { VideoPlayer } from "../VideoPlayer";
 import {
@@ -36,8 +36,7 @@ export function VideoDetail({
   onBusyChange,
   settingsOpen,
   target,
-  receipt,
-  onTaken,
+  link,
 }: {
   video: Video;
   videoView?: import("../navigation").VideoView;
@@ -52,8 +51,7 @@ export function VideoDetail({
   onBusyChange: (busy: boolean) => void;
   settingsOpen: boolean;
   target?: NoteTarget;
-  receipt?: Pick<TaskReceipt, "task_id">;
-  onTaken?: () => void;
+  link: TaskLink;
 }) {
   const analysis = useAnalysisTask({
     video,
@@ -62,11 +60,10 @@ export function VideoDetail({
     refresh,
     onError,
     onBusyChange,
-    receipt,
-    onTaken,
+    link,
   });
   const { task } = analysis;
-  const syncing = !!(receipt || analysis.receipt);
+  const syncing = !!(link.pending || analysis.receipt);
   const notes = useNoteVersions({ scope: `video/${video.id}`, path: `/videos/${video.id}/analyses`, current: task, preparing: syncing, timestamp: versionTime, onError,
     requestedId: target?.taskId || (videoView === "saved" ? video.saved_note_id : undefined), initiallyDetails: videoView === "details", navigationKey: JSON.stringify([videoView, target]) });
   const readingTask = notes.task;
@@ -248,7 +245,7 @@ export function VideoDetail({
           </> } : undefined}
           citationId={source && source !== "transcript" ? source.chapter : null}
           onCitation={id => setSource(id ? { chapter: id } : null)}
-          key={`video/${video.id}/${readingTask?.id || analysis.receipt?.task_id || receipt?.task_id || "no-task"}`}
+          key={`video/${video.id}/${readingTask?.id || analysis.receipt?.task_id || link.pending?.task_id || "no-task"}`}
           reading={reading}
           versionReading={notes}
           evidenceReading={evidenceReading}

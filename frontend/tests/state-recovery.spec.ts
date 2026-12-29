@@ -7,18 +7,21 @@ async function workspace(page: Page, kind: "video" | "document") {
   const task = { id: "tracked", video_id: "file", document_id: "file", status: "paused", stage: "checking", config: {}, timings: {}, warnings: [], error: null,
     created_at: time, updated_at: time, notes_state: "none", notes_revision: 0, request_count: 0,
     progress: { stage_labels: {}, segment: 0, total_segments: 1 } };
-  const state = { task, latest: true, failures: 0, reads: 0, writes: [] as string[], bodies: [] as any[], failWrite: false, missing: false, failList: false,
+  const state = { task, latest: true, failures: 0, reads: 0, writes: [] as string[], bodies: [] as any[], failWrite: false, dropWrite: false, missing: false, failList: false,
+    listStatus: "", traffic: [] as string[],
     extraction: null as any, listDelay: 0, active: 0, maxActive: 0, lists: 0, fileId: "file" };
   const value = () => kind === "video" ? taskResponse(state.task) : state.task;
   const file = () => ({ id: state.fileId, kind, filename: "恢复测试", duration: 120, size_bytes: 10, created_at: time,
-    format: "txt", unit_count: 1, character_count: 10, extracted: true, warnings: [], latest_task: state.latest ? value() : null, extraction: state.extraction });
+    format: "txt", unit_count: 1, character_count: 10, extracted: true, warnings: [], latest_task: state.latest ? { ...value(), status: state.listStatus || state.task.status } : null, extraction: state.extraction });
   await page.route("**/api/v1/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
+    state.traffic.push(route.request().method() + " " + path);
     if (await settingsRead(route)) return;
     if (route.request().method() === "POST" && /\/(stop|resume|retry)$|\/analyses$/.test(path)) {
       state.writes.push(path);
       state.bodies.push(route.request().postDataJSON());
       if (state.failWrite) return route.fulfill({ status: 400, json: { error: { message: "提交失败，状态未变", error_id: "write" } } });
+      if (state.dropWrite) return route.abort("connectionreset");
       state.task.status = path.endsWith("stop") ? "paused" : "running";
       return route.fulfill({ json: { task_id: state.task.id, status: state.task.status } });
     }
@@ -43,7 +46,7 @@ async function workspace(page: Page, kind: "video" | "document") {
       reason: null, limits: { characters: 100000 } } });
     if (path.endsWith("/analyses") || path.endsWith("/evidence")) return route.fulfill({ json: [] });
     if (path.endsWith("/content")) return route.fulfill({ json: { units: [], total: 0, offset: 0 } });
-    if (path.endsWith("/playback")) return route.fulfill({ json: { status: "unprepared", direct: true, original_url: "/empty.mp4", mime_type: "video/mp4", error: null } });
+    if (path.endsWith("/playback")) return route.fulfill({ json: { status: "failed", direct: false, original_url: "/empty.mp4", url: null, mime_type: "video/mp4", error: null } });
     if (path === "/health") return route.fulfill({ json: { model_configured: true, supported_video_extensions: ["mp4"], max_upload_bytes: 1000000 } });
     if (path === "/diagnostics/client-errors") return route.fulfill({ json: { error_id: "test", log_saved: true } });
     throw new Error(`Unexpected ${route.request().method()} ${path}`);
@@ -159,6 +162,7 @@ for (const kind of ["video", "document"] as const) for (const action of ["start"
         await expect(page.locator(".empty-summary, .player-panel:not(.floating-player), .document-heading")).toHaveCount(0);
         await expect.poll(() => state.reads).toBe(1);
         if (scenario === "leave") {
+          state.latest = true; // 列表已追上，离页后不再启动详情精确轮询。
           await page.locator(".detail-back").focus();
           await page.keyboard.press("Enter");
           await expect(page.getByRole("region", { name: "文件列表", exact: true })).toBeVisible();
@@ -507,4 +511,101 @@ test("改名被拒时保留输入，丢回执时先查资料且不重发", async
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".file-list .file-name")).toHaveText("新名");
   expect(writes).toBe(2); expect(reads).toBe(2);
+});
+
+// 记录实际经过浏览器路由的业务请求；诊断上报不属于重新提交。
+async function receiptHistory(state: Awaited<ReturnType<typeof workspace>>, result: string) {
+  await test.info().attach("receipt-history", { body: JSON.stringify({ result, requests: state.traffic,
+    writes: state.writes, exactReads: state.reads }, null, 2), contentType: "application/json" });
+}
+
+for (const kind of ["video", "document"] as const) {
+  test(`${kind} 跨页找回首读失败的原编号，空列表摘要不丢进度`, async ({ page }) => {
+    const state = await workspace(page, kind);
+    state.latest = false; state.failures = 1;
+    await page.clock.install({ time: new Date("2026-10-27T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-10-27T00:00:01Z"));
+    await page.goto("/#summary/file");
+    await page.getByRole("button", { name: kind === "video" ? "开始处理" : "生成笔记", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true }).click();
+    await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
+    await expect.poll(() => state.reads).toBe(1);
+    await page.locator(".detail-back").focus(); await page.keyboard.press("Enter");
+    const row = page.locator(".file-list");
+    await expect(row.locator(".file-name")).toBeVisible();
+    await page.clock.runFor(2100);
+    await expect(row.locator(".status-pill")).toHaveText("处理中");
+    expect(state.reads).toBe(2);
+    await row.locator(".file-name").click();
+    await expect(page.getByRole("button", { name: "停止处理", exact: true })).toBeEnabled();
+    // 再次离页时列表仍为空；已展示的精确进度不能丢失，后台能结束在原任务终态。
+    await page.locator(".detail-back").focus(); await page.keyboard.press("Enter");
+    await expect(row.locator(".file-name")).toBeVisible();
+    state.task.status = "paused";
+    await page.clock.runFor(2100);
+    await expect(row.locator(".status-pill")).toHaveText("已停止");
+    expect(state.reads).toBe(4);
+    expect(state.writes).toEqual([kind === "video" ? "/videos/file/analyses" : "/documents/file/analyses"]);
+    await receiptHistory(state, "首个精确 GET 503；列表 latest_task 为空；离页后显示处理中；返回详情可停止原任务，再离页后原任务已停止");
+  });
+}
+
+test("同编号继续时，离页迟到的旧终态不能覆盖精确进度", async ({ page }) => {
+  const state = await workspace(page, "document");
+  state.listStatus = "paused"; state.failures = 1;
+  await page.clock.install({ time: new Date("2026-10-27T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-10-27T00:00:01Z"));
+  await page.goto("/#summary/file");
+  await page.getByRole("button", { name: "继续处理", exact: true }).click();
+  await expect(page.getByText("操作已接受，正在同步状态", { exact: true })).toBeVisible();
+  await expect.poll(() => state.reads).toBe(1);
+  await page.locator(".detail-back").focus(); await page.keyboard.press("Enter");
+  const pill = page.locator(".file-list .status-pill");
+  await expect(pill).toHaveText("已停止");
+  await page.clock.runFor(2100);
+  await expect(pill).toHaveText("处理中");
+  state.failures = 1;
+  await page.clock.runFor(2100);
+  await expect.poll(() => state.reads).toBe(3);
+  await expect(pill).toHaveText("处理中");
+  state.listStatus = ""; state.task.status = "succeeded";
+  await page.clock.runFor(2100);
+  await expect(pill).toHaveText("笔记已生成");
+  await page.clock.runFor(6500);
+  expect(state.reads).toBe(3);
+  expect(state.writes).toEqual(["/document-tasks/tracked/resume"]);
+  await receiptHistory(state, "同编号继续；列表两次返回旧 paused，第二次精确读取失败也不倒退；新终态出现后结束读取");
+});
+
+test("未收到写回执时只重新查资料，不编造新任务", async ({ page }) => {
+  const state = await workspace(page, "video"); state.latest = false; state.dropWrite = true;
+  await page.clock.install();
+  await page.goto("/#summary/file");
+  await page.getByRole("button", { name: "开始处理", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "暂时无法确认提交结果" })).toBeVisible();
+  await expect.poll(() => state.lists).toBeGreaterThan(1);
+  await page.clock.runFor(12000);
+  expect(state.reads).toBe(0);
+  expect(state.writes).toEqual(["/videos/file/analyses"]);
+  const index = state.traffic.indexOf("POST /videos/file/analyses");
+  const recovery = state.traffic.slice(index + 1).filter(item => item !== "POST /diagnostics/client-errors");
+  expect(recovery).toContain("GET /videos");
+  expect(recovery.every(item => item.startsWith("GET "))).toBe(true);
+  await receiptHistory(state, "POST 断线，回读资料仍无最新任务，页面明确提示未知；没有精确任务查询和第二次建任务");
+});
+
+test("只提取成功且 task_id 为空，不交接生成任务", async ({ page }) => {
+  const state = await workspace(page, "document"); state.latest = false;
+  state.extraction = { source_id: "file", document_id: "file", status: "running", task_id: null, parser: "local", progress: {}, error: null };
+  await page.clock.install();
+  await page.goto("/#summary/file");
+  await expect(page.getByRole("region", { name: "文档提取进度" })).toBeVisible();
+  state.extraction.status = "done";
+  await page.clock.runFor(2100);
+  await expect(page.getByRole("button", { name: "生成笔记", exact: true })).toBeEnabled();
+  await page.clock.runFor(6500);
+  expect(state.traffic.filter(item => item.includes("/document-tasks/"))).toEqual([]);
+  expect(state.writes).toEqual([]);
+  await receiptHistory(state, "仅提取完成，可手动生成；task_id 为 null，没有访问生成任务端点");
 });

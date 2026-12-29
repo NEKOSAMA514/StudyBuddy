@@ -21,6 +21,11 @@ export class ReportedError extends Error {
   }
 }
 
+// 断线、不可解析的成功回包或服务端故障没有可靠写回执；先读回，不自动重发。
+export function writeResultUnknown(error: unknown): error is ReportedError {
+  return error instanceof ReportedError && (error.status === undefined || error.status < 300 || error.status >= 500);
+}
+
 export function isAbortError(error: unknown) {
   return error instanceof Error && error.name === "AbortError";
 }

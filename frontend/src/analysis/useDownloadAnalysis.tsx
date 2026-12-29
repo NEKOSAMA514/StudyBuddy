@@ -2,7 +2,7 @@ import { forgetDownloadedTask } from "../downloads/useVideoDownload";
 import type { SetupSource } from "../settings/GenerationSource";
 import type { AnalysisSelection } from "../types";
 import { useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, ReportedError, writeResultUnknown } from "../api";
 import type { TaskReceipt, Video } from "../types";
 import {
   AnalysisSetupDialog,
@@ -54,12 +54,18 @@ export function useDownloadAnalysis({
       if (source.kind === "download") void refresh().catch(error => { if (!signal.aborted) onError(error); });
       const receipt = await createAnalysis(video.id, selection, signal);
       if (signal.aborted) return;
+      if (typeof receipt?.task_id !== "string" || !receipt.task_id.trim()) throw new ReportedError("未收到任务编号。");
       setSource(null);
       if (source.kind === "download") forgetDownloadedTask(source.file.id);
       onOpen(video, receipt, source.kind);
       void refresh().catch(onError);
     } catch (error) {
-      if (!signal.aborted) onError(error);
+      if (!signal.aborted) {
+        if (writeResultUnknown(error)) {
+          onError(new ReportedError(`暂时无法确认提交结果，请先查看最新任务；不会自动重新提交。\n${error.message}`));
+          void refresh().catch(() => {});
+        } else onError(error);
+      }
     } finally {
       inFlight.current = false;
       if (!signal.aborted) { setBusy(false); onBusyChange(false); }
