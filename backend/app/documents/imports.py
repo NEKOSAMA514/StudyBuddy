@@ -49,7 +49,7 @@ def _identifier(value):
 
 
 def _record_problem(state, *, receipt_only):
-    """回执允许终态缺少执行字段；重试和删除不能据此认定 failed 记录完整。"""
+    """旧回执允许缺少执行字段，恢复或重试才需要完整的执行快照。"""
     if not isinstance(state, dict) or state.get("status") not in IMPORT_STATUSES:
         return "status"
     for key in ("document_id", "task_id"):
@@ -104,7 +104,7 @@ def _record_problem(state, *, receipt_only):
 class _CorruptImport(AppError):
     def __init__(self, source_id, document_id):
         super().__init__("invalid_document_task_state",
-                         f"来源 {source_id} 的文档导入记录损坏。原件和状态文件已保留；不能确认归属时，不会重试、删除或重新提交。",
+                         f"来源 {source_id} 的文档导入记录损坏，无法恢复或重试。资料库中的文件仍可手动删除。",
                          409, stage="document_import", reason="corrupt_import_state")
         self.document_id = document_id
 
@@ -118,6 +118,7 @@ class DocumentImports:
         self.root.mkdir(exist_ok=True)
         self.lock = threading.RLock()
         self._corrupt_reports = {}
+        self._in_flight = {}  # 按来源保留已投递的导入，状态文件损坏时仍能判断占用。
         self.stopping = threading.Event()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="document-import")
 
@@ -178,30 +179,37 @@ class DocumentImports:
             atomic_json(folder / "state.json", state)
 
     def _deletion_state(self, identifier):
-        # 展示的「最新一行」不能证明所有关联导入都空闲；截断文件也不能证明与正式编号无关。
-        sources, busy = [], False
+        # 删除只关心归属和占用，不要求这份资料还能重新执行提取。
+        sources, warning = [], None
         with self.lock:
+            busy = identifier in self._in_flight or any(
+                job["document_id"] == identifier for job in self._in_flight.values()
+            )
             for path in self._paths():
                 source = path.parent.name
                 try:
-                    state = self._read_state(path, receipt_only=False)
+                    state = self._read_state(path, receipt_only=True)
                 except _CorruptImport as exc:
-                    if source == identifier or exc.document_id in (None, identifier):
-                        raise
+                    if source == identifier:
+                        sources.append(path.parent)
+                    elif exc.document_id == identifier or (
+                            exc.document_id is None and not (self.documents.root / source).is_dir()):
+                        # 另一来源的坏记录不能证明其缓存可删，保留并复用该记录的诊断。
+                        warning = {**exc.reference, "message": "文档记录已删除，部分导入缓存归属不明，已保留。"}
                     continue
                 if state is not None and identifier in (source, state.get("document_id")):
                     sources.append(path.parent)
                     busy = busy or state["status"] in ACTIVE
-        return busy, sources
+        return busy, sources, warning
 
     def active(self, identifier):
         return self._deletion_state(identifier)[0]
 
     def idle_sources(self, identifier):
-        busy, sources = self._deletion_state(identifier)
+        busy, sources, warning = self._deletion_state(identifier)
         if busy:
             raise AppError("document_busy", "此文档正在后台提取，请等待完成后删除。", 409)
-        return sources
+        return sources, warning
 
     def public(self, identifier):
         state = self.state(identifier, receipt_only=True)
@@ -303,9 +311,23 @@ class DocumentImports:
                 for path in (self.folder(identifier) / state["run_id"]).glob("*/remote.json"):
                     if confirmed_failure(remote_state(path)):
                         path.unlink()
-            self.write(identifier, state)
-            self.executor.submit(self.run, identifier)
+            self._enqueue(identifier, state)
             return self._public_state(identifier, state)
+
+    def _enqueue(self, identifier, state):
+        """调用方持有导入锁，登记任务后执行线程才会开始读取状态。"""
+        def execute():
+            try:
+                self.run(identifier)
+            finally:
+                with self.lock:
+                    # 失败后用户可能已经为同一来源提交了重试。
+                    if self._in_flight.get(identifier) is state:
+                        del self._in_flight[identifier]
+
+        self.write(identifier, state)
+        self.executor.submit(execute)
+        self._in_flight[identifier] = state
 
     # 服务启动后重新排入未完成导入，正式材料和已提交任务由执行时查重复用。
     def recover(self):
@@ -313,8 +335,7 @@ class DocumentImports:
             for path, state in self._readable_states():
                 if state["status"] in RECOVERABLE:
                     state["status"] = "queued"
-                    self.write(path.parent.name, state)
-                    self.executor.submit(self.run, path.parent.name)
+                    self._enqueue(path.parent.name, state)
 
     def check(self):
         if self.stopping.is_set():
@@ -366,6 +387,8 @@ class DocumentImports:
                         _content=content if not existing else {"units": [], "warnings": [], "character_count": 0}, _identity=identity, check_stop=self.check)
                 stage = "document_save"
                 with self.lock:
+                    if identifier in self._in_flight:
+                        self._in_flight[identifier]["document_id"] = prepared["id"]
                     state = self.state(identifier)
                     state["document_id"] = prepared["id"]
                     self.write(identifier, state)
@@ -556,7 +579,9 @@ class DocumentImports:
     def discard(self, identifier, *, sources=None):
         """只清理锁内已确认归属的空闲来源；直接调用时也不能跳过检查。"""
         with self.lock:
-            for folder in self.idle_sources(identifier) if sources is None else sources:
+            if sources is None:
+                sources, _ = self.idle_sources(identifier)
+            for folder in sources:
                 target = folder.resolve()
                 if target.parent != self.root.resolve() or folder.is_symlink() or folder.is_junction():
                     raise AppError("invalid_document", "提取缓存目录不安全，未清理该路径。")

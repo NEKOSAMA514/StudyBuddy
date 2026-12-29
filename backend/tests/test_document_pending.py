@@ -114,22 +114,19 @@ def test_pending_survives_reopen_and_failure_keeps_original(client, app):
 
         imports = reopened.state.document_imports
         state_path = imports.folder(pending['id']) / 'state.json'
-        intact = state_path.read_bytes()
         failed = imports.state(pending['id'])
         failed['parser_runs']['local'] = 'different-run'
         imports.write(pending['id'], failed)
         damaged = state_path.read_bytes()
-        # 先删除，不给其他入口提前写诊断的机会。
-        delete, retry = other.delete(path), other.post(path + '/extract', json={'parser': 'local'})
-        assert delete.status_code == retry.status_code == 409
-        error = delete.json()['error']
-        assert error['reason'] == 'corrupt_import_state' and error['error_id'] == retry.json()['error']['error_id']
+        # 无法重试的记录不影响用户主动删除自己的资料库副本。
+        retry = other.post(path + '/extract', json={'parser': 'local'})
+        assert retry.status_code == 409 and retry.json()['error']['reason'] == 'corrupt_import_state'
         assert state_path.read_bytes() == damaged
         assert other.get(path + '/original').content == b'invalid retained until processing'
+        assert other.delete(path).json() == {"deleted": True, "warning": None}
+        assert not state_path.exists() and other.get(path + '/original').status_code == 404
         with reopened.state.sessions() as session:
-            assert session.get(Document, pending['id']) is not None
-        state_path.write_bytes(intact)
-        assert other.delete(path).status_code == 200  # 同一正常 failed 不受旧诊断影响。
+            assert session.get(Document, pending['id']) is None
 
 
 def test_extract_only_without_model_key_keeps_selected_local_mode_on_retry(client, app, monkeypatch):
@@ -400,7 +397,7 @@ def test_missing_office_manifest_is_a_confirmed_format_failure(client, app, exte
 
 
 @pytest.mark.parametrize("broken", [b'{"status":', b'{"status":"running","parser":"mineru_agent","task_id":null}'])
-def test_bad_import_is_read_only_while_other_material_recovers(client, app, monkeypatch, broken):
+def test_bad_import_blocks_retry_but_not_recovery_or_manual_delete(client, app, monkeypatch, broken):
     from fastapi.testclient import TestClient
     from app.db import DocumentTask
     from app.main import create_app
@@ -435,12 +432,14 @@ def test_bad_import_is_read_only_while_other_material_recovers(client, app, monk
         assert rows == {formal: receipt, bad["id"]: None}
         path = f"/api/v1/documents/{bad['id']}"
         blocked = (other.get(path + "/extraction"), other.get(path + "/extraction"),
-                   other.post(path + "/extract", json={"parser": "mineru_agent"}),
-                   other.delete(path), other.delete(f"/api/v1/documents/{formal}"))
+                   other.post(path + "/extract", json={"parser": "mineru_agent"}))
         assert all(r.status_code == 409 and r.json()["error"]["reason"] == "corrupt_import_state" for r in blocked)
         assert len({r.json()["error"]["error_id"] for r in blocked}) == 1
         assert len(list(reopened.state.diagnostics.directory.glob("*.log"))) == 1
+        assert other.delete(f"/api/v1/documents/{formal}").json() == {"deleted": True, "warning": None}
         assert other.get(path + "/original").content == b"isolated original" and state_path.read_bytes() == broken
+        assert other.delete(path).json() == {"deleted": True, "warning": None}
+        assert not folder.exists()
         with reopened.state.sessions() as session:
             assert session.query(DocumentTask).count() == 0
 

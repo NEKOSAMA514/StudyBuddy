@@ -34,8 +34,10 @@ class DocumentService:
     # 共用锁内确认导入空闲并删除记录，提交后再清缓存并返回清理警告。
     def delete(self, identifier):
         with self.operation_lock, self.imports.lock:
-            sources = self.imports.idle_sources(identifier)
+            sources, warning = self.imports.idle_sources(identifier)
             result = self.store.delete_locked(identifier)
+            if warning and not result.get("warning"):
+                result["warning"] = warning
             try:
                 self.imports.discard(identifier, sources=sources)
             except Exception as exc:
