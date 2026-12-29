@@ -1,6 +1,5 @@
 """文档请求的流程协调；存储和后台导入通过构造函数注入。"""
 from fastapi.responses import FileResponse
-from ..errors import AppError
 
 
 class DocumentService:
@@ -34,12 +33,13 @@ class DocumentService:
 
     # 共用锁内确认导入空闲并删除记录，提交后再清缓存并返回清理警告。
     def delete(self, identifier):
-        with self.operation_lock:
-            if self.imports.active(identifier):
-                raise AppError("document_busy", "此文档正在后台提取，请等待完成后删除。", 409)
+        with self.operation_lock, self.imports.lock:
+            sources, warning = self.imports.idle_sources(identifier)
             result = self.store.delete_locked(identifier)
+            if warning and not result.get("warning"):
+                result["warning"] = warning
             try:
-                self.imports.discard(identifier)
+                self.imports.discard(identifier, sources=sources)
             except Exception as exc:
                 result["warning"] = self.diagnostics.record("document_cleanup_failed", "文档记录已删除，部分提取缓存未能清理。", exc, document_id=identifier)
             return result

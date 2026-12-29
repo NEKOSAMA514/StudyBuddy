@@ -73,6 +73,73 @@ def start(client, doc):
     return result.json()["task_id"]
 
 
+def test_shutdown_keeps_queued_document_for_next_lifespan(tmp_path, document_models, monkeypatch):
+    from threading import Event
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    settings = Settings(data_dir=tmp_path / "data", model_dir=tmp_path / "models",
+                        log_dir=tmp_path / "log", static_dir=tmp_path / "absent")
+    app = create_app(settings)
+    first_send, release_send, recovered = Event(), Event(), Event()
+    ids, while_closing, released = [], [], []
+
+    def rows():
+        with app.state.sessions() as session:
+            return [(t.status, t.attempts, t.request_count) for t in
+                    (session.get(DocumentTask, identifier) for identifier in ids)]
+
+    def hold_first_send(request, payload):
+        if not first_send.is_set():
+            first_send.set()
+            released.append(release_send.wait(10))
+    document_models.hook = hold_first_send
+
+    # 在真正的导入池收尾处放行传输，让 Worker 有机会退出（旧实现则会领取第二项）。
+    imports_pool = app.state.document_imports.executor
+    shutdown_pool = imports_pool.shutdown
+    def wait_for_imports(*args, **kwargs):
+        try:
+            release_send.set()
+            app.state.worker.thread.join(5)
+            while_closing.extend(rows())
+        finally:
+            shutdown_pool(*args, **kwargs)
+    monkeypatch.setattr(imports_pool, "shutdown", wait_for_imports)
+
+    try:
+        with TestClient(app) as client:
+            first = upload(client, raw="第一份材料：循环条件。".encode())
+            second = upload(client, raw="第二份材料：循环更新。".encode())
+            ids.append(start(client, first))
+            assert first_send.wait(5)
+            ids.append(start(client, second))
+            assert rows() == [("running", 1, 1), ("queued", 1, 0)]
+    finally:
+        release_send.set()
+    expected = [("interrupted", 1, 1), ("queued", 1, 0)]
+    assert released == [True]
+    assert while_closing == rows() == expected
+    assert len(document_models) == 1
+
+    restarted = create_app(settings)
+    run = restarted.state.document_pipeline.run
+    attempts = []
+    def observe_run(identifier, **kwargs):
+        attempts.append((identifier, kwargs["attempt"]))
+        try:
+            return run(identifier, **kwargs)
+        finally:
+            recovered.set()
+    monkeypatch.setattr(restarted.state.document_pipeline, "run", observe_run)
+    with TestClient(restarted) as client:
+        assert recovered.wait(8)
+        notes = client.get(f"/api/v1/document-analyses/{ids[1]}").json()
+        assert notes["complete"]
+    assert attempts == [(ids[1], 1)]
+    assert rows() == [expected[0], ("succeeded", 1, len(document_models) - 1)]
+
+
 def test_regenerate_reuses_extraction_and_keeps_other_material_notes(client, app, document_models, monkeypatch):
     monkeypatch.setattr("app.documents.extraction.runtime_ready", lambda _: True)
     monkeypatch.setattr("app.documents.extraction.model_ready", lambda *_: True)

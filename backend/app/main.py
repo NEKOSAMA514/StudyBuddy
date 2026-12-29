@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from inspect import isawaitable
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from .db import database, Task, DocumentTask
@@ -20,7 +21,7 @@ from .video_download.bilibili_session import BilibiliSessions, bilibili_router
 from .documents.service import DocumentService
 from .documents.store import DocumentStore
 from .settings.current import CurrentSettings
-from .diagnostics import Diagnostics
+from .diagnostics import Diagnostics, error_log_location
 from .documents.api import document_router
 from .documents.pipeline import DocumentPipeline
 from .documents.model import DocumentModelClient
@@ -65,23 +66,45 @@ def create_app(settings=None, pipeline_factory=Pipeline, start_worker=True, docu
     playback = PlaybackCopies(diagnostics)
     mind_maps = MindMaps(current.read, sessions, diagnostics, mind_map_model_factory)
 
-    # 启动时恢复后台导入，退出时先等待任务清理，再释放下载和诊断资源。
     @asynccontextmanager
     async def lifespan(app):
-        if start_worker:
-            worker.start()
-        imports.recover()
+        failure = None
         try:
-            yield
-        finally:
-            await mind_maps.close()
-            imports.close()
             if start_worker:
-                worker.stop()
-            downloads.close()
-            playback.close()
-            video_downloads.close()
-            diagnostics.close()
+                worker.start()
+            imports.recover()
+            yield
+        except BaseException as exc:
+            failure = exc  # 启动、运行或取消的原始异常，完成收尾后原样抛出。
+
+        # 先停止新领取，再等导图、导入和 Worker；它们用到的资源最后关闭。
+        for step, close in (
+            ("worker.request_stop", worker.request_stop if start_worker else None),
+            ("mind_maps.close", mind_maps.close),
+            ("imports.close", imports.close),
+            ("worker.stop", worker.stop if start_worker else None),
+            ("model_downloads.close", downloads.close),
+            ("playback.close", playback.close),
+            ("video_downloads.close", video_downloads.close),
+            ("diagnostics.close", diagnostics.close),
+        ):
+            if close is None:
+                continue
+            try:
+                result = close()
+                if isawaitable(result):
+                    await result
+            except BaseException as exc:
+                if failure is None:
+                    failure = exc
+                try:
+                    report = diagnostics.record("application_cleanup_failed", "应用资源清理失败。", exc, resource=step)
+                    detail = error_log_location(report)
+                except BaseException as log_error:
+                    detail = f"诊断记录失败（{type(log_error).__name__}）。"
+                failure.add_note(f"{step} 清理失败（{type(exc).__name__}）。{detail}")
+        if failure is not None:
+            raise failure
 
     app = FastAPI(title="StudyBuddy · 本地视频分析", version="1.0.0", lifespan=lifespan)
     app.state.current_settings = current

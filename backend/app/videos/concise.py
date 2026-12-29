@@ -1,7 +1,7 @@
 """直接生成简洁视频笔记，按来源字符而非相邻时间检查覆盖。"""
 import json
 from ..analysis.budgets import note_output_tokens
-from ..analysis.checkpoints import checkpoint_path
+from ..analysis.checkpoints import ConciseStage, checkpoint_path
 from ..util.json_io import atomic_json
 from ..analysis.activity import emit
 from ..analysis.concise_material import plan_segments, validate_coverage, validate_contexts
@@ -124,7 +124,7 @@ class ConciseVideoGeneration:
 
     async def run(self):
         self.check()
-        path = self.path("concise-manifest", "manifest")
+        path = self.path(ConciseStage.MANIFEST, "manifest")
         if path.exists():
             manifest = json.loads(path.read_text("utf-8"))
             if manifest["key"] != self.key:
@@ -135,7 +135,7 @@ class ConciseVideoGeneration:
             atomic_json(path, {"key": self.key, "segments": segments})
         validate_coverage(self.sources, segments, True)
         validate_contexts(self.sources, segments)
-        type_path, content_type = self.path("concise-type", "type"), None
+        type_path, content_type = self.path(ConciseStage.TYPE, "type"), None
         if type_path.exists():
             from ..analysis.content_types import complete_content_type
             content_type = complete_content_type(json.loads(type_path.read_text("utf-8")))
@@ -157,7 +157,7 @@ class ConciseVideoGeneration:
                 render_timestamps(value["markdown"], time_sources)
                 return value
             # 第一条记录始终使用不含类型的键，恢复材料类型后也保持一致。
-            cache = self.path("concise-body", [number, segment, content_type if number > 1 else None])
+            cache = self.path(ConciseStage.BODY, [number, segment, content_type if number > 1 else None])
             if cache.exists():
                 value = validate(json.loads(cache.read_text("utf-8")))
                 emit(self.model, "cached", operation="concise")
@@ -205,7 +205,7 @@ class ConciseVideoGeneration:
                            "sections": [entry for entry, _, _, _ in catalog.values()]}
                 if self.model.input_characters("concise_arrange", payload) <= self.limit:
                     break
-            path = self.path("concise-arrange", payload)
+            path = self.path(ConciseStage.ARRANGE, payload)
             def validate(raw):
                 return assemble(raw, catalog)[0]
             if path.exists():

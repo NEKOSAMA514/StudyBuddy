@@ -36,6 +36,9 @@ def model_upstream_error(default_code, raw, status, redact):
 
 # 携带稳定业务错误码、用户提示和 HTTP 状态，由统一请求边界转换为响应。
 class AppError(Exception):
+    # 持久故障可附已生成的诊断引用；同一故障的轮询不用反复写日志。
+    reference = None
+
     def __init__(self, code: str, message: str, status: int = 400, *,
                  stage=None, reason=None, upstream_status=None, provider_code=None):
         self.details = {key: value for key, value in {

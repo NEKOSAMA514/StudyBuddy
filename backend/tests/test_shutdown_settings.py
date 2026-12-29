@@ -66,6 +66,7 @@ def test_worker_stop_notifies_active_task_and_waits_outside_dispatch_lock(client
     video = upload(client, video_file)
     identifier = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
     started, cancelled, release, stopped = (threading.Event() for _ in range(4))
+    notifications = []
     class Handler:
         diagnostics = app.state.diagnostics
         recovery_message = "interrupted"
@@ -80,6 +81,9 @@ def test_worker_stop_notifies_active_task_and_waits_outside_dispatch_lock(client
             # The worker must not retain its dispatch lock across this callback.
             assert worker._dispatch_lock.acquire(blocking=False)
             worker._dispatch_lock.release()
+            assert worker.lock.acquire(blocking=False)
+            worker.lock.release()
+            notifications.append(task_id)
             cancelled.set()
     worker = Worker(app.state.sessions, app.state.diagnostics, {"video": (Task, Handler())})
     worker.start()
@@ -93,6 +97,8 @@ def test_worker_stop_notifies_active_task_and_waits_outside_dispatch_lock(client
     closer.start()
     try:
         assert cancelled.wait(1)
+        worker.request_stop()
+        assert notifications == [identifier]
         assert not stopped.is_set()
     finally:
         release.set()

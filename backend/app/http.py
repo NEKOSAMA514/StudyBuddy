@@ -13,8 +13,10 @@ def configure_http(app, get_settings, diagnostics):
         path = request.url.path
         if isinstance(exc, RequestValidationError):
             path = getattr(request.scope.get("route"), "path", "")
-        reference = diagnostics.record(code, message, exc, request_id=getattr(request.state, "request_id", ""),
-                                       method=request.method, path=path, **details)
+        reference = exc.reference if isinstance(exc, AppError) else None
+        if reference is None:
+            reference = diagnostics.record(code, message, exc, request_id=getattr(request.state, "request_id", ""),
+                                           method=request.method, path=path, **details)
         return JSONResponse({"error": reference}, status_code=status,
                             headers={"X-Request-ID": getattr(request.state, "request_id", ""),
                                      "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})

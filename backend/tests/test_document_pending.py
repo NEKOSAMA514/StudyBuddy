@@ -95,8 +95,9 @@ def test_local_pdf_source_format_depends_on_entry(client, app, deferred, fmt, ex
     assert snapshot(material)["character_count"] == count
 
 
-def test_pending_survives_reopen_and_failure_keeps_original(client, app, monkeypatch):
+def test_pending_survives_reopen_and_failure_keeps_original(client, app):
     from app.config import Settings
+    from app.db import Document
     from app.main import create_app
     from fastapi.testclient import TestClient
     pending = import_file(client, 'pdf', b'invalid retained until processing')
@@ -107,8 +108,25 @@ def test_pending_survives_reopen_and_failure_keeps_original(client, app, monkeyp
         assert other.get('/api/v1/documents').json()[0]['id'] == pending['id']
         state = finish(other, reopened, pending['id'])
         assert state['status'] == 'failed'
-        assert other.get(f"/api/v1/documents/{pending['id']}/original").content == b'invalid retained until processing'
+        path = f"/api/v1/documents/{pending['id']}"
+        assert other.get(path + '/original').content == b'invalid retained until processing'
         assert other.get('/api/v1/documents').json()[0]['extracted'] is False
+
+        imports = reopened.state.document_imports
+        state_path = imports.folder(pending['id']) / 'state.json'
+        failed = imports.state(pending['id'])
+        failed['parser_runs']['local'] = 'different-run'
+        imports.write(pending['id'], failed)
+        damaged = state_path.read_bytes()
+        # 无法重试的记录不影响用户主动删除自己的资料库副本。
+        retry = other.post(path + '/extract', json={'parser': 'local'})
+        assert retry.status_code == 409 and retry.json()['error']['reason'] == 'corrupt_import_state'
+        assert state_path.read_bytes() == damaged
+        assert other.get(path + '/original').content == b'invalid retained until processing'
+        assert other.delete(path).json() == {"deleted": True, "warning": None}
+        assert not state_path.exists() and other.get(path + '/original').status_code == 404
+        with reopened.state.sessions() as session:
+            assert session.get(Document, pending['id']) is None
 
 
 def test_extract_only_without_model_key_keeps_selected_local_mode_on_retry(client, app, monkeypatch):
@@ -376,3 +394,75 @@ def test_missing_office_manifest_is_a_confirmed_format_failure(client, app, exte
     error = status["error"]
     assert (error["code"], error["reason"]) == ("invalid_document", "invalid_format")
     assert "文档无法解析" in error["message"] and error["stage"] == "document_extract"
+
+
+@pytest.mark.parametrize("broken", [b'{"status":', b'{"status":"running","parser":"mineru_agent","task_id":null}'])
+def test_bad_import_blocks_retry_but_not_recovery_or_manual_delete(client, app, monkeypatch, broken):
+    from fastapi.testclient import TestClient
+    from app.db import DocumentTask
+    from app.main import create_app
+
+    normal = import_file(client)
+    bad = import_file(client, "pdf", b"isolated original")
+    imports = app.state.document_imports
+    with monkeypatch.context() as patch:
+        # 持久化用户确认的、只提取的入队回执；实际执行交给下一次应用启动。
+        patch.setattr(imports.executor, "submit", lambda *_: None)
+        accepted = client.post(f"/api/v1/documents/{normal['id']}/extract", json={"parser": "local", "generate_notes": False})
+        assert accepted.status_code == 202 and accepted.json()["task_id"] is None
+    folder = imports.folder(bad["id"])
+    folder.mkdir()
+    state_path = folder / "state.json"
+    state_path.write_bytes(broken)
+    reopened = create_app(imports.get_settings(), start_worker=False)
+    recovered = reopened.state.document_imports
+    calls, run = [], recovered.run
+    def collect(source):
+        calls.append(source)
+        return run(source)
+    monkeypatch.setattr(recovered, "run", collect)
+    with TestClient(reopened) as other:
+        recovered.executor.submit(lambda: None).result(timeout=10)
+        assert calls == [normal["id"]]
+        receipt = other.get(f"/api/v1/documents/{normal['id']}/extraction").json()
+        formal = receipt["document_id"]
+        assert receipt["status"] == "done" and receipt["task_id"] is None
+        assert other.get(f"/api/v1/documents/{formal}/content").status_code == 200
+        rows = {doc["id"]: doc["extraction"] for doc in other.get("/api/v1/documents").json()}
+        assert rows == {formal: receipt, bad["id"]: None}
+        path = f"/api/v1/documents/{bad['id']}"
+        blocked = (other.get(path + "/extraction"), other.get(path + "/extraction"),
+                   other.post(path + "/extract", json={"parser": "mineru_agent"}))
+        assert all(r.status_code == 409 and r.json()["error"]["reason"] == "corrupt_import_state" for r in blocked)
+        assert len({r.json()["error"]["error_id"] for r in blocked}) == 1
+        assert len(list(reopened.state.diagnostics.directory.glob("*.log"))) == 1
+        assert other.delete(f"/api/v1/documents/{formal}").json() == {"deleted": True, "warning": None}
+        assert other.get(path + "/original").content == b"isolated original" and state_path.read_bytes() == broken
+        assert other.delete(path).json() == {"deleted": True, "warning": None}
+        assert not folder.exists()
+        with reopened.state.sessions() as session:
+            assert session.query(DocumentTask).count() == 0
+
+
+def test_unreadable_import_directory_fails_request_and_cleans_failed_startup(client, app, monkeypatch):
+    import os
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    restarted = create_app(app.state.document_imports.get_settings())
+    imports = restarted.state.document_imports
+    failure = PermissionError("isolated import directory denied")
+    def deny_root(original):
+        def read(path, *args, **kwargs):
+            if path == imports.root or path == str(imports.root):
+                raise failure
+            return original(path, *args, **kwargs)
+        return read
+    for name in ("listdir", "scandir"):
+        monkeypatch.setattr(os, name, deny_root(getattr(os, name)))
+    assert client.get("/api/v1/documents").status_code == 500
+    with pytest.raises(PermissionError) as error, TestClient(restarted):
+        pytest.fail("directory failure must not appear as a healthy empty library")
+    assert error.value is failure
+    assert not restarted.state.worker.thread.is_alive() and imports.stopping.is_set()
+    assert restarted.state.downloads.closed and restarted.state.playback.closed

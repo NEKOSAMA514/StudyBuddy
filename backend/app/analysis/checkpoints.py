@@ -1,9 +1,21 @@
 """笔记检查点与淘汰版本的文件清理。"""
 import re
+from enum import StrEnum
 from sqlalchemy import or_, select
 
 CHECKPOINT_CLEANUP = "checkpoint_cleanup_pending"
 MIND_MAP_CLEANUP = "mind_map_cleanup_pending"
+
+
+# 写入与清理共用完整阶段名；其他带连字符的名称不属于已知检查点。
+class ConciseStage(StrEnum):
+    MANIFEST = "concise-manifest"
+    TYPE = "concise-type"
+    BODY = "concise-body"
+    ARRANGE = "concise-arrange"
+
+
+_CONCISE_OPERATIONS = "|".join(re.escape(stage) for stage in ConciseStage)
 
 
 def mind_map_path(folder, task_id):
@@ -33,7 +45,7 @@ def checkpoint_path(folder, task_id, version, operation, key):
 
 def clear_checkpoints(folder, task_id):
     pattern = re.compile(
-        rf"^(blocks-v\d+-[a-z_]+-[0-9a-f]{{16}}-{re.escape(task_id)}-)"
+        rf"^(blocks-v\d+-(?:[a-z_]+|{_CONCISE_OPERATIONS})-[0-9a-f]{{16}}-{re.escape(task_id)}-)"
         r"(recent|success)(\.(?:split\.)?(?:json|tmp))$")
     if not folder.exists():
         return

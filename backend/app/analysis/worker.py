@@ -214,17 +214,23 @@ class Worker:
                     self.active = None
                 self.pending.task_done()
 
-    # 阻止新任务启动，取消当前模型请求并等待工作线程完成收尾。
-    def stop(self):
+    def request_stop(self):
+        """停止接收和领取新任务；在调度锁外通知活动任务，不等待线程。"""
         with self._dispatch_lock:
+            if self.stopping.is_set():
+                return
             self.stopping.set()
             active = self.active
+        if active:
+            self.cancel(*active[:2])
+
+    def stop(self):
+        """单独调用也会发出停止通知，并等到正在执行的操作安全收尾。"""
         try:
-            if active:
-                self.cancel(*active[:2])
+            self.request_stop()
         finally:
             if self.thread.ident is not None:
                 while self.thread.is_alive():
                     self.thread.join(timeout=5)
                     if self.thread.is_alive():
-                        logger.info("worker_shutdown_waiting task=%s; waiting for operation cleanup", active)
+                        logger.info("worker_shutdown_waiting task=%s; waiting for operation cleanup", self.active)

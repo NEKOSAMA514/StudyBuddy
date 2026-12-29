@@ -1,7 +1,7 @@
 """基于固定来源范围生成简洁文档笔记，并保留可恢复的分段记录。"""
 import json
 import time
-from ..analysis.checkpoints import checkpoint_path
+from ..analysis.checkpoints import ConciseStage, checkpoint_path
 from ..util.json_io import atomic_json
 from ..analysis.activity import emit
 from ..analysis.concise_material import plan_segments, trailing_context, validate_coverage, validate_contexts
@@ -67,7 +67,7 @@ class ConciseDocumentGeneration:
     async def run(self):
         self.check()
         verify_snapshot(self.material, self.config["source"])
-        path = self.path("concise-manifest", "manifest")
+        path = self.path(ConciseStage.MANIFEST, "manifest")
         if path.exists():
             manifest = json.loads(path.read_text("utf-8"))
             if manifest["source"] != self.config["source"] or manifest["key"] != self.config["generation_key"]:
@@ -78,7 +78,7 @@ class ConciseDocumentGeneration:
             atomic_json(path, {"source": self.config["source"], "key": self.config["generation_key"], "segments": segments})
         validate_coverage(sources_for(self.material), segments, True)
         validate_contexts(sources_for(self.material), segments)
-        type_path = self.path("concise-type", "type")
+        type_path = self.path(ConciseStage.TYPE, "type")
         content_type = complete_content_type(json.loads(type_path.read_text("utf-8"))) if type_path.exists() else None
         chapters, tick = [], time.monotonic()
         try:
@@ -96,7 +96,7 @@ class ConciseDocumentGeneration:
                     validate_markdown(value["markdown"])
                     render_sources(value["markdown"], labels)
                     return value
-                cache = self.path("concise-body", [number, segment, content_type if number > 1 else None])
+                cache = self.path(ConciseStage.BODY, [number, segment, content_type if number > 1 else None])
                 if cache.exists():
                     value = validate(json.loads(cache.read_text("utf-8")))
                     emit(self.model, "cached", operation="concise")
