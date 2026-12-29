@@ -1,5 +1,6 @@
 """Explicit dependency contracts, persistence acknowledgements and shared cleanup."""
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,79 @@ def test_chapter_save_acknowledgement_controls_repair_and_completion(app, monkey
             assert [c['chapter_id'] for c in result['chapters']] == ['C1','C2']
             assert saved == ['C1','C2'] and len(calls) == 2
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("kind", ["video", "document"])
+@pytest.mark.parametrize("when", ["submit", "confirm"])
+def test_local_chapter_save_error_is_not_a_model_repair(app, monkeypatch, kind, when):
+    model = (ModelClient if kind == "video" else DocumentModelClient)(app.state.current_settings.read())
+    failure = ValueError("local chapter save failed")
+    sent, submitted = [], []
+
+    async def request(_, messages):
+        ids = [c["chapter_id"] for c in json.loads(messages[1]["content"])["chapters"]]
+        sent.append(ids)
+        if not ids:
+            return ""  # 原异常探针为空批返回空正文。
+        return model_content({"chapters": [{"chapter_id": i, "summary": "摘要", "markdown": "正文", "issues": []}
+                                           for i in ids]})
+
+    def accept(draft):
+        submitted.append(draft["chapter_id"])
+        if when == "submit":
+            raise failure
+        if kind == "video":
+            saved = asyncio.get_running_loop().create_future()
+            saved.set_exception(failure)
+            return saved
+
+        async def save():
+            raise failure
+        return save()
+
+    monkeypatch.setattr(model, "stage_request", request)
+    with pytest.raises(ValueError) as caught:
+        asyncio.run(model.generate("chapters", {"chapters": [{"chapter_id": "C1"}]},
+                                   ChapterCallbacks(lambda v: v, lambda c: c, accept)))
+    assert caught.value is failure
+    assert sent == [["C1"]] and submitted == ["C1"]
+
+
+def test_rejected_batch_repairs_real_chapters_before_saving(app, monkeypatch):
+    model = DocumentModelClient(app.state.current_settings.read())
+    sent, saved = [], []
+
+    async def request(_, messages):
+        ids = [c["chapter_id"] for c in json.loads(messages[1]["content"])["chapters"]]
+        sent.append(ids)
+        markdown = "初稿" if len(sent) == 1 else "修正正文"
+        return model_content({"chapters": [{"chapter_id": i, "summary": "摘要", "markdown": markdown, "issues": []}
+                                           for i in ids]})
+
+    def validate(batch):
+        if batch["chapters"][0]["markdown"] == "初稿":
+            raise ValueError("invalid model answer for this batch")
+        return batch
+
+    async def accept(draft):
+        saved.append(draft["markdown"])
+
+    monkeypatch.setattr(model, "stage_request", request)
+    callbacks = ChapterCallbacks(validate, lambda c: c, accept)
+    result = asyncio.run(model.generate("chapters", {"chapters": [{"chapter_id": "C1"}]}, callbacks))
+    assert sent == [["C1"], ["C1"]]
+    assert saved == ["修正正文"] and result["chapters"][0]["markdown"] == "修正正文"
+
+
+def test_empty_chapter_input_sends_nothing(app, monkeypatch):
+    model = DocumentModelClient(app.state.current_settings.read())
+
+    async def unexpected(*args):
+        pytest.fail("an empty chapter request was sent")
+
+    monkeypatch.setattr(model, "stage_request", unexpected)
+    with pytest.raises(ValueError):
+        asyncio.run(model.generate("chapters", {"chapters": []}, ChapterCallbacks(lambda v: v, lambda c: c, unexpected)))
 
 
 @pytest.mark.parametrize('kind', ['video', 'document'])
