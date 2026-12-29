@@ -4,19 +4,13 @@ from ..errors import AppError
 from ..analysis.markdown import normalize_math, markdown_text
 from .schemas import public_task
 from .task_rules import get_task
-from ..note_marks import clear_marks
+from ..note_retention import retire_old_notes
 from ..note_versions import note_versions
 from .formatting import plain_sources
 
 
-# 在成功提交事务内只保留最近两份完整笔记，同步移除被淘汰版本的重点。
 def retain_two(session, identifier):
-    retired = note_versions(session, "document", identifier, retired=True)
-    for task in retired:
-        clear_marks(session, "document", [task.id])
-        task.result = None
-        task.config = {k: v for k, v in task.config.items() if k != "outline_preview"}
-    return retired
+    return retire_old_notes(session, "document", identifier)
 
 
 # 读取和导出当前或指定任务的文档笔记，不触发重新生成。

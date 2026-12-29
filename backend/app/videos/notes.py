@@ -3,8 +3,7 @@ import re
 from ..util.time import timestamp
 from ..analysis.markdown import markdown_text, normalize_heading_levels
 from .timestamps import plain_timestamps
-from ..note_marks import clear_marks
-from ..note_versions import note_versions
+from ..note_retention import retire_old_notes
 
 
 def partial_notice(result):
@@ -103,11 +102,5 @@ def concise_markdown(filename, duration, result):
     return "\n".join(lines).rstrip() + "\n"
 
 
-# 成功事务内保留两份完整笔记，旧版本正文和关联重点同步淘汰。
 def retain_two_notes(session, video_id):
-    retired = note_versions(session, "video", video_id, retired=True)
-    for task in retired:
-        clear_marks(session, "video", [task.id])
-        task.result = None
-        task.config = {key: value for key, value in task.config.items() if key != "outline_preview"}
-    return retired
+    return retire_old_notes(session, "video", video_id)
