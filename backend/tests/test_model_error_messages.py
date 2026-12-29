@@ -352,10 +352,15 @@ def test_model_list_uses_shared_extraction(client, app, monkeypatch, raw, expect
     response = client.get("/api/v1/settings/model/options")
     assert response.status_code == 400
     error = response.json()["error"]
-    assert error["code"] == "model_list_failed" and error["message"] == expected
+    assert error["code"] == "model_list_failed"
+    message = error["message"]
+    if expected is None:
+        assert message.strip()
+    else:
+        assert message == expected
     assert len(requests) == 1
     text = (app.state.pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
-    assert f"简要说明：{expected}" in text
+    assert f"简要说明：{message}" in text.splitlines()
     if status == 403:
         assert "HTTPStatusError" in text
     else:
