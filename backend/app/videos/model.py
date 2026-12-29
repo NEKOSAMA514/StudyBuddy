@@ -22,6 +22,16 @@ class ModelClient(BaseModelClient):
     def input_limit(self, operation, payload):
         return video_request_limit(self.settings, operation, payload)
 
+    @staticmethod
+    def _arrangement_characters(messages):
+        # 全局整理按每条消息的完整内容计量，包括编号、JSON 包装及追加的修正消息。
+        return sum(len(message["content"]) for message in messages)
+
+    def input_characters(self, operation, payload):
+        if operation == "concise_arrange":
+            return self._arrangement_characters(self.messages(operation, payload))
+        return super().input_characters(operation, payload)
+
     def messages(self, operation, payload):
         instruction = VIDEO_INSTRUCTIONS[operation]
         if operation in {"chapters", "overview"} and payload.get("content_type") in VIDEO_STYLES:
@@ -92,8 +102,7 @@ class ModelClient(BaseModelClient):
 
     async def stage_request(self, operation, messages):
         if operation == "concise_arrange":
-            # 包含编号、JSON 包装及修正消息；不裁掉尾部小节。
-            if sum(len(m["content"]) for m in messages) > self.settings.llm_input_text_limit:
+            if self._arrangement_characters(messages) > self.settings.llm_input_text_limit:
                 from ..errors import AppError
                 raise AppError("model_input_budget", "全局整理请求超过输入预算。")
             return await super().stage_request("overview", messages)
