@@ -33,7 +33,7 @@ export function FileShelf({ files, busy, loading, error, onOpen, onAction }: {
   loading: boolean;
   error: ReactNode;
   onOpen: (id: string) => void;
-  onAction: (id: string, action: FileAction) => void;
+  onAction: (file: LibraryFile, action: FileAction) => void;
 }) {
   const [view, setView] = useState(views[0]);
   const shown = files.filter(view.match);
@@ -52,7 +52,7 @@ export function FileShelf({ files, busy, loading, error, onOpen, onAction }: {
       <tbody>{shown.map(file => {
         const open = () => onOpen(file.id);
         const hasNotes = file.latest_task?.notes_state === "ready" || file.latest_task?.status === "succeeded";
-        return <tr key={file.id}>
+        return <tr key={`${file.kind ?? "video"}:${file.id}`}>
           <td>
             <div className="shelf-entry">
               <FileCover file={file} />
@@ -68,7 +68,7 @@ export function FileShelf({ files, busy, loading, error, onOpen, onAction }: {
           <td><button type="button" className="shelf-action" disabled={busy} onClick={open}>
             {hasNotes ? "打开笔记" : inProgress(file) ? "查看进度" : "查看详情"}
           </button></td>
-          <td><FileMenu file={file} disabled={busy} onAction={action => onAction(file.id, action)} /></td>
+          <td><FileMenu file={file} disabled={busy} onAction={action => onAction(file, action)} /></td>
         </tr>;
       })}</tbody>
     </table>

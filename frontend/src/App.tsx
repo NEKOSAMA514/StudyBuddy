@@ -68,7 +68,7 @@ export function App() {
   const { route, settingsOpen, closeSettings } = navigation;
   const title = route.mode === "home" ? "工作台" : route.mode === "notes"
     ? route.view === "marks" ? "我的重点" : "搜索结果" : route.fileId ? "处理详情" : "资料库";
-  const { onError, notification } = useNotifications();
+  const { onError, clearPageError, notification } = useNotifications();
   const [health, setHealth] = useState<Health | null>(null);
   const [settingsNotice, setSettingsNotice] = useState("");
   // 这里只组合全局禁用范围；具体操作与防重复提交仍归各功能模块。
@@ -143,8 +143,8 @@ export function App() {
   const uploaded = files.library.find(file => file.id === uploadId);
   const selectedFile = files.library.find((item) => item.id === activeFileId);
   useEffect(() => {
-    onError("");
-  }, [activeFileId, onError]);
+    clearPageError();
+  }, [activeFileId, clearPageError]);
   useEffect(() => {
     const controller = new AbortController();
     api<Health>("/health", { errorPolicy: "caller", signal: controller.signal })
@@ -167,6 +167,7 @@ export function App() {
       );
     }
   }
+  const retryFileList = () => { void files.refresh("silent").catch(() => {}); };
   return (
     <div
       className={`shell ${sidebarOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}
@@ -227,6 +228,8 @@ export function App() {
             {settingsNotice}
           </p>
         )}
+        {selectedFile && files.loadError && <p role="alert" className="notice">文件列表读取失败，请重新读取。
+          <button className="secondary" disabled={files.loading} onClick={retryFileList}>重新读取</button></p>}
         {route.mode === "notes" ? (
           <NoteSearch key={searchAttempt} files={files.library} query={route.query || ""} page={route.page || 1} view={route.view || "search"} />
         ) : !route.fileId ? (
@@ -237,7 +240,7 @@ export function App() {
             busy={busy || !health}
             loading={files.loading}
             loadError={files.loadError}
-            retryRead={() => void files.refresh().catch(onError)}
+            retryRead={retryFileList}
             uploadPercent={files.uploadPercent}
             maxUploadBytes={health?.max_upload_bytes || 5 * 1024 ** 3}
             maxDurationSeconds={health?.max_duration_seconds || 5 * 60 * 60}
@@ -249,14 +252,11 @@ export function App() {
             onGenerateUpload={download.openUpload}
             onGenerateNotes={download.openDownload}
             onOpen={(id, view) => navigate("summary", id, view)}
-            onAction={(id, action) => {
-              const item = files.library.find((file) => file.id === id);
-              if (item) void files.act(item, action);
-            }}
+            onAction={(file, action) => void files.act(file, action)}
           />
         ) : !selectedFile ? (
           <section className="notice">
-              {files.loadError ? <><p role="alert">文件列表读取失败，请重新读取。</p><button className="secondary" disabled={files.loading} onClick={() => void files.refresh().catch(onError)}>重新读取</button></> :
+              {files.loadError ? <><p role="alert">文件列表读取失败，请重新读取。</p><button className="secondary" disabled={files.loading} onClick={retryFileList}>重新读取</button></> :
               <p>{files.resolvingImport ? files.extractionReconnecting ? "正在重新连接，恢复文档提取记录…" : "正在恢复文档提取记录…" : files.loaded ? "文件不存在或已被删除。" : "正在读取文件…"}</p>}
             {route.target && <a href={noteCenterLink(route.target.returnTo)}>← 返回笔记中心</a>}
             <button className="text-button" onClick={() => navigate("summary")}>

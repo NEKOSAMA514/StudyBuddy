@@ -395,3 +395,116 @@ for (const backgroundKind of ["video", "document"] as const) {
     }
   });
 }
+
+test("资料删除回执先关框退出详情，旧列表与读取失败不覆盖清理警告", async ({ page }) => {
+  const state = await workspace(page, "document");
+  await page.setViewportSize({ width: 1280, height: 871 });
+  const item = { id: "file", kind: "document", filename: "回执样本.txt", format: "txt", extracted: false,
+    created_at: "2026-10-27", size_bytes: 4, unit_count: 0, character_count: 0, latest_task: null };
+  const other = { ...item, id: "other", filename: "后台资料.txt", latest_task: { ...state.task, document_id: "other", status: "running" } };
+  let deleted = false, reads = 0, writes = 0, fail = true, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/documents", async route => {
+    const snapshot = deleted ? [other] : [item, other];
+    if (++reads === 2) await held;
+    else if (deleted && fail) return route.fulfill({ status: 503, json: { error: { error_id: "list", message: "读失败" } } });
+    await route.fulfill({ json: snapshot });
+  });
+  await page.route("**/api/v1/documents/file", route => {
+    expect(route.request().method()).toBe("DELETE"); writes++; deleted = true;
+    return route.fulfill({ json: { deleted: true, warning: { error_id: "cleanup-111", message: "文档记录已删除，部分本地文件未能清理。" } } });
+  });
+  await page.goto("/#summary/file");
+  await expect(page.getByRole("heading", { name: item.filename, exact: true })).toBeVisible();
+  await expect.poll(() => reads).toBe(2);
+  await page.locator(".sidebar").getByRole("button", { name: "管理文件：" + item.filename }).click();
+  await page.getByRole("button", { name: "删除", exact: true }).click();
+  await page.getByRole("button", { name: "确认删除", exact: true }).click();
+  try {
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page).toHaveURL(/#summary$/);
+    await expect(page.locator(".file-list .file-name")).toHaveText([other.filename]);
+    await expect(page.locator(".file-list .file-name")).toBeEnabled();
+    await expect(page.getByRole("alert").filter({ hasText: "cleanup-111" })).toBeVisible();
+  } finally { release(); }
+  const retry = page.getByRole("button", { name: "重新读取", exact: true });
+  await expect(retry).toBeEnabled();
+  await expect(page.locator(".file-list .file-name")).toHaveText([other.filename]);
+  await expect(page.getByRole("alert").filter({ hasText: "cleanup-111" })).toBeVisible();
+  const methods: string[] = [];
+  page.on("request", request => { if (request.url().includes("/api/v1/")) methods.push(request.method()); });
+  fail = false; await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator(".file-list .file-name")).toHaveText([other.filename]);
+  expect(writes).toBe(1); expect(methods.length).toBeGreaterThan(0); expect(new Set(methods)).toEqual(new Set(["GET"]));
+});
+
+test("文档上传与改名置顶按写回执更新，列表读取失败不撤销", async ({ page }) => {
+  await workspace(page, "document");
+  let doc = { id: "receipt", kind: "document", filename: "资料回执.txt", format: "txt", extracted: false, pinned: false,
+    created_at: "2026-10-27", size_bytes: 4, unit_count: 0, character_count: 0, latest_task: null };
+  let uploaded = false;
+  const writes: string[] = [];
+  await page.route("**/api/v1/health", route => route.fulfill({ json: {
+    model_configured: false, supported_document_extensions: ["txt"], supported_video_extensions: [], max_upload_bytes: 100000 } }));
+  await page.route("**/api/v1/documents", route => {
+    if (route.request().method() === "POST") {
+      writes.push("POST"); const reused = uploaded; uploaded = true;
+      return route.fulfill({ status: 201, json: { ...doc, reused } });
+    }
+    return uploaded ? route.fulfill({ status: 503, json: { error: { message: "列表暂不可用", error_id: "list" } } })
+      : route.fulfill({ json: [] });
+  });
+  await page.route("**/api/v1/documents/receipt", route => {
+    expect(route.request().method()).toBe("PATCH");
+    writes.push("PATCH"); doc = { ...doc, ...route.request().postDataJSON() };
+    return route.fulfill({ json: doc });
+  });
+  await page.goto("/#home");
+  for (let n = 0; n < 2; n++) {
+    await page.getByLabel("选择本地文件").setInputFiles({ name: doc.filename, mimeType: "text/plain", buffer: Buffer.from("test") });
+    await expect(page.locator(".document-heading")).toContainText("原文件已保存，待开始处理");
+    await expect(page.getByRole("button", { name: "重新读取", exact: true })).toBeEnabled();
+    await page.locator(".detail-back").click();
+  }
+  await page.evaluate(() => { location.hash = "#summary"; });
+  const list = page.locator(".file-list");
+  await expect(list.locator(".file-name")).toHaveText([doc.filename]);
+  await list.getByRole("button", { name: "管理文件：" + doc.filename }).click();
+  await page.getByRole("button", { name: "重命名", exact: true }).click();
+  await page.getByLabel("文件名称").fill("新名称");
+  await page.getByRole("button", { name: "保存名称", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(list.locator(".file-name")).toHaveText(["新名称"]);
+  await list.getByRole("button", { name: "管理文件：新名称" }).click();
+  await page.getByRole("button", { name: "置顶", exact: true }).click();
+  await expect(list.locator(".file-pin")).toHaveText("置顶");
+  await expect(list.locator(".status-pill")).toHaveText("待处理");
+  expect(writes).toEqual(["POST", "POST", "PATCH", "PATCH"]);
+});
+
+test("改名被拒时保留输入，丢回执时先查资料且不重发", async ({ page }) => {
+  await workspace(page, "document");
+  const doc = { kind: "document", id: "file", filename: "原名", format: "txt", extracted: false,
+    created_at: "2026-10-27", unit_count: 0, character_count: 0, latest_task: null, size_bytes: 4 };
+  let writes = 0, reads = 0;
+  await page.route("**/api/v1/documents", route => { reads++; return route.fulfill({ json: [doc] }); });
+  await page.route("**/api/v1/documents/file", route => {
+    if (++writes === 1) return route.fulfill({ status: 409, json: { error: { message: "暂不能改名", error_id: "denied" } } });
+    doc.filename = route.request().postDataJSON().filename;
+    return route.abort("connectionreset");
+  });
+  await page.goto("/#summary");
+  await page.locator(".file-list").getByRole("button", { name: "管理文件：原名" }).click();
+  await page.getByRole("button", { name: "重命名", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("文件名称").fill("新名");
+  await dialog.getByRole("button", { name: "保存名称" }).click();
+  await expect(dialog.getByLabel("文件名称")).toHaveValue("新名");
+  await expect(page.getByRole("alert").filter({ hasText: "暂不能改名" })).toBeVisible();
+  expect(writes).toBe(1); expect(reads).toBe(1);
+  await dialog.getByRole("button", { name: "保存名称" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator(".file-list .file-name")).toHaveText("新名");
+  expect(writes).toBe(2); expect(reads).toBe(2);
+});

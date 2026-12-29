@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ReportedError, type ErrorReference, type RequestErrorPolicy } from "../api";
+import { api, errorText, ReportedError, type ErrorReference, type RequestErrorPolicy } from "../api";
 import type { DocumentExtraction, DocumentFile, DocumentTask, Health, LibraryFile, Task, TaskReceipt, Video } from "../types";
+import { notifyInfo, notifySuccess } from "../notifications";
 import { terminal } from "../shared/taskStatus";
 import { FileEditDialog, type FileAction } from "./FileActions";
 import { uploadFile } from "./upload";
@@ -16,6 +17,10 @@ function orderFiles(files: LibraryFile[]) {
       Date.parse(b.created_at) - Date.parse(a.created_at) ||
       a.id.localeCompare(b.id),
   );
+}
+
+function sameFile(a: LibraryFile, b: LibraryFile) {
+  return a.id === b.id && (a.kind ?? "video") === (b.kind ?? "video");
 }
 
 function withTask(file: LibraryFile, task: Task | DocumentTask): LibraryFile {
@@ -71,9 +76,9 @@ export function useFiles({
 
   // 所有列表读取进入同一串行队列，普通轮询排队时不作废当前响应。
   const readFiles = useCallback((errorPolicy: RequestErrorPolicy = "caller") => {
+    const sequence = refreshSequence.current;
     const request = reads.current.catch(() => {}).then(async () => {
       if (!mounted.current) return [];
-      const sequence = refreshSequence.current;
       setLoading(true);
       try {
         const signal = lifetime.current.signal;
@@ -161,6 +166,18 @@ export function useFiles({
     allowMissingRecovery: loaded && !loadError, readFiles: readImportFiles, refresh, beginOperation, endOperation,
     onState: extractionChanged, onReady: onUploaded, onError });
 
+  const remember = useCallback((file: LibraryFile) => {
+    // 去重回执不更新已存资料；保留列表和详情获得的任务、提取状态及笔记标题。
+    setLibrary(files => files.some(item => sameFile(item, file)) ? files : orderFiles([...files, file]));
+  }, []);
+  const reread = () => { void refresh("silent").catch(() => {}); }; // loadError 提供只读恢复入口。
+  async function writeFailed(error: unknown, reconcile?: (files: LibraryFile[]) => void) {
+    if (error instanceof ReportedError && (error.status === undefined || error.status < 300 || error.status >= 500)) {
+      onError(new ReportedError(`未能确认操作结果，正在重新读取资料列表；不会自动重新提交。\n${error.message}`));
+      try { const entries = await refresh("silent"); reconcile?.(entries); } catch { /* 保留未知状态及只读重试。 */ }
+    } else onError(error);
+  }
+
   // 校验单个文件后上传并刷新列表，文档只保存原件，提取由详情页发起。
   async function upload(files: FileList | null) {
     if (blocked || inFlight.current || !files?.length) return;
@@ -184,17 +201,13 @@ export function useFiles({
     setUploadPercent(0);
     try {
       const uploaded = await uploadFile(file, setUploadPercent, document);
-      if (uploaded.kind === "document") {
-        await refresh();
-      } else {
-        // 成功回执足以显示任务卡，即使紧随其后的列表读取暂时失败。
-        setLibrary(files => files.some(item => item.id === uploaded.id) ? files : orderFiles([...files, uploaded]));
-        await refresh().catch(onError);
-      }
+      if (!uploaded?.id) throw new ReportedError("上传响应缺少资料编号。");
+      remember(uploaded);
+      reread();
       onUploaded(uploaded);
       importing.uploaded();
     } catch (error) {
-      onError(error);
+      await writeFailed(error);
     } finally {
       endOperation();
       setUploadPercent(null);
@@ -214,32 +227,42 @@ export function useFiles({
     const endpoint = `/${file.kind === "document" ? "documents" : "videos"}/${file.id}`;
     try {
       if (action === "delete") {
-        const removed = await api<{
-          warning?: ErrorReference;
-        }>(endpoint, { method: "DELETE", errorPolicy: "caller" });
-        await refresh();
+        const removed = await api<{ deleted: boolean; warning?: ErrorReference }>(endpoint,
+          { method: "DELETE", errorPolicy: "caller" });
+        if (removed?.deleted !== true) throw new ReportedError("未收到删除确认。");
+        setLibrary(files => files.filter(item => !sameFile(item, file)));
+        if (active.current === file.id) trackedTask.current = null;
+        reread();
+        setEdit(null);
         onDeleted(file.id);
-        if (removed.warning)
-          onError(ReportedError.fromReference(removed.warning));
+        if (removed.warning) notifyInfo(errorText(removed.warning));
+        else notifySuccess("资料已删除。");
       } else {
-        await api<LibraryFile>(endpoint, {
+        const result = await api<LibraryFile>(endpoint, {
           method: "PATCH", errorPolicy: "caller",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            action === "pin" ? { pinned: !file.pinned } : { filename: name },
-          ),
+          body: JSON.stringify(action === "pin" ? { pinned: !file.pinned } : { filename: name }),
         });
-        await refresh();
+        if (!result || result.id !== file.id || (action === "pin"
+            ? typeof result.pinned !== "boolean" : typeof result.filename !== "string"))
+          throw new ReportedError("未收到资料变更确认。");
+        const confirmed = action === "pin" ? { pinned: result.pinned! } : { filename: result.filename };
+        setLibrary(files => orderFiles(files.map(item => sameFile(item, file) ? { ...item, ...confirmed } : item)));
+        reread();
+        setEdit(null);
       }
-      setEdit(null);
     } catch (error) {
-      onError(error);
+      await writeFailed(error, entries => {
+        const found = entries.find(item => sameFile(item, file));
+        if (action === "delete" && !found) { setEdit(null); onDeleted(file.id); }
+        if (action === "rename" && found?.filename === name) setEdit(null);
+      });
     } finally {
       endOperation();
     }
   }
   return {
-    remember: (file: LibraryFile) => setLibrary(files => orderFiles([...files.filter(item => item.id !== file.id), file])),
+    remember,
     library,
     loaded,
     loading,

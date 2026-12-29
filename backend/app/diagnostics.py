@@ -50,6 +50,9 @@ def certificate_failure(causes):
 
 def error_summary(code, message, causes, *, reason=None):
     """优先采用已登记的业务原因；网络异常按类型判断，不匹配供应商文案。"""
+    if code in {"delete_cleanup_failed", "document_cleanup_failed"}:
+        # 事务已经提交；底层磁盘错误不能覆盖“已删除/已提取”的确认。
+        return message
     if code == "invalid_input":
         if reason in INPUT_PROBLEMS:
             return INPUT_PROBLEMS[reason][2]

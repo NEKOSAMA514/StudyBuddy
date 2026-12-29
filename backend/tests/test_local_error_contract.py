@@ -173,3 +173,18 @@ def test_background_state_write_failure_stays_queryable(client, app, monkeypatch
     assert (error["stage"], error["reason"]) == ("task_state", "disk_full")
     report = app.state.diagnostics.directory / Path(error["log_file"]).name
     assert "private write failure" not in str(error) + report.read_text(encoding="utf-8")
+
+@pytest.mark.parametrize("kind", ["document", "video"])
+def test_delete_cleanup_warning_preserves_committed_outcome(kind, app, client, video_file, monkeypatch):
+    item = (client.post("/api/v1/documents", files={"file": ("cleanup.txt", b"isolated")}).json()
+            if kind == "document" else upload(client, video_file))
+    base = "/api/v1/documents" if kind == "document" else "/api/v1/videos"
+    def fail(*args, **kwargs):
+        raise PermissionError("isolated cleanup failure")
+    with monkeypatch.context() as patch:
+        patch.setattr("shutil.rmtree", fail)
+        response = client.delete(f'{base}/{item["id"]}')
+    receipt = response.json()
+    assert response.status_code == 200 and receipt["deleted"] is True
+    assert "记录已删除" in receipt["warning"]["message"] and receipt["warning"]["error_id"]
+    assert not any(row["id"] == item["id"] for row in client.get(base).json())

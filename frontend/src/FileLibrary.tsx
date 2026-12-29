@@ -34,7 +34,7 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
   onGenerateUpload: (video: Video) => void;
   onUpload: (files: FileList | null) => void;
   onOpen: (id: string, view?: VideoView) => void;
-  onAction: (id: string, action: FileAction) => void;
+  onAction: (file: LibraryFile, action: FileAction) => void;
   onGenerateNotes: (source: SetupSource) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -103,7 +103,8 @@ export function FileLibrary({ home, navigate, files, busy, loading, loadError, r
       {!home && <FileShelf files={files} busy={busy} loading={loading} error={readError} onOpen={onOpen} onAction={onAction} />}
       {/* 固定入口的挂载位置，切换工作台和资料库时不丢下载草稿或在途回执。 */}
       {intake}
-      {home && (readError || <Home files={files} busy={busy} loading={loading} navigate={navigate} />)}
+      {home && readError}
+      {home && (!readError || files.length > 0) && <Home files={files} busy={busy} loading={loading} navigate={navigate} />}
     </div>
   );
 }
