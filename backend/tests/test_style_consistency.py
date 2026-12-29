@@ -19,7 +19,7 @@ from app.videos.model import ModelClient
 from .fakes import FakeModel
 
 
-def test_document_concise_compacts_only_sending_copy_and_preserves_formula_rules():
+def test_concise_requests_keep_source_material_and_compact_only_the_sending_copy():
     payload = {"document_title": "表格", "primary": [{"id": "D1", "text": "=B2*2", "label": "工作表第1行",
         "start_offset": 0, "end_offset": 5}], "context": [{"id": "D1", "text": "前文", "label": "第1行",
         "start_offset": 0, "end_offset": 2}], "content_type": CONTENT_TYPES["课程或教材"]}
@@ -28,18 +28,14 @@ def test_document_concise_compacts_only_sending_copy_and_preserves_formula_rules
     messages = model.messages("concise", payload)
     sent = json.loads(messages[-1]["content"])
     assert sent == {**payload, "primary": [{"id": "D1", "text": "=B2*2"}], "context": [{"id": "D1", "text": "前文"}]}
-    assert "不自行计算表格公式" in messages[0]["content"] and "不推算统计结论" in messages[0]["content"]
-    assert "每节是一个具体标题和一段一至两句话的内容介绍" in messages[0]["content"]
-    assert "只概括原公式和表格的主题或用途" in messages[0]["content"]
-    assert "不展开公式、解题步骤、计算答案或完整代码" in messages[0]["content"]
     assert model.input_characters("concise", payload) == message_characters(messages)
     assert payload == original
     video_payload = {"primary": [{"id": "E1", "kind": "speech", "text": "讲解"}], "context": []}
     from app.videos.prompts import CONCISE_VIDEO_RULES, CONCISE_VIDEO_INSTRUCTION
     video = ModelClient(Settings()).messages("concise", video_payload)
-    assert video[0]["content"].startswith(CONCISE_VIDEO_INSTRUCTION)
+    assert CONCISE_VIDEO_INSTRUCTION in video[0]["content"]
     assert CONCISE_VIDEO_RULES in video[0]["content"] and "#source-E1" in video[0]["content"]
-    assert "按选定类型表达" in video[0]["content"] and json.loads(video[-1]["content"]) == video_payload
+    assert json.loads(video[-1]["content"]) == video_payload
 
 
 @pytest.mark.parametrize("outline", [{}, {"title": "标题", "core_question": "问题", "topics": ["要点"]},

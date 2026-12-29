@@ -212,7 +212,7 @@ def test_completed_answer_validation_still_has_one_repair(monkeypatch):
     first, repaired = requests[0]["messages"], requests[1]["messages"]
     assert repaired[:-2] == first
     assert repaired[-2] == {"role": "assistant", "content": "{}"}
-    assert repaired[-1]["role"] == "user" and "上次输出未通过校验" in repaired[-1]["content"]
+    assert repaired[-1]["role"] == "user" and "overview_paragraphs" in repaired[-1]["content"]
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("local bug"), OSError("local file error"),

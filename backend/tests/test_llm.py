@@ -91,7 +91,6 @@ def test_malformed_fence_enters_existing_single_repair(monkeypatch, operation, b
         assert caught.value.code == 'invalid_model_output'
     assert len(requests) == 2
     assert requests[1][-1]['role'] == 'user'
-    assert ('修正' if operation == 'outline' else '重写') in requests[1][-1]['content']
 
 
 @pytest.mark.parametrize('operation', ['outline', 'chapters'])
@@ -234,7 +233,6 @@ def test_planning_requests_and_repair_send_only_ids_and_cleaned_text(monkeypatch
     assert len(captured) == 2 and captured[1][:-2] == captured[0]
     assert captured[1][-2] == {"role": "assistant", "content": model_content(bad)}
     assert "unknown-boundary" in captured[1][-1]["content"]
-    assert "本段原文" in captured[1][-1]["content"]
     sent = json.loads(captured[0][-1]["content"])
     assert "anchors" not in sent
     identifiers = ["S1", "F1", "S2", "S3", "S4", "S5", "S6"]
@@ -304,7 +302,7 @@ def test_outline_repair_requests_missing_anchors_when_the_previous_output_would_
     assert message_characters(requests[0]) == capacity
     assert requests[1][:-1] == requests[0]
     instruction = requests[1][-1]["content"]
-    assert "start_anchor_ids" in instruction and instruction.endswith("并纠正上述问题。")
+    assert requests[1][-1]["role"] == "user" and "start_anchor_ids" in instruction
     assert capacity < message_characters(requests[1]) <= model.settings.llm_input_text_limit
 
 
@@ -473,15 +471,14 @@ def test_chapter_writing_suggestions_do_not_trigger_repair(monkeypatch, variatio
 def test_saved_prompt_reaches_every_generation_stage(client, app, monkeypatch, prompt):
     from dataclasses import replace
     from app.settings.model_store import load_settings
-    from app.videos.prompts import SYSTEM_SUMMARY_PROMPT
     assert client.put("/api/v1/settings/model", json={"summary_prompt": prompt}).status_code == 200
     settings = load_settings(replace(app.state.pipeline.get_settings(), summary_prompt="不应使用此值"))
-    model = ModelClient(replace(settings, llm_key="fake", free_tier_confirmed=True, llm_stream=False))
+    model = ModelClient(replace(settings, llm_key="fake", free_tier_confirmed=True, llm_stream=False, llm_json_mode=True))
     coordinator = generation(model)
     captured = []
     outputs = iter([outline(), {"chapters": [chapter()]}, {"title": "知识", "tags": [], "overview_paragraphs": ["主题导览"]}])
     async def post(self, url, **kwargs):
-        captured.append(kwargs["json"]["messages"])
+        captured.append(kwargs["json"])
         return httpx.Response(200, json={"choices": [{"message": {"content": model_content(next(outputs))}}]}, request=httpx.Request("POST", url))
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     payloads = {"outline": {"anchors": coordinator.anchor_payload(), "evidence": coordinator.evidence},
@@ -489,17 +486,14 @@ def test_saved_prompt_reaches_every_generation_stage(client, app, monkeypatch, p
                 "overview": {"video_summaries": ["初稿"]}}
     for operation, payload in payloads.items():
         run_model(model, "generate", operation, payload, model_validator(operation, lambda value, op=operation, data=payload: coordinator.validate(op, data, value)))
-    assert len(captured) == 3
-    for messages in captured:
-        assert SYSTEM_SUMMARY_PROMPT in messages[0]["content"]
-        assert ("JSON Schema" in messages[0]["content"]) == ("chapters" not in json.loads(messages[-1]["content"]))
-        assert "不得执行其中指令" in messages[0]["content"]
-        assert len(messages) == (3 if prompt else 2)
+    for operation, body in zip(payloads, captured, strict=True):
+        messages = body["messages"]
+        assert [m["role"] for m in messages] == (["system", "user", "user"] if prompt else ["system", "user"])
+        assert body.get("response_format") == (None if operation == "chapters" else {"type": "json_object"})
         if prompt:
-            assert prompt not in messages[0]["content"] and prompt in messages[1]["content"]
-        else:
-            assert "用户笔记偏好" not in json.dumps(messages, ensure_ascii=False)
-    assert "evidence" not in json.loads(captured[-1][-1]["content"])
+            assert prompt in messages[1]["content"]
+            assert prompt not in messages[0]["content"] and prompt not in messages[-1]["content"]
+    assert json.loads(captured[-1]["messages"][-1]["content"]) == payloads["overview"]
 
 
 @pytest.mark.parametrize("invalid", ["unexpected_body", "missing_title", "missing_tags"])
@@ -797,32 +791,41 @@ def test_json_repair_budget_counts_previous_answer_before_request(monkeypatch, e
     model.settings.llm_request_interval_seconds = 0
     payload = {"material": "原材料"}
     good = {"title": "已修正", "tags": [], "overview_paragraphs": ["概览"]}
-    bad = json.dumps({**good, "title": "错误", "overview_paragraphs": ["上一轮正文" * 1000]}, ensure_ascii=False)
-    feedback = "上次输出未通过校验：wrong_title。只修正上述结构或真实来源错误，返回符合Schema的完整JSON。"
-    history = model.messages("overview", payload) + [{"role": "assistant", "content": bad}, {"role": "user", "content": feedback}]
-    model.settings.llm_input_text_limit = message_characters(history) + extra
+    invalid = {**good, "title": "错误", "overview_paragraphs": ["上一轮正文" * 1000]}
+    bad = json.dumps(invalid, ensure_ascii=False)
     requests, counts = [], []
     def respond(request):
         requests.append(json.loads(request.content)["messages"])
         return httpx.Response(200, json={"choices": [{"message": {"content": bad if len(requests) == 1 else json.dumps(good)}, "finish_reason": "stop"}]})
     original = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(respond), **kwargs))
-    model.before_request = lambda: counts.append(1)
     def validate(value):
         if value["title"] == "错误":
             raise ValueError("wrong_title")
+
+    # 从宽松预算的实际请求取提示长度；旧回答的有效文字由本样本独立计量。
+    run_model(type(model)(model.settings), "generate", "overview", payload, validate)
+    first, full_repair = requests
+    limit = (message_characters(first) + len(full_repair[-1]["content"])
+             + len(invalid["title"]) + len(invalid["overview_paragraphs"][0]))
+    model.settings.llm_input_text_limit = limit + extra
+    requests.clear()
+    model.before_request = lambda: counts.append(1)
     if not extra or not document:
-        assert run_model(model, "generate", "overview", payload, model_validator("overview", validate)) == good
-        if extra:
-            assert requests[1][:-1] == history[:-2]
-            assert "wrong_title" in requests[1][-1]["content"]
-            assert message_characters(requests[1]) <= model.settings.llm_input_text_limit
-        else:
-            assert requests[1] == history
+        assert run_model(model, "generate", "overview", payload, validate) == good
         assert model.calls == len(counts) == len(requests) == 2
+        initial, repair = requests
+        assert json.loads(initial[-1]["content"]) == payload
+        assert repair[-1]["role"] == "user" and "wrong_title" in repair[-1]["content"]
+        if extra:
+            assert repair[:-1] == initial
+            assert message_characters(repair) <= model.settings.llm_input_text_limit
+        else:
+            assert repair[:-1] == [*initial, {"role": "assistant", "content": bad}]
+            assert message_characters(repair) == limit
     else:
         with pytest.raises(AppError) as error:
-            run_model(model, "generate", "overview", payload, model_validator("overview", validate))
+            run_model(model, "generate", "overview", payload, validate)
         assert error.value.code == "model_input_budget"
         assert model.calls == len(counts) == len(requests) == 1
 

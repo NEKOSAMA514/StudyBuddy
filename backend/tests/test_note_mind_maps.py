@@ -279,7 +279,8 @@ def test_repair_fits_when_complete_note_uses_exact_input_budget(app, client, mod
     assert message_characters(first_request) == limit
     assert message_characters(repair) <= limit
     assert [message["role"] for message in repair] == ["system", "user"]
-    assert "上次输出未通过校验" in repair[0]["content"]
+    # 原始 Schema 已含 branches，单独看本次修正是否指出缺少的字段。
+    assert "branches" in repair[0]["content"].replace(first_request[0]["content"], "")
     whole, compressed = (json.loads(messages[1]["content"]) for messages in (first_request, repair))
     assert whole["content_type"] == compressed["content_type"] == "操作教程"
     assert (compressed["title"], compressed["overview"]) == (whole["title"], whole["overview"])
