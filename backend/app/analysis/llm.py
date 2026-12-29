@@ -43,6 +43,24 @@ def transport_reason(exc):
     return "transport_failed"
 
 
+def usage_snapshot(usage, previous):
+    """仅处理本次 HTTP 尝试的可选累计计数，不参与正文解析或重试。"""
+    if not isinstance(usage, dict):
+        return None
+    snapshot, delta = dict(previous), {}
+    for key in ("prompt_tokens", "completion_tokens"):
+        value = usage.get(key)
+        if isinstance(value, str):
+            try:
+                value = int(value)
+            except ValueError:
+                continue
+        if type(value) is int and value >= 0:  # 布尔不是 token 数，零是有效报告。
+            snapshot[key] = value
+            delta[key] = value - previous.get(key, 0)
+    return (snapshot, delta) if delta else None
+
+
 # 所有并发请求、重试和修正共用一个发送间隔，限制实际发出请求的频率。
 class RequestPacer:
     def __init__(self, interval):
@@ -238,15 +256,18 @@ class ModelClient:
             yield await client.post(url, **kwargs)
 
     def record_usage(self, usage):
-        if isinstance(usage, dict) and any(usage.get(key) is not None for key in self.usage):
-            request_stats = self.active_requests.get(asyncio.current_task())
-            previous = (request_stats or {}).get("usage") or {}
-            if not request_stats or request_stats["usage"] is None:
-                self.usage_reports += 1
-            for key in self.usage:
-                self.usage[key] += int(usage.get(key) or 0) - int(previous.get(key) or 0)
-            if request_stats:
-                request_stats["usage"] = dict(usage)
+        attempt = self.active_requests.get(asyncio.current_task())
+        previous = attempt["usage"] if attempt is not None else None
+        change = usage_snapshot(usage, previous or {})
+        if change is None:
+            return
+        snapshot, delta = change
+        if previous is None:
+            self.usage_reports += 1
+        for key, difference in delta.items():
+            self.usage[key] += difference
+        if attempt is not None:
+            attempt["usage"] = snapshot
 
     def redact_error(self, text):
         # 连接测试使用的 Token 可能尚未保存，也必须从错误消息和诊断正文中隐藏。
