@@ -186,9 +186,11 @@ export function useFiles({
     if (!backgroundProcessing) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const valid = (ticket: PendingTask) => !controller.signal.aborted && ticket.kind + "/" + ticket.fileId !== currentKey.current
-      && pending.current.get(ticket.kind + "/" + ticket.fileId) === ticket;
     async function poll() {
+      // 已作废的列表不能交接回执；其后续精确查询也留给下一轮。
+      const sequence = refreshSequence.current;
+      const valid = (ticket: PendingTask) => sequence === refreshSequence.current && !controller.signal.aborted
+        && ticket.kind + "/" + ticket.fileId !== currentKey.current && pending.current.get(ticket.kind + "/" + ticket.fileId) === ticket;
       const tickets = [...pending.current.values()].filter(valid);
       try {
         const entries = await readFiles("silent").catch(() => undefined);

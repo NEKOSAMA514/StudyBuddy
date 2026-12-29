@@ -8,10 +8,10 @@ async function workspace(page: Page, kind: "video" | "document") {
     created_at: time, updated_at: time, notes_state: "none", notes_revision: 0, request_count: 0,
     progress: { stage_labels: {}, segment: 0, total_segments: 1 } };
   const state = { task, latest: true, failures: 0, reads: 0, writes: [] as string[], bodies: [] as any[], failWrite: false, dropWrite: false, missing: false, failList: false,
-    listStatus: "", traffic: [] as string[],
+    listStatus: "", pinned: false, listGate: undefined as Promise<void> | undefined, traffic: [] as string[],
     extraction: null as any, listDelay: 0, active: 0, maxActive: 0, lists: 0, fileId: "file" };
   const value = () => kind === "video" ? taskResponse(state.task) : state.task;
-  const file = () => ({ id: state.fileId, kind, filename: "恢复测试", duration: 120, size_bytes: 10, created_at: time,
+  const file = () => ({ id: state.fileId, kind, filename: "恢复测试", pinned: state.pinned, duration: 120, size_bytes: 10, created_at: time,
     format: "txt", unit_count: 1, character_count: 10, extracted: true, warnings: [], latest_task: state.latest ? { ...value(), status: state.listStatus || state.task.status } : null, extraction: state.extraction });
   await page.route("**/api/v1/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/api/v1", "");
@@ -30,8 +30,10 @@ async function workspace(page: Page, kind: "video" | "document") {
       if (path === (kind === "video" ? "/videos" : "/documents")) {
         state.lists++; state.active++; state.maxActive = Math.max(state.maxActive, state.active);
         if (state.listDelay) await new Promise(resolve => setTimeout(resolve, state.listDelay));
+        const json = [file()];
+        if (state.listGate) await state.listGate;
         state.active--;
-        return route.fulfill({ json: [file()] });
+        return route.fulfill({ json });
       }
       return route.fulfill({ json: [] });
     }
@@ -547,6 +549,56 @@ for (const kind of ["video", "document"] as const) {
     expect(state.reads).toBe(4);
     expect(state.writes).toEqual([kind === "video" ? "/videos/file/analyses" : "/documents/file/analyses"]);
     await receiptHistory(state, "首个精确 GET 503；列表 latest_task 为空；离页后显示处理中；返回详情可停止原任务，再离页后原任务已停止");
+  });
+}
+
+for (const pinBeforeRelease of [true, false]) {
+  test(`文档回执：${pinBeforeRelease ? "旧列表挂起时" : "旧列表应用后"}置顶，新刷新失败仍自动跟踪`, async ({ page }) => {
+    const state = await workspace(page, "document");
+    state.latest = false; state.failures = 1;
+    await page.clock.install({ time: new Date("2026-10-27T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-10-27T00:00:01Z"));
+    await page.goto("/#summary/file");
+    const firstFailure = page.waitForResponse(r => r.url().endsWith("/document-tasks/tracked") && r.status() === 503);
+    await page.getByRole("button", { name: "生成笔记", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "生成笔记", exact: true }).click();
+    await firstFailure;
+    await page.locator(".detail-back").focus(); await page.keyboard.press("Enter");
+    const list = page.locator(".file-list"), pill = list.locator(".status-pill");
+    await expect(pill).toHaveText("已提取");
+
+    state.latest = true; // 旧读取已取得 running 快照，但尚未返回给页面。
+    let release!: () => void, pins = 0;
+    state.listGate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/v1/documents/file", route => {
+      expect(route.request().method()).toBe("PATCH");
+      expect(route.request().postDataJSON()).toEqual({ pinned: true });
+      pins++; state.pinned = true;
+      return route.fulfill({ json: { id: "file", pinned: true } });
+    });
+    try {
+      await page.clock.runFor(2100);
+      await expect.poll(() => state.active).toBe(1);
+      if (!pinBeforeRelease) { release(); await expect(pill).toHaveText("处理中"); }
+      await page.route("**/api/v1/documents", route => route.fulfill({
+        status: 503, json: { error: { message: "列表暂不可用", error_id: "list" } },
+      }), { times: 1 });
+      await list.getByRole("button", { name: "管理文件：恢复测试" }).click();
+      await page.getByRole("button", { name: "置顶", exact: true }).click();
+      await expect(list.locator(".file-pin")).toHaveText("置顶");
+    } finally { release(); }
+    await expect(page.getByRole("button", { name: "重新读取", exact: true })).toBeEnabled();
+
+    state.task.status = "succeeded";
+    await page.clock.runFor(6500); // 不点重试，只让资料库自动轮询。
+    expect(state.writes).toEqual(["/documents/file/analyses"]);
+    expect(pins).toBe(1);
+    try {
+      await expect(pill).toHaveText("笔记已生成");
+      await expect(list.locator(".file-pin")).toHaveText("置顶");
+    } finally {
+      await receiptHistory(state, `置顶 ${pins} 次；后端 ${state.task.status}；资料库 ${await pill.textContent()}`);
+    }
   });
 }
 
