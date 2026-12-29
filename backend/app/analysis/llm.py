@@ -1,6 +1,6 @@
 from ..error_codes import REQUEST_RETRY_ERRORS, VALIDATION_ACTIONS, model_response_failure
 import asyncio
-from .callbacks import ChapterCallbacks
+from .callbacks import ChapterCallbacks, accept_chapter_answer
 import json
 import logging
 import time
@@ -13,7 +13,6 @@ from pydantic import ValidationError
 from ..errors import AppError, model_error_message, model_upstream_error
 from ..diagnostics import Diagnostics, certificate_failure, exception_chain
 from .budgets import message_characters
-from .markdown import parse_chapters
 from .activity import emit
 
 logger = logging.getLogger("studybuddy")
@@ -467,24 +466,10 @@ class ModelClient:
                 raise AppError("model_input_budget", "正文生成请求超过输入预算，已保存成功章节。")
             content = await self.stage_request("chapters", messages)
             problems = []
-            acknowledgements = []
             try:
-                drafts = parse_chapters(self.unwrap(content))["chapters"]
-                ids = [item["chapter_id"] for item in drafts]
-                for request in remaining:
-                    identifier = request["chapter_id"]
-                    try:
-                        if ids.count(identifier) != 1:
-                            raise ValueError("chapter_missing_or_duplicate")
-                        draft = drafts[ids.index(identifier)]
-                        draft = validate.validate_chapter(draft)
-                        accepted[identifier] = draft
-                        acknowledgements.append(validate.accept(draft))
-                    except (ValidationError, ValueError) as exc:
-                        problems.append({"chapter_id": identifier, "error": str(exc)})
-                if acknowledgements:
-                    await asyncio.gather(*acknowledgements)
-                if any(i not in expected for i in ids):
+                extra = await accept_chapter_answer(self.unwrap(content), remaining, expected, validate,
+                                                    accepted=accepted, problems=problems)
+                if extra:
                     self.validation_diagnostic("chapters", current, ValueError("unexpected_chapter_discarded"), repair=False)
                 if len(accepted) == len(expected):
                     value = {"chapters": [accepted[i] for i in expected]}
