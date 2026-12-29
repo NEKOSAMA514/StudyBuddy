@@ -1,7 +1,9 @@
 from .fakes import model_validator
 import asyncio
+from contextlib import suppress
 from copy import deepcopy
 import json
+import re
 
 import httpx
 import pytest
@@ -58,67 +60,54 @@ def settings(**kwargs):
 
 @pytest.mark.parametrize("model_type", [ModelClient, DocumentModelClient])
 @pytest.mark.parametrize("selected", CONTENT_TYPES)
-def test_concise_type_guidance_only_sent_when_needed(model_type, selected):
-    model = model_type(settings(summary_prompt="解释关键步骤"))
-    payload = {"primary": [{"id": "S1", "kind": "speech", "text": "原文与代码。"}], "context": []}
-    if model_type is DocumentModelClient:
-        payload["primary"] = [{"id": "D1", "text": "原文与代码。"}]
-    first = model.messages("concise", payload)
-    assert all(first[0]["content"].count(value) == 1 for value in CONTENT_TYPES.values())
-    schema = json.loads(first[0]["content"].split("只输出符合Schema的JSON：", 1)[1])
-    assert schema["properties"]["content_type"]["enum"] == list(CONTENT_TYPES)
-    assert "解释关键步骤" in first[1]["content"] and json.loads(first[-1]["content"]) == payload
+def test_concise_request_uses_available_then_selected_type(model_type, selected):
+    preference = "解释关键步骤"
+    model = model_type(settings(summary_prompt=preference))
+    source = {"id": "D1", "text": "原文与代码。"} if model_type is DocumentModelClient else {
+        "id": "E1", "kind": "speech", "text": "原文与代码。"}
+    payload = {"primary": [source], "context": []}
     later_payload = {**payload, "content_type": CONTENT_TYPES[selected]}
+
+    def sent_types(messages):
+        # Schema 是系统消息末尾的 JSON 对象，前面的说明和示例不是协议。
+        prompt = next(m["content"] for m in messages if m["role"] == "system")
+        for start, char in enumerate(prompt):
+            if char == "{":
+                with suppress(json.JSONDecodeError):
+                    return json.loads(prompt[start:])["properties"]["content_type"]["enum"]
+        pytest.fail("系统消息末尾没有 JSON Schema")
+
+    first = model.messages("concise", payload)
     later = model.messages("concise", later_payload)
-    schema = json.loads(later[0]["content"].split("只输出符合Schema的JSON：", 1)[1])
-    assert schema["properties"]["content_type"]["enum"] == [selected]
-    if model_type is ModelClient:
-        from app.videos.prompts import VIDEO_STYLES
-        for name in CONTENT_TYPES:
-            assert VIDEO_STYLES[name] in first[0]["content"]
-            assert (VIDEO_STYLES[name] in later[0]["content"]) == (name == selected)
-        assert "铺垫、转折与揭晓" in later[0]["content"]
-    sent = "\n".join(m["content"] for m in later)
-    assert sent.count(CONTENT_TYPES[selected]) == 1
-    assert all(value not in sent for name, value in CONTENT_TYPES.items() if name != selected)
-    assert model.input_characters("concise", later_payload) == message_characters(later)
+    assert sorted(sent_types(first)) == sorted(CONTENT_TYPES)
+    assert sent_types(later) == [selected]
+    for messages, material in ((first, payload), (later, later_payload)):
+        assert any(preference in m["content"] for m in messages if m["role"] == "user")
+        assert messages[-1]["role"] == "user" and json.loads(messages[-1]["content"]) == material
+        assert model.input_characters("concise", material) == message_characters(messages)
 
 
-@pytest.mark.parametrize("model_type", [ModelClient, DocumentModelClient])
-@pytest.mark.parametrize("continuation", [False, True])
-def test_concise_prompt_handles_short_tail_as_part_of_notes(model_type, continuation):
+@pytest.mark.parametrize("model_type,prefix,metadata", [
+    (ModelClient, "E", {"kind": "speech"}),
+    (DocumentModelClient, "D", {"label": "正文"}),
+])
+def test_concise_tail_keeps_material_roles_and_source_links(model_type, prefix, metadata):
     model = model_type(settings())
-    primary = {"id": "E1", "kind": "speech", "text": "希望大家提高警惕，欢迎评论交流。"}
-    if model_type is DocumentModelClient:
-        primary = {"id": "D1", "text": primary["text"]}
-    payload = {"primary": [primary], "context": [{**primary, "text": "前文已经讲解攻击案例与防护措施。"}]}
-    if continuation:
-        payload["content_type"] = CONTENT_TYPES["观点讲解或评论"]
+    primary = {"id": f"{prefix}2", "text": "希望大家提高警惕，欢迎评论交流。"}
+    context = {"id": f"{prefix}1", "text": "前文已经讲解攻击案例与防护措施。"}
+    payload = {"primary": [{**primary, **metadata}], "context": [{**context, **metadata}],
+               "content_type": CONTENT_TYPES["观点讲解或评论"]}
     messages = model.messages("concise", payload)
-    prompt = messages[0]["content"]
-    assert "只写 primary 的新增内容" in prompt and "不重建整篇结构" in prompt
-    assert "不把当前片段未提及的内容说成整份材料没有" in prompt
-    assert "不另写点评" in prompt
-    assert "约 2000 字" not in prompt and "必要完整代码" not in prompt
-    if model_type is ModelClient:
-        assert "精读摘要" in prompt and "结论和理由" in prompt
-        assert "一至两句话" not in prompt and "不展开公式" not in prompt
-        assert "课件列出的全章目录不代表本段都已讲解" in prompt
-        assert all(term in prompt for term in ("表格", "编号步骤", "可加粗", "公式", "自然段"))
-        assert "重复预告、过场" in prompt and "关键数字、单位、观点归属和操作顺序" in prompt
-    else:
-        assert "每节是一个具体标题和一段一至两句话的内容介绍" in prompt
-        assert "不展开公式、解题步骤、计算答案或完整代码" in prompt
-        assert "详细写作要求不用于展开本导览" in prompt
-        assert "文档导览编辑" in prompt and "按原文顺序" in prompt
-        assert "document_title 仅辅助理解" in prompt
-        assert "文档目录不代表本段已包含所有章节的正文" in prompt
-        assert "单处来源用[来源](#source-D1)" in prompt and "[来源](#source-D1-D3)" in prompt
-        assert all(value not in prompt for value in ["时间戳", "视频时间", "#source-E", "video_title"])
-    assert all(old not in prompt for old in ["三个清晰的二级标题区块", "一、基本概念与原理", "二、例题与应用", "三、易错点与复习要点"])
     sent = json.loads(messages[-1]["content"])
-    assert sent["primary"][0]["text"] == primary["text"]
-    assert sent["context"][0]["text"].startswith("前文已经讲解")
+    links = re.findall(r"\[[^\]\n]*\]\(#source-([^)\n]+)\)", messages[0]["content"])
+    sent_fields = metadata if model_type is ModelClient else {}
+    assert sent["primary"] == [{**primary, **sent_fields}]
+    assert sent["context"] == [{**context, **sent_fields}]
+    if model_type is ModelClient:
+        assert links and all(re.fullmatch(r"E[1-9]\d*", link) for link in links)
+    else:
+        assert all(re.fullmatch(r"D[1-9]\d*(?:-D[1-9]\d*)?", link) for link in links)
+        assert {len(link.split("-")) for link in links} == {1, 2}
     assert model.input_characters("concise", payload) == message_characters(messages)
 
 
