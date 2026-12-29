@@ -2,7 +2,6 @@ import json
 import hashlib
 import shutil
 import uuid
-from dataclasses import replace
 
 from sqlalchemy import select
 
@@ -12,13 +11,10 @@ from ..note_marks import clear_marks
 from ..note_versions import add_note_titles
 from ..util.file_ingest import save_stream
 from ..util.file_contracts import FileEdit
-from .extraction import DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES, document_io_error, extract
+from . import extraction
+from .extraction import DOCUMENT_EXTENSIONS, MAX_DOCUMENT_BYTES, document_io_error
 from .task_rules import latest_task
-from .image_text import ImageText
 from .schemas import public_document
-from .formatting import literal
-from ..recognition.model_catalog import runtime_ready, model_ready
-
 
 
 # 负责文档原件、提取材料与数据库记录的一致性，不承担后台导入调度。
@@ -58,12 +54,8 @@ class DocumentStore:
             raise AppError("unsupported_extension", "请选择 PDF、DOCX、PPT、PPTX、XLSX、CSV、TXT 或 Markdown 文件。")
         settings = _settings or self.get_settings()
         if ocr_option is not None and not defer_extraction:
-            settings = replace(settings, ocr_engine=ocr_option)
-            if extension in {"pdf", "docx", "pptx"} and not (extension == "pptx" and _content is not None and _identity):
-                if not runtime_ready(ocr_option):
-                    raise AppError("runtime_missing", "所选 OCR 模型的运行组件不可用，请在设置中检查。")
-                if not model_ready(settings, ocr_option):
-                    raise AppError("model_not_downloaded", "所选 OCR 模型文件未准备好，请在设置中检查。")
+            settings = extraction.select_ocr(settings, extension, ocr_option,
+                                             supplied_cloud=_content is not None and bool(_identity))
         identifier = uuid.uuid4().hex
         folder = self.folder(identifier)
         folder.mkdir()
@@ -83,14 +75,12 @@ class DocumentStore:
             # 图片 OCR 在锁外执行，避免阻塞任务取消或其他文件登记。
             content = {"units": [], "character_count": 0, "warnings": []}
             if not defer_extraction:
-                images = ImageText(settings, self.diagnostics, check_stop) if check_stop is not None else ImageText(settings, self.diagnostics)
-                content = _content if _content is not None else extract(folder / f"original.{extension}", extension, images)
-                if extension == "pdf" and _settings is not None and _content is None:
-                    for unit in content["units"]:
-                        unit.update(text=literal(unit["text"]), format="markdown")
-                    content["character_count"] = sum(len(unit["text"]) for unit in content["units"])
-                if extension in {"pdf", "docx", "pptx"}:
-                    content["ocr_option"] = settings.ocr_engine
+                content = _content
+                if content is None:
+                    content = extraction.local_content(folder / f"original.{extension}", extension, settings,
+                                                       self.diagnostics, check_stop=check_stop,
+                                                       use_import_format=_settings is not None)
+                extraction.set_ocr_metadata(content, extension, settings.ocr_engine)
                 try:
                     (folder / "content.json").write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
                 except OSError as exc:

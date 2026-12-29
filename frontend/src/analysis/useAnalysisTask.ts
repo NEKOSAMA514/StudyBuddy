@@ -1,4 +1,4 @@
-import { api } from "../api";
+import { api, readVideoTask } from "../api";
 import type { Task, TaskLink, TaskReceipt, Video } from "../types";
 import type { AnalysisSelection } from "../types";
 import { useTaskTracking } from "../shared/useTaskTracking";
@@ -15,7 +15,7 @@ export function useAnalysisTask({ video, blocked, onTaskChanged, refresh, onErro
   link: TaskLink;
 }) {
   const tracking = useTaskTracking({ initial: video.latest_task || null,
-    read: (id, signal) => api<Task>(`/tasks/${id}`, { signal, errorPolicy: "silent" }),
+    read: readVideoTask,
     onChanged: onTaskChanged, refresh, onError, onBusyChange, link });
   return { ...tracking,
     start: (selection: AnalysisSelection) => blocked ? Promise.resolve(false)

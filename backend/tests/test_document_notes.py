@@ -74,8 +74,8 @@ def start(client, doc):
 
 
 def test_regenerate_reuses_extraction_and_keeps_other_material_notes(client, app, document_models, monkeypatch):
-    monkeypatch.setattr("app.documents.store.runtime_ready", lambda _: True)
-    monkeypatch.setattr("app.documents.store.model_ready", lambda *_: True)
+    monkeypatch.setattr("app.documents.extraction.runtime_ready", lambda _: True)
+    monkeypatch.setattr("app.documents.extraction.model_ready", lambda *_: True)
     raw = sample("pdf")
     def imported(content):
         response = client.post("/api/v1/documents", data={"ocr_option": "rapidocr"}, files={"file": ("lesson.pdf", content)})
@@ -91,7 +91,7 @@ def test_regenerate_reuses_extraction_and_keeps_other_material_notes(client, app
     assert first["id"] != second["id"]
     assert client.get(f"/api/v1/document-analyses/{task_id}").json() == notes
     saved = (app.state.document_analyses.documents.folder(first["id"]) / "content.json").read_bytes()
-    monkeypatch.setattr("app.documents.store.extract", lambda *_: pytest.fail("regeneration must reuse material"))
+    monkeypatch.setattr("app.documents.extraction.extract", lambda *_: pytest.fail("regeneration must reuse material"))
     regenerated = start(client, first)
     app.state.document_pipeline.run(regenerated)
     assert client.get(f"/api/v1/document-analyses/{regenerated}").json()["complete"]

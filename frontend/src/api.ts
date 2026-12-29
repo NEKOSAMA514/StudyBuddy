@@ -1,4 +1,5 @@
 import { notifyError } from "./notifications";
+import type { DocumentTask, Task } from "./types";
 const API_BASE = "/api/v1";
 export const apiUrl = (path: string) => API_BASE + path;
 
@@ -189,6 +190,14 @@ export function installErrorReporting() {
 export function api<T>(path: string, init?: RequestOptions): Promise<T> {
   return requestJSON<T>(apiUrl(path), init);
 }
+
+// 精确查询只读一次；轮询、回执和 404 的处置由调用方负责。
+function taskReader<T extends Task | DocumentTask>(collection: string) {
+  return (taskId: string, signal: AbortSignal) =>
+    api<T>(`${collection}/${taskId}`, { signal, errorPolicy: "silent" });
+}
+export const readVideoTask = taskReader<Task>("/tasks");
+export const readDocumentTask = taskReader<DocumentTask>("/document-tasks");
 
 export const evidenceImageUrl = (id: string) => apiUrl(`/evidence/${id}/image`);
 export const notesUrl = (id: string, format: "txt" | "md" = "txt") =>

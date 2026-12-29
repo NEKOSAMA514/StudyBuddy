@@ -104,7 +104,7 @@ def test_invalid_upload_leaves_no_record_or_folder(client, app, filename, raw):
 def test_extract_failure_cleanup(client, app, monkeypatch):
     def fail(*args):
         raise RuntimeError("simulated failure")
-    monkeypatch.setattr("app.documents.store.extract", fail)
+    monkeypatch.setattr("app.documents.extraction.extract", fail)
     assert client.post("/api/v1/documents", files={"file": ("a.txt", b"text")}).status_code == 500
     assert client.get("/api/v1/documents").json() == []
     assert not list((app.state.pipeline.get_settings().data_dir / "documents").iterdir())
@@ -176,13 +176,13 @@ def test_reopen_database_reads_saved_document(client, app):
 def test_import_ocr_is_per_material_and_reuses_identical_input(client, app, monkeypatch, extension):
     import json
     from app.documents.material import snapshot
-    monkeypatch.setattr("app.documents.store.runtime_ready", lambda _: True)
-    monkeypatch.setattr("app.documents.store.model_ready", lambda *_: True)
+    monkeypatch.setattr("app.documents.extraction.runtime_ready", lambda _: True)
+    monkeypatch.setattr("app.documents.extraction.model_ready", lambda *_: True)
     calls = []
     def capture(path, kind, reader):
         calls.append(reader.settings.ocr_engine)
         return extract(path, kind, reader)
-    monkeypatch.setattr("app.documents.store.extract", capture)
+    monkeypatch.setattr("app.documents.extraction.extract", capture)
     current = app.state.settings_service.current
     # Office archives contain timestamps: use identical bytes for every import.
     raw = sample(extension)
@@ -206,9 +206,9 @@ def test_import_ocr_is_per_material_and_reuses_identical_input(client, app, monk
 
 @pytest.mark.parametrize("runtime,files,code", [(False, True, "runtime_missing"), (True, False, "model_not_downloaded")])
 def test_import_unavailable_ocr_does_not_extract_or_register(client, app, monkeypatch, runtime, files, code):
-    monkeypatch.setattr("app.documents.store.runtime_ready", lambda _: runtime)
-    monkeypatch.setattr("app.documents.store.model_ready", lambda *_: files)
-    monkeypatch.setattr("app.documents.store.extract", lambda *_: pytest.fail("must not extract"))
+    monkeypatch.setattr("app.documents.extraction.runtime_ready", lambda _: runtime)
+    monkeypatch.setattr("app.documents.extraction.model_ready", lambda *_: files)
+    monkeypatch.setattr("app.documents.extraction.extract", lambda *_: pytest.fail("must not extract"))
     response = client.post("/api/v1/documents", data={"ocr_option": "rapidocr"}, files={"file": ("lesson.pdf", sample("pdf"))})
     assert response.status_code == 400 and response.json()["error"]["code"] == code
     assert client.get("/api/v1/documents").json() == []
@@ -216,7 +216,7 @@ def test_import_unavailable_ocr_does_not_extract_or_register(client, app, monkey
 
 
 def test_import_plain_text_does_not_need_ocr_and_rejects_unknown_selection(client, monkeypatch):
-    monkeypatch.setattr("app.documents.store.runtime_ready", lambda _: pytest.fail("text has no OCR"))
+    monkeypatch.setattr("app.documents.extraction.runtime_ready", lambda _: pytest.fail("text has no OCR"))
     assert client.post("/api/v1/documents", data={"ocr_option": "rapidocr"}, files={"file": ("a.txt", b"text")}).status_code == 201
     assert client.post("/api/v1/documents", data={"ocr_option": "arbitrary"}, files={"file": ("a.pdf", b"invalid")}).status_code == 422
 
@@ -227,8 +227,8 @@ def test_import_freezes_ocr_during_extraction(client, app, monkeypatch):
     from .test_document_images import image_bytes
     from app.documents.image_text import ImageText
     settings = app.state.settings_service
-    monkeypatch.setattr("app.documents.store.runtime_ready", lambda _: True)
-    monkeypatch.setattr("app.documents.store.model_ready", lambda *_: True)
+    monkeypatch.setattr("app.documents.extraction.runtime_ready", lambda _: True)
+    monkeypatch.setattr("app.documents.extraction.model_ready", lambda *_: True)
     deck = Presentation()
     deck.slides.add_slide(deck.slide_layouts[6]).shapes.add_picture(io.BytesIO(image_bytes()), 0, 0)
     stream = io.BytesIO()

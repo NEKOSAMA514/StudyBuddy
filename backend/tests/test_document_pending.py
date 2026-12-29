@@ -10,10 +10,10 @@ from .document_samples import sample
 
 @pytest.fixture(autouse=True)
 def isolated_import_dependencies(app, monkeypatch):
-    from app.documents import store as service, imports
+    from app.documents import extraction, imports
     settings = app.state.settings_service
     app.state.current_settings.replace(replace(settings.current, llm_key='isolated-note-key'))
-    for module in (service, imports):
+    for module in (extraction, imports):
         monkeypatch.setattr(module, 'runtime_ready', lambda _: True)
         monkeypatch.setattr(module, 'model_ready', lambda *_: True)
     create = app.state.document_analyses.create
@@ -38,13 +38,13 @@ def finish(client, app, identifier, engine='rapidocr'):
 
 @pytest.mark.parametrize('extension', ['pdf','docx','ppt','pptx','xlsx','csv','txt','md'])
 def test_original_only_until_confirmed_then_background_extraction(client, app, monkeypatch, extension):
-    from app.documents import store as service
-    original = service.extract
+    from app.documents import extraction
+    original = extraction.extract
     calls = []
     def extract(*args):
         calls.append(args[2].settings.ocr_engine)
         return original(*args)
-    monkeypatch.setattr(service, 'extract', extract)
+    monkeypatch.setattr(extraction, 'extract', extract)
     raw = sample(extension)
     pending = import_file(client, extension, raw)
     assert pending['extracted'] is False and pending['unit_count'] == pending['character_count'] == 0
@@ -63,6 +63,36 @@ def test_original_only_until_confirmed_then_background_extraction(client, app, m
     assert calls == ['rapidocr'] and not folder.exists()
     assert client.post(f"/api/v1/documents/{prepared['id']}/extract").status_code == 409
     assert calls == ['rapidocr']
+
+
+@pytest.mark.parametrize("deferred,fmt,expected", [
+    (False, "text", ["# One", "a*b"]),
+    (True, "markdown", [r"\# One", r"a\*b"]),
+])
+def test_local_pdf_source_format_depends_on_entry(client, app, deferred, fmt, expected):
+    from app.documents.material import load_material, snapshot
+    from .pdf_samples import text_pdf
+
+    raw = text_pdf(["# One", "a*b"])
+    if deferred:
+        pending = import_file(client, "pdf", raw)
+        state = finish(client, app, pending["id"])
+        assert state["status"] == "done", state
+        identifier = state["document_id"]
+    else:
+        upload = client.post("/api/v1/documents", data={"ocr_option": "rapidocr"}, files={"file": ("direct.pdf", raw)})
+        assert upload.status_code == 201, upload.text
+        identifier = upload.json()["id"]
+
+    content = client.get(f"/api/v1/documents/{identifier}/content").json()
+    material = load_material(app.state.document_imports.documents.folder(identifier))
+    assert content["units"] == material["units"] == [
+        {"id": f"D{n}", "label": f"第 {n} 页", "locator": {"page": n}, "format": fmt, "text": text}
+        for n, text in enumerate(expected, 1)
+    ]
+    count = sum(map(len, expected))
+    assert content["document"]["character_count"] == material["character_count"] == count
+    assert snapshot(material)["character_count"] == count
 
 
 def test_pending_survives_reopen_and_failure_keeps_original(client, app, monkeypatch):
@@ -142,15 +172,15 @@ def test_same_engine_reuses_material_without_changing_content(client, app):
 
 
 def test_duplicate_confirm_reuses_job_and_delete_is_blocked_without_holding_lock(client, app, monkeypatch):
-    from app.documents import store as service
+    from app.documents import extraction
     pending=import_file(client); entered, release=Event(),Event()
-    original=service.extract
+    original=extraction.extract
     def blocked(*args):
         assert app.state.worker.lock.acquire(blocking=False)
         app.state.worker.lock.release()
         entered.set(); assert release.wait(5)
         return original(*args)
-    monkeypatch.setattr(service,'extract',blocked)
+    monkeypatch.setattr(extraction,'extract',blocked)
     path=f"/api/v1/documents/{pending['id']}"
     try:
         response=client.post(path+'/extract',json={'parser':'local'})

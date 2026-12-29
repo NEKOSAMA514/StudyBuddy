@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 import pytest
 from sqlalchemy import event, select
+from app.analysis.checkpoints import MIND_MAP_CLEANUP, mind_map_path
 from app.db import Video, Document, Task, DocumentTask, NoteMark, database
 from app.note_marks import heading_count, clear_marks
 
@@ -106,29 +107,50 @@ def test_invalid_or_expired_targets_never_create_marks(app, client, kind):
 
 @pytest.mark.parametrize("kind", ["video", "document"])
 def test_new_versions_do_not_inherit_and_retention_is_atomic(app, client, kind):
-    stored_note(app, kind)
+    original = stored_note(app, kind)
     assert write(client, kind).status_code == 200
     stored_note(app, kind, task_id="second", date="2026-10-21")
     assert client.get(f"/api/v1/note-marks/{kind}/second").json() == {"marks": []}
     assert write(client, kind, task="second").status_code == 200
     stored_note(app, kind, task_id="third", date="2026-10-22")
+    stored_note(app, kind, identifier="other-source", task_id="other")
+    assert write(client, kind, task="other").status_code == 200
     from app.videos.notes import retain_two_notes
     from app.documents.notes import retain_two
     retain = retain_two_notes if kind == "video" else retain_two
     model = Task if kind == "video" else DocumentTask
+    cleanup = (app.state.pipeline if kind == "video" else app.state.document_pipeline).checkpoint_cleanup
+    with app.state.sessions.begin() as session:
+        for task_id in ("first", "second", "third", "other"):
+            task = session.get(model, task_id)
+            task.config = {**task.config, "outline_preview": task_id}
+        tree = mind_map_path(cleanup.folder(session.get(model, "first")), "first")
+    tree.parent.mkdir(parents=True)
+    tree.write_bytes(b'{"topic":"original"}')
     with pytest.raises(RuntimeError, match="rollback"):
         with app.state.sessions.begin() as session:
-            retain(session, "note")
+            cleanup.defer_mind_maps(retain(session, "note"))
+            session.flush()
+            assert session.get(model, "first").config[MIND_MAP_CLEANUP]
             raise RuntimeError("rollback")
     with app.state.sessions() as session:
-        assert session.get(model, "first").result is not None
+        first = session.get(model, "first")
+        assert first.result == original and first.config["outline_preview"] == "first"
+        assert MIND_MAP_CLEANUP not in first.config
         assert session.get(NoteMark, (kind, "first", "C1", 0)) is not None
+    assert tree.read_bytes() == b'{"topic":"original"}'
     with app.state.sessions.begin() as session:
-        retain(session, "note")
+        cleanup.defer_mind_maps(retain(session, "note"))
     assert client.get(f"/api/v1/note-marks/{kind}/first").status_code == 409
     with app.state.sessions() as session:
+        first = session.get(model, "first")
+        assert first.result is None and "outline_preview" not in first.config
         assert session.get(NoteMark, (kind, "first", "C1", 0)) is None
-        assert session.get(NoteMark, (kind, "second", "C1", 0)) is not None
+        for task_id in ("second", "third", "other"):
+            task = session.get(model, task_id)
+            assert task.result == original and task.config["outline_preview"] == task_id
+        for task_id in ("second", "other"):
+            assert session.get(NoteMark, (kind, task_id, "C1", 0)) is not None
 
 
 @pytest.mark.parametrize("kind", ["video", "document"])

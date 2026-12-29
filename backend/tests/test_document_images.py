@@ -281,15 +281,15 @@ def test_upload_uses_local_ocr_without_initializing_asr(client, monkeypatch):
 
 def test_ocr_does_not_hold_task_control_lock(client, app, monkeypatch):
     observed = []
-    from app.documents import store as service
-    original = service.extract
+    from app.documents import extraction as parser
+    original = parser.extract
     def extraction(*args):
         acquired = app.state.worker.lock.acquire(blocking=False)
         observed.append(acquired)
         if acquired:
             app.state.worker.lock.release()
         return original(*args)
-    monkeypatch.setattr(service, "extract", extraction)
+    monkeypatch.setattr(parser, "extract", extraction)
     response = client.post("/api/v1/documents", files={"file": ("文字.txt", b"example")})
     assert response.status_code == 201 and observed == [True]
 
@@ -297,12 +297,12 @@ def test_ocr_does_not_hold_task_control_lock(client, app, monkeypatch):
 def test_concurrent_duplicate_uploads_recheck_after_extraction(client, app, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
-    from app.documents import store as service
-    original, barrier = service.extract, Barrier(2)
+    from app.documents import extraction as parser
+    original, barrier = parser.extract, Barrier(2)
     def extraction(*args):
         barrier.wait(timeout=5)
         return original(*args)
-    monkeypatch.setattr(service, "extract", extraction)
+    monkeypatch.setattr(parser, "extract", extraction)
     with ThreadPoolExecutor(max_workers=2) as pool:
         responses = list(pool.map(lambda _: client.post("/api/v1/documents", files={"file": ("相同.txt", b"same material")}), range(2)))
     assert all(response.status_code == 201 for response in responses)

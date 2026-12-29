@@ -65,6 +65,9 @@ def test_reader_uses_media_origin_and_one_decoder(tmp_path, monkeypatch):
 def test_new_pipeline_resumes_and_reuses_line_cache_and_serves_screenshots(client, app, video_file, monkeypatch):
     video = upload(client, video_file)
     task_id = client.post(f'/api/v1/videos/{video["id"]}/analyses').json()["task_id"]
+    with app.state.sessions.begin() as session:
+        session.get(Video, video["id"]).audio_codec = "aac"
+    monkeypatch.setattr("app.videos.pipeline.extract_audio", lambda _, out, *a, **kw: out.write_bytes(b"audio"))
     class PausingRecognizer(FakeRecognizer):
         def ocr(self, frame):
             result = super().ocr(frame)
@@ -74,18 +77,29 @@ def test_new_pipeline_resumes_and_reuses_line_cache_and_serves_screenshots(clien
     recognizer = PausingRecognizer(None)
     pipeline = Pipeline(app.state.pipeline.get_settings, app.state.sessions, app.state.diagnostics, lambda settings: recognizer, FakeModel)
     folder = pipeline.get_settings().data_dir / "videos" / video["id"]
+    # Interrupt line OCR after speech has been saved but before any generation can start.
+    monkeypatch.setattr(pipeline, "model_factory", lambda _: pytest.fail("停止前不得创建模型"))
+    pipeline.run(task_id)
     config = stored_task_config(app, task_id)
     cache = line_ocr_cache_path(folder, ocr_cache_signature(config))
-    pipeline.run(task_id)
     stopped = client.get(f"/api/v1/tasks/{task_id}").json()
     assert stopped["status"] == "paused" and stopped["stage"] == "ocr:1/2"
-    assert recognizer.ocr_calls == 1 and not cache.exists()
+    assert recognizer.asr_calls == recognizer.ocr_calls == 1 and not cache.exists()
+    assert config.get("request_count", 0) == 0
+    transcript = folder / "transcripts" / extraction_signature(config) / "transcript.json"
+    saved = json.loads(transcript.read_text(encoding="utf-8"))
+    exported = client.get(f'/api/v1/videos/{video["id"]}/transcript', params={"task_id": task_id, "format": "json"})
+    assert exported.status_code == 200 and exported.json() == saved
+    assert len(saved["speech"]) == 1 and saved["frames"] == []
+    assert saved["speech"][0]["text"] == "慢启动让拥塞窗口逐步增长。"
+    monkeypatch.setattr(pipeline, "model_factory", FakeModel)
     pipeline.get_settings = lambda snapshot=replace(pipeline.get_settings(), frame_interval=120): snapshot
     assert client.post(f"/api/v1/tasks/{task_id}/resume").status_code == 202
     pipeline.run(task_id)
     assert client.get(f"/api/v1/tasks/{task_id}").json()["status"] == "succeeded"
     assert recognizer.ocr_calls == 3 and cache.is_file()
     exported = client.get(f'/api/v1/videos/{video["id"]}/transcript?task_id={task_id}&format=json').json()
+    assert exported["speech"] == saved["speech"] and recognizer.asr_calls == 1
     assert [e["start_seconds"] for e in exported["frames"]] == [0, 1]
     notes = client.get(f"/api/v1/analyses/{task_id}").json()
     assert notes["recognition"]["frame_interval"] == 1

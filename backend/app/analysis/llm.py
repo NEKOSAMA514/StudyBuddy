@@ -1,6 +1,6 @@
 from ..error_codes import REQUEST_RETRY_ERRORS, VALIDATION_ACTIONS, model_response_failure
 import asyncio
-from .callbacks import ChapterCallbacks
+from .callbacks import ChapterCallbacks, validate_chapter_answer
 import json
 import logging
 import time
@@ -13,7 +13,6 @@ from pydantic import ValidationError
 from ..errors import AppError, model_error_message, model_upstream_error
 from ..diagnostics import Diagnostics, certificate_failure, exception_chain
 from .budgets import message_characters
-from .markdown import parse_chapters
 from .activity import emit
 
 logger = logging.getLogger("studybuddy")
@@ -454,6 +453,8 @@ class ModelClient:
             if activity_context.get() is not None:
                 activity_context.get()["repair"] = repair
             remaining = [item for item in payload["chapters"] if item["chapter_id"] not in accepted]
+            if not remaining:
+                raise ValueError("chapters requires a non-empty request")
             current = {**payload, "chapters": remaining}
             messages = self.messages("chapters", current)
             if repair:
@@ -466,30 +467,22 @@ class ModelClient:
             elif limit < self.settings.llm_input_text_limit and message_characters(messages) > limit:
                 raise AppError("model_input_budget", "正文生成请求超过输入预算，已保存成功章节。")
             content = await self.stage_request("chapters", messages)
-            problems = []
-            acknowledgements = []
             try:
-                drafts = parse_chapters(self.unwrap(content))["chapters"]
-                ids = [item["chapter_id"] for item in drafts]
-                for request in remaining:
-                    identifier = request["chapter_id"]
-                    try:
-                        if ids.count(identifier) != 1:
-                            raise ValueError("chapter_missing_or_duplicate")
-                        draft = drafts[ids.index(identifier)]
-                        draft = validate.validate_chapter(draft)
-                        accepted[identifier] = draft
-                        acknowledgements.append(validate.accept(draft))
-                    except (ValidationError, ValueError) as exc:
-                        problems.append({"chapter_id": identifier, "error": str(exc)})
-                if acknowledgements:
-                    await asyncio.gather(*acknowledgements)
-                if any(i not in expected for i in ids):
-                    self.validation_diagnostic("chapters", current, ValueError("unexpected_chapter_discarded"), repair=False)
-                if len(accepted) == len(expected):
-                    value = {"chapters": [accepted[i] for i in expected]}
-                    return validate(value) or value
+                candidates, problems, extra = validate_chapter_answer(self.unwrap(content), remaining, expected, validate)
+                result = None
+                if not problems:
+                    # 整批回答被拒绝时，本轮仍是待写章节；不能保存后再修正空批次。
+                    by_id = accepted | candidates
+                    value = {"chapters": [by_id[i] for i in expected]}
+                    result = validate(value) or value
             except (ValidationError, ValueError) as exc:
-                problems.append({"error": str(exc)})
+                problems = [{"error": str(exc)}]
+            else:
+                # 保存异常属于本地任务，不能作为模型回答错误进入修正循环。
+                await validate.confirm(candidates, accepted)
+                if extra:
+                    self.validation_diagnostic("chapters", current, ValueError("unexpected_chapter_discarded"), repair=False)
+                if result is not None:
+                    return result
             if repair:
                 raise AppError("invalid_model_output", "未完成章节修正一次后仍无效；成功章节已保存。")

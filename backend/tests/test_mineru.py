@@ -196,12 +196,12 @@ def test_supplement_preserves_nonidentical_text_and_does_not_match_urls():
 
 @pytest.fixture
 def configured(app,monkeypatch):
-    from app.documents import store as service
+    from app.documents import extraction
     from app.documents import imports as module
     settings=app.state.settings_service
     app.state.current_settings.replace(replace(settings.current,llm_key='fake-for-isolated-import'))
-    monkeypatch.setattr(service,'runtime_ready',lambda _:True)
-    monkeypatch.setattr(service,'model_ready',lambda *_:True)
+    monkeypatch.setattr(extraction,'runtime_ready',lambda _:True)
+    monkeypatch.setattr(extraction,'model_ready',lambda *_:True)
     monkeypatch.setattr(module,'runtime_ready',lambda _:True)
     monkeypatch.setattr(module,'model_ready',lambda *_:True)
     return app.state.document_imports
@@ -220,7 +220,7 @@ def drain(imports):
 @pytest.mark.parametrize('extension', ['ppt', 'pptx'])
 @pytest.mark.parametrize('mode', ['mineru_agent', 'mineru_vlm'])
 def test_presentation_cloud_import_preserves_format_skips_local_ocr_and_separates_local_results(client, app, configured, monkeypatch, extension, mode):
-    from app.documents import imports as module, store
+    from app.documents import imports as module, extraction
     imports = configured
     raw, calls = sample(extension), []
     local = client.post('/api/v1/documents', files={'file': ('local.' + extension, raw)}).json()
@@ -237,7 +237,7 @@ def test_presentation_cloud_import_preserves_format_skips_local_ocr_and_separate
 
     monkeypatch.setattr(mineru.MinerUClient, 'parse', parse)
     monkeypatch.setattr(imports, 'images', lambda *args: pytest.fail('PPT must not use the PDF image OCR path'))
-    for owner in (module, store):
+    for owner in (module, extraction):
         monkeypatch.setattr(owner, 'runtime_ready', lambda *_: False)
         monkeypatch.setattr(owner, 'model_ready', lambda *_: False)
     path = f"/api/v1/documents/{doc['id']}"

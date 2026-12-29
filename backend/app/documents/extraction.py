@@ -4,13 +4,17 @@ import errno
 import io
 import re
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 from ..error_codes import DOCUMENT_PROBLEMS
 from ..errors import AppError, TaskInterrupted
+from ..recognition.model_catalog import model_ready, runtime_ready
 from .formatting import literal, table
+from .image_text import ImageText
 
 DOCUMENT_EXTENSIONS = ("pdf", "docx", "ppt", "pptx", "xlsx", "csv", "txt", "md")
+IMAGE_OCR_FORMATS = {"pdf", "docx", "pptx"}
 MAX_DOCUMENT_BYTES = 100 * 1024 * 1024
 MAX_TEXT = 5_000_000
 MAX_UNITS = 10_000
@@ -78,9 +82,35 @@ def validate_archive(path, extension):
             raise AppError("invalid_document", "Office 文档缺少内容类型清单。", reason="invalid_format")
 
 
+def select_ocr(settings, extension, option, *, supplied_cloud):
+    """冻结显式 OCR 选择；已有的云端 PPTX 不依赖本地图片识别。"""
+    settings = replace(settings, ocr_engine=option)
+    if extension in IMAGE_OCR_FORMATS and not (extension == "pptx" and supplied_cloud):
+        if not runtime_ready(option):
+            raise AppError("runtime_missing", "所选 OCR 模型的运行组件不可用，请在设置中检查。")
+        if not model_ready(settings, option):
+            raise AppError("model_not_downloaded", "所选 OCR 模型文件未准备好，请在设置中检查。")
+    return settings
+
+
+def local_content(path, extension, settings, diagnostics, *, use_import_format, check_stop=None):
+    """只从本地原件构造内容；直接上传的 PDF 保留文本，导入流程的 PDF 使用转义后的 Markdown。"""
+    images = ImageText(settings, diagnostics, check_stop) if check_stop is not None else ImageText(settings, diagnostics)
+    content = extract(path, extension, images)
+    if extension == "pdf" and use_import_format:
+        for unit in content["units"]:
+            unit.update(text=literal(unit["text"]), format="markdown")
+        content["character_count"] = sum(len(unit["text"]) for unit in content["units"])
+    return content
+
+
+def set_ocr_metadata(content, extension, engine):
+    if extension in IMAGE_OCR_FORMATS:
+        content["ocr_option"] = engine
+
+
 # 按文件格式分派本地提取，并统一约束来源块数量、文字量及输出结构。
 def extract(path: Path, extension: str, images=None):
-    from .image_text import ImageText
     images = images if images is not None else ImageText()
     units, warnings = [], []
     count = 0
