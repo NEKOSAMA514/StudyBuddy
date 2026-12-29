@@ -32,7 +32,7 @@ def document_router(service):
         from ..errors import AppError
         result = service.extraction_status(identifier)
         if result is None:
-            raise AppError("document_missing", "文档提取记录不存在或资料已被删除。", 404)
+            raise AppError("document_missing", "未找到这份文档的提取记录。", 404)
         return result
 
     @router.get("/{identifier}/content")

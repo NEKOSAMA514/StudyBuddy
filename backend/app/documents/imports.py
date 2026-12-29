@@ -1,6 +1,8 @@
 """已确认的文档导入：单文件后台提取、批次恢复和一次性笔记提交。"""
 import json
 import logging
+import math
+import re
 import shutil
 import threading
 import uuid
@@ -14,13 +16,17 @@ from ..db import Document, DocumentTask
 from ..errors import AppError, TaskInterrupted, invalid_input
 from ..settings.model_profiles import for_profile, find, task_model_config, execution_settings
 from ..util.json_io import atomic_json
-from .extraction import EXTRACTION_VERSION, MAX_TEXT, MAX_UNITS, document_io_error, format_error, validate_archive
+from .extraction import DOCUMENT_EXTENSIONS, EXTRACTION_VERSION, MAX_TEXT, MAX_UNITS, document_io_error, format_error, validate_archive
 from .pdf import PdfDocument, page_images, image_entries
 from .image_text import ImageText
 from .mineru import MinerUClient, MODES, CLOUD_FORMATS, page_markdown, supplement, read_json, remote_state, confirmed_failure
 from ..recognition.model_catalog import model_ready, runtime_ready
 
 ACTIVE = {"queued", "running"}
+RECOVERABLE = ACTIVE | {"interrupted"}
+PARSERS = ("local", *MODES)
+IMPORT_STATUSES = (*RECOVERABLE, "failed", "done")
+OCR_FIELDS = ("ocr_engine", "ocr_languages", "ocr_min_confidence", "asr_threads")
 BATCH_LIMITS = {"mineru_agent": (20, 10 * 1024 * 1024), "mineru_vlm": (200, 200 * 1024 * 1024)}
 
 
@@ -31,6 +37,72 @@ def _extraction_receipt(source_id, state):
     }
 
 
+def _finite_number(text):
+    number = float(text)
+    if not math.isfinite(number):
+        raise ValueError("non-finite import state number")
+    return number
+
+
+def _identifier(value):
+    return isinstance(value, str) and re.fullmatch(r"[\w-][\w.-]*", value) is not None
+
+
+def _record_problem(state, retry):
+    """只读最小契约：终态旧回执可以很稀疏，真正要执行才需要完整的提交身份与快照。"""
+    if not isinstance(state, dict) or state.get("status") not in IMPORT_STATUSES:
+        return "status"
+    for key in ("document_id", "task_id"):
+        value = state.get(key)
+        if value is not None and not (key == "task_id" and value == "") and not _identifier(value):
+            return key
+    if state.get("parser") is not None and state["parser"] not in PARSERS:
+        return "parser"
+    for key in ("progress", "error"):
+        if state.get(key) is not None and not isinstance(state[key], dict):
+            return key
+    if state["status"] not in RECOVERABLE and not (retry and state["status"] == "failed"):
+        return None
+
+    if state.get("parser") not in PARSERS or not _identifier(state.get("run_id")):
+        return "parser_run"
+    runs = state.get("parser_runs", {})  # 旧版没有解析器切换历史。
+    if (not isinstance(runs, dict) or any(k not in PARSERS or not _identifier(v) for k, v in runs.items())
+            or runs.get(state["parser"], state["run_id"]) != state["run_id"]):
+        return "parser_runs"
+    if "document_id" not in state or not isinstance(state.get("progress"), dict):
+        return "material"
+    if not state["document_id"]:
+        extensions = CLOUD_FORMATS if state["parser"] in MODES else DOCUMENT_EXTENSIONS
+        if (not isinstance(state.get("extension"), str) or state["extension"] not in extensions
+                or not isinstance(state.get("original"), str)
+                or not re.fullmatch(r"(?:pending:)?[0-9a-f]{64}", state["original"])):
+            return "material"
+    ocr = state.get("ocr")
+    if (not isinstance(ocr, dict) or ocr.get("ocr_engine") != "rapidocr" or any(k not in OCR_FIELDS for k in ocr)
+            or not isinstance(ocr.get("ocr_languages", ""), str) or type(ocr.get("asr_threads", 1)) is not int
+            or type(ocr.get("ocr_min_confidence", 0)) not in (int, float)):
+        return "ocr"
+    model = state.get("model")
+    if "model" not in state or (model is None and state.get("task_id")):
+        return "submission"
+    if model is not None and (not _identifier(state.get("task_id")) or not isinstance(model, dict)
+            or not all(isinstance(model.get(k), str) and model[k] for k in ("model", "provider"))
+            or type(model.get("llm_input_text_limit")) is not int or model["llm_input_text_limit"] <= 0
+            or not isinstance(model.get("llm_output_tokens", {}), dict)
+            or (model.get("llm_profile_id") and not isinstance(model.get("llm_base_url"), str))):
+        return "submission"
+    return None
+
+
+class _CorruptImport(AppError):
+    def __init__(self, source_id, document_id):
+        super().__init__("invalid_document_task_state",
+                         f"来源 {source_id} 的文档导入记录损坏。原件和状态文件已保留；不能确认归属时，不会重试、删除或重新提交。",
+                         409, stage="document_import", reason="corrupt_import_state")
+        self.document_id = document_id
+
+
 class DocumentImports:
     def __init__(self, documents, analyses, get_settings, sessions, diagnostics, operation_lock):
         self.documents, self.analyses = documents, analyses
@@ -39,6 +111,7 @@ class DocumentImports:
         self.root = get_settings().data_dir / "_document_imports"
         self.root.mkdir(exist_ok=True)
         self.lock = threading.RLock()
+        self._corrupt_reports = {}
         self.stopping = threading.Event()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="document-import")
 
@@ -46,9 +119,51 @@ class DocumentImports:
         self.documents.folder(identifier)  # 与资料接口同样的路径检查。
         return self.root / identifier
 
-    def state(self, identifier):
+    def _paths(self, *, oldest_first=False):
+        # glob 会吞掉目录枚举错误；只允许某个来源没有 state.json。
+        paths = []
+        for folder in self.root.iterdir():
+            path = folder / "state.json"
+            try:
+                stamp = path.stat().st_mtime_ns
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            paths.append((stamp, path))
+        if oldest_first:
+            paths.sort(key=lambda item: item[0])
+        return [path for _, path in paths]
+
+    def _read_state(self, path, *, retry=False):
+        source_id = path.parent.name
+        try:
+            raw = path.read_text(encoding="utf-8")
+            state = json.loads(raw, parse_float=_finite_number, parse_constant=_finite_number)
+            # Python 接受单独的 UTF-16 代理项，但回执和原子保存都必须能编码为 UTF-8。
+            if "\\ud" in raw or "\\uD" in raw:
+                json.dumps(state, ensure_ascii=False).encode("utf-8")
+        except FileNotFoundError:
+            self.root.stat()  # 根目录丢失不是「从未提交」。
+            return None
+        except (ValueError, RecursionError):
+            state, problem = None, "json"
+        else:
+            problem = _record_problem(state, retry)
+            if problem is None:
+                return state
+        target = state.get("document_id") if isinstance(state, dict) else None
+        error = _CorruptImport(source_id, target if _identifier(target) else None)
+        # 仅缓存诊断引用，不缓存状态或写许可；每次仍从原文件判断。不要记文件正文。
+        revision = (path.stat().st_mtime_ns, problem)
+        saved = self._corrupt_reports.get(source_id)
+        if saved is None or saved[0] != revision:
+            reference = self.diagnostics.record(error.code, error.message, error, source_id=source_id, field=problem)
+            self._corrupt_reports[source_id] = revision, reference
+        error.reference = self._corrupt_reports[source_id][1]
+        raise error from None
+
+    def state(self, identifier, *, retry=False):
         with self.lock:
-            return read_json(self.folder(identifier) / "state.json")
+            return self._read_state(self.folder(identifier) / "state.json", retry=retry)
 
     def write(self, identifier, state):
         with self.lock:
@@ -56,30 +171,62 @@ class DocumentImports:
             folder.mkdir(exist_ok=True)
             atomic_json(folder / "state.json", state)
 
+    def _deletion_state(self, identifier):
+        # 展示的「最新一行」不能证明所有关联导入都空闲；截断文件也不能证明与正式编号无关。
+        sources, busy = [], False
+        with self.lock:
+            for path in self._paths():
+                source = path.parent.name
+                try:
+                    state = self._read_state(path)
+                except _CorruptImport as exc:
+                    if source == identifier or exc.document_id in (None, identifier):
+                        raise
+                    continue
+                if state is not None and identifier in (source, state.get("document_id")):
+                    sources.append(path.parent)
+                    busy = busy or state["status"] in ACTIVE
+        return busy, sources
+
     def active(self, identifier):
-        value = self.summaries().get(identifier)
-        return bool(value and value["status"] in ACTIVE)
+        return self._deletion_state(identifier)[0]
+
+    def idle_sources(self, identifier):
+        busy, sources = self._deletion_state(identifier)
+        if busy:
+            raise AppError("document_busy", "此文档正在后台提取，请等待完成后删除。", 409)
+        return sources
 
     def public(self, identifier):
         state = self.state(identifier)
-        if not state:
+        return self._public_state(identifier, state)
+
+    def _public_state(self, identifier, state):
+        if state is None:
             return None
         # 已删除的资料不能借历史导入记录重新打开。
         with self.sessions() as session:
             if session.get(Document, state.get("document_id") or identifier) is None:
-                return None
+                raise AppError("document_missing", "导入记录仍在，但找不到对应的资料，可能已被删除。", 404)
         return _extraction_receipt(identifier, state)
 
     def summaries(self):
         # 一次读取每份导入状态，不能在资料列表中按每行反复扫描全部文件。
         result = {}
         with self.lock:
-            paths = sorted(self.root.glob("*/state.json"), key=lambda path: path.stat().st_mtime_ns)
-            for path in paths:
-                state = read_json(path)
+            for path, state in self._readable_states(oldest_first=True):
                 target = state.get("document_id") or path.parent.name
                 result[target] = _extraction_receipt(path.parent.name, state)
         return result
+
+    def _readable_states(self, *, oldest_first=False):
+        for path in self._paths(oldest_first=oldest_first):
+            try:
+                state = self._read_state(path)
+            except _CorruptImport:
+                continue
+            if state is not None:
+                yield path, state
 
     def report(self, identifier, branch, stage, message):
         with self.lock:
@@ -92,9 +239,9 @@ class DocumentImports:
         with self.operation_lock, self.lock:
             if self.stopping.is_set():
                 raise AppError("document_busy", "服务正在关闭，请稍后重试。", 409)
-            previous = self.state(identifier)
+            previous = self.state(identifier, retry=True)
             if previous and previous["status"] in ACTIVE | {"done"}:
-                return self.public(identifier)
+                return self._public_state(identifier, previous)
             current = self.get_settings()
             with self.sessions() as session:
                 row = self.documents.get(session, (previous.get("document_id") or identifier) if previous else identifier)
@@ -126,7 +273,7 @@ class DocumentImports:
                     if not settings.llm_key:
                         raise AppError("model_not_configured", "请先在设置中填写所选 API 配置的密钥。")
                     model = task_model_config(replace(settings, note_style=value.note_style or settings.note_style))
-                task_id = (previous and previous["task_id"]) or uuid.uuid4().hex
+                task_id = (previous and previous.get("task_id")) or uuid.uuid4().hex
             else:
                 model, task_id = None, None
             # 整份改用本地提取若也失败，切回原解析器时仍须沿用原批次及未知提交标志。
@@ -137,7 +284,7 @@ class DocumentImports:
                 state = previous
                 state.update(status="queued", error=None, model=model, task_id=task_id)
             else:
-                ocr = {key: getattr(current, key) for key in ("ocr_engine", "ocr_languages", "ocr_min_confidence", "asr_threads")}
+                ocr = {key: getattr(current, key) for key in OCR_FIELDS}
                 ocr["ocr_engine"] = value.ocr_option or current.ocr_engine
                 state = {"status": "queued", "parser": mode, "extension": extension, "original": original,
                          "model": model,
@@ -152,16 +299,16 @@ class DocumentImports:
                         path.unlink()
             self.write(identifier, state)
             self.executor.submit(self.run, identifier)
-            return self.public(identifier)
+            return self._public_state(identifier, state)
 
     # 服务启动后重新排入未完成导入，正式材料和已提交任务由执行时查重复用。
     def recover(self):
-        for path in self.root.glob("*/state.json"):
-            state = read_json(path)
-            if state["status"] in ACTIVE or state["status"] == "interrupted":
-                state["status"] = "queued"
-                self.write(path.parent.name, state)
-                self.executor.submit(self.run, path.parent.name)
+        with self.lock:
+            for path, state in self._readable_states():
+                if state["status"] in RECOVERABLE:
+                    state["status"] = "queued"
+                    self.write(path.parent.name, state)
+                    self.executor.submit(self.run, path.parent.name)
 
     def check(self):
         if self.stopping.is_set():
@@ -180,7 +327,7 @@ class DocumentImports:
             state["status"] = "running"
             self.write(identifier, state)
             # 数据库提交成功、导入状态尚未落盘时重启，不需要再次解析配置或创建任务。
-            task_id = state["task_id"]
+            task_id = state.get("task_id")
             if task_id:
                 with self.sessions() as session:
                     submitted = session.get(DocumentTask, task_id)
@@ -229,6 +376,8 @@ class DocumentImports:
                 state = self.state(identifier)
                 state.update(status="done", task_id=task_id, error=None)
                 self.write(identifier, state)
+        except _CorruptImport:
+            return  # 入队后文件才损坏：读取处已记录，不能再写 failed。
         except TaskInterrupted:
             with self.lock:
                 state = self.state(identifier)
@@ -398,14 +547,12 @@ class DocumentImports:
         logging.getLogger("studybuddy").info("document_import_shutdown_waiting; waiting for OCR safe point and saved state")
         self.executor.shutdown(wait=True)
 
-    def discard(self, identifier):
-        """资料删除提交后清理其提取副本；不扫描正式资料或其他目录。"""
+    def discard(self, identifier, *, sources=None):
+        """只清理锁内已确认归属的空闲来源；直接调用时也不能跳过检查。"""
         with self.lock:
-            for path in self.root.glob("*/state.json"):
-                state = read_json(path)
-                if path.parent.name != identifier and state.get("document_id") != identifier:
-                    continue
-                target = path.parent.resolve()
-                if target.parent != self.root.resolve() or path.parent.is_symlink() or path.parent.is_junction():
+            for folder in self.idle_sources(identifier) if sources is None else sources:
+                target = folder.resolve()
+                if target.parent != self.root.resolve() or folder.is_symlink() or folder.is_junction():
                     raise AppError("invalid_document", "提取缓存目录不安全，未清理该路径。")
                 shutil.rmtree(target)
+                self._corrupt_reports.pop(folder.name, None)
