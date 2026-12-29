@@ -58,7 +58,7 @@ def test_unknown_error_uses_fixed_summary_and_keeps_detail(tmp_path):
 
 
 @pytest.mark.parametrize("path,message", [
-    ("/api/v1/documents/missing/extraction", "文档提取记录不存在或资料已被删除。"),
+    ("/api/v1/documents/missing/extraction", "未找到这份文档的提取记录。"),
     ("/api/v1/documents/missing/content", "文档不存在或已被删除。"),
 ])
 def test_document_missing_returns_specific_summary_and_matching_log(client, app, path, message):
