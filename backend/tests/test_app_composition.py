@@ -198,3 +198,52 @@ def test_lifespan_preserves_start_and_close_order(app, tmp_path, monkeypatch, st
         assert events == (["start"] if start_worker else [])
     expected = ["start", "mind_maps", "imports", "stop"] if start_worker else ["mind_maps", "imports"]
     assert events == expected + ["model_downloads", "playback", "downloads", "diagnostics"]
+
+
+def test_failed_recovery_releases_resources_without_replacing_the_cause(tmp_path, monkeypatch):
+    from app.config import Settings
+    from app.note_mind_maps import MindMaps
+
+    settings = Settings(data_dir=tmp_path / "data", model_dir=tmp_path / "models",
+                        log_dir=tmp_path / "log", static_dir=tmp_path / "absent")
+    composed = create_app(settings)
+    worker, imports = composed.state.worker, composed.state.document_imports
+    original = OSError("injected import recovery failure")
+    entered, jobs = threading.Event(), []
+
+    def import_work():
+        entered.set()
+        return imports.stopping.wait(5)
+
+    def recover():
+        assert worker.thread.is_alive()
+        jobs.append(imports.executor.submit(import_work))
+        assert entered.wait(5)
+        raise original
+
+    close_maps = MindMaps.close
+    async def fail_close(maps):
+        await close_maps(maps)
+        raise RuntimeError("injected mind map close failure")
+
+    monkeypatch.setattr(imports, "recover", recover)
+    monkeypatch.setattr(MindMaps, "close", fail_close)
+    try:
+        with pytest.raises(OSError) as failed, TestClient(composed):
+            pytest.fail("startup must not serve requests after recovery fails")
+        assert failed.value is original
+        assert not worker.thread.is_alive() and worker.stopping.is_set()
+        assert jobs[0].done() and jobs[0].result()
+        with pytest.raises(RuntimeError, match="shutdown"):
+            imports.executor.submit(lambda: None)
+        assert composed.state.downloads.closed and composed.state.playback.closed
+        assert composed.state.video_downloads.stop.is_set()
+        assert any("mind_maps" in note for note in original.__notes__)
+        reports = [path.read_text(encoding="utf-8") for path in composed.state.diagnostics.directory.glob("*.log")]
+        assert any("mind_maps" in report and "injected mind map close failure" in report for report in reports)
+    finally:
+        # 旧实现或回归也不能让测试泄漏线程；以上断言全部发生在兜底前。
+        if worker.thread.is_alive():
+            worker.stop()
+        if not imports.stopping.is_set():
+            imports.close()
