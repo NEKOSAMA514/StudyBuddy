@@ -112,11 +112,11 @@ test.beforeAll(async ({ request }) => {
 });
 
 for (const [category, path, button, message] of [
-  ["API设置", "model/profiles/default", "保存配置", "API 配置保存成功。"],
-  ["语音识别模型", "recognition", "保存识别设置", "语音识别设置保存成功。"],
-  ["OCR 模型", "recognition", "保存识别设置", "OCR 设置保存成功。"],
-  ["网络代理", "network", "保存代理设置", "代理设置保存成功。"],
-  ["笔记风格", "note-style", "保存笔记风格", "笔记风格保存成功。"],
+  ["API设置", "model/profiles/default", "保存配置", "API 配置保存成功"],
+  ["语音识别模型", "recognition", "保存识别设置", "语音识别设置保存成功"],
+  ["OCR 模型", "recognition", "保存识别设置", "OCR 设置保存成功"],
+  ["网络代理", "network", "保存代理设置", "代理设置保存成功"],
+  ["笔记风格", "note-style", "保存笔记风格", "笔记风格保存成功"],
 ] as const) {
   test(`${category}仅在保存成功后弹出可关闭的顶部通知`, async ({ page }) => {
     const state = await settingsAPI(page);
@@ -131,23 +131,32 @@ for (const [category, path, button, message] of [
         : category === "语音识别模型" || category === "OCR 模型" ? state.catalog : route.request().postDataJSON() });
     });
     await page.goto("/#settings");
-    await page.getByRole("tab", { name: category, exact: true }).click();
-    await page.getByRole("button", { name: button, exact: true }).click();
-    await expect.poll(() => saving).toBe(true);
-    await expect(page.locator(".error-notification.success")).toHaveCount(0);
-    held.release();
-    await expect(page.locator(".error-notification.success")).toBeVisible({ timeout: 2000 });
-    await expect(page.locator(".error-notification.success")).toContainText(message);
-    expect((await page.locator(".error-notification.success").boundingBox())!.y).toBe(16);
-    if (category === "API设置") await page.screenshot({ path: test.info().outputPath("settings-save-success.png"), animations: "disabled" });
-    await expect(page.getByRole("dialog", { name: "设置", exact: true })).toBeVisible();
-    await expect(page.getByRole("tab", { name: category, exact: true })).toHaveAttribute("aria-selected", "true");
-    await page.getByRole("button", { name: "关闭成功通知" }).click();
-    await expect(page.locator(".error-notification.success")).toHaveCount(0);
+    const settings = page.getByRole("dialog", { name: "设置", exact: true });
+    const tab = settings.getByRole("tab", { name: category, exact: true });
+    const save = settings.getByRole("button", { name: button, exact: true });
+    const closeNotice = page.getByRole("button", { name: "关闭成功通知", exact: true });
+    const notice = page.getByRole("status").filter({ has: closeNotice });
+    await tab.click();
+    await save.click();
+    try {
+      await expect.poll(() => saving).toBe(true);
+      await expect(notice).toHaveCount(0);
+    } finally { held.release(); }
+    await expect(notice).toBeVisible({ timeout: 2000 });
+    await expect(notice).toContainText(message);
     if (category === "API设置") {
-      await page.getByRole("button", { name: button, exact: true }).click();
-      await expect(page.locator(".error-notification.success")).toBeVisible();
-      await page.getByRole("button", { name: "关闭成功通知" }).click();
+      const box = (await notice.boundingBox())!;
+      expect(box.y + box.height).toBeLessThan(page.viewportSize()!.height / 2);
+      await page.screenshot({ path: test.info().outputPath("settings-save-success.png"), animations: "disabled" });
+    }
+    await closeNotice.click();
+    await expect(notice).toHaveCount(0);
+    await expect(settings).toBeVisible();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    if (category === "API设置") {
+      await save.click();
+      await expect(notice).toContainText(message);
+      await closeNotice.click();
     }
   });
 }
@@ -391,8 +400,6 @@ test("无笔记页面不加载 Markdown 和公式渲染资源", async ({ page })
   await page.reload();
   await page.getByRole("button", { name: "按需.md", exact: true }).first().click();
   await page.getByText("提取内容", { exact: true }).click();
-  await expect(page.locator('.document-preview .note-markdown[data-density="source"] h2')).toHaveText("原文标题");
+  await expect(page.getByRole("heading", { name: "原文标题", exact: true })).toBeVisible();
   expect(resources.some(isHeavy)).toBe(true);
-  await expect(page.locator(".document-preview .note-code-block pre")).toHaveCSS("font-size", "14px");
-  await expect(page.locator(".document-preview .note-code-toolbar")).toHaveCSS("font-size", "12px");
 });

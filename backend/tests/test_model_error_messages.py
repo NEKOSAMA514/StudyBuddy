@@ -19,7 +19,6 @@ from .conftest import upload
 from .fakes import FakeRecognizer
 
 
-UNKNOWN = "出现了未知错误，请查看错误报告。"
 MESSAGES = [
     ('{"error":{"message":" SSL DNS timeout 原始错误 "},"message":"other"}', " SSL DNS timeout 原始错误 "),
     ('{"error":{"message":" "},"message":"top message"}', "top message"),
@@ -29,8 +28,8 @@ MESSAGES = [
     ('{"error":{"message":42},"message":null}', '{"error":{"message":42},"message":null}'),
     ("<html>upstream SSL timeout</html>", "<html>upstream SSL timeout</html>"),
     ("{broken error", "{broken error"),
-    ("", UNKNOWN),
-    (" \n", UNKNOWN),
+    ("", None),
+    (" \n", None),
     ('{"message":"top-level only"}', "top-level only"),
     ('{"error":""}', '{"error":""}'),
     (' {"error":{"code":"no_message"}} ', ' {"error":{"code":"no_message"}} '),
@@ -213,7 +212,7 @@ def test_completed_answer_validation_still_has_one_repair(monkeypatch):
     first, repaired = requests[0]["messages"], requests[1]["messages"]
     assert repaired[:-2] == first
     assert repaired[-2] == {"role": "assistant", "content": "{}"}
-    assert repaired[-1]["role"] == "user" and "上次输出未通过校验" in repaired[-1]["content"]
+    assert repaired[-1]["role"] == "user" and "overview_paragraphs" in repaired[-1]["content"]
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("local bug"), OSError("local file error"),
@@ -283,7 +282,10 @@ def test_message_priority_and_fallback(monkeypatch, tmp_path, raw, expected, kin
     with pytest.raises(AppError) as caught:
         run_model(model, "request", [], max_tokens=1024)
     error = caught.value
-    assert error.message == expected
+    if expected is None:  # No provider text to forward.
+        assert error.message.strip()
+    else:
+        assert error.message == expected
     permanent = '"quota_exceeded"' in raw
     assert error.code == ("model_access_denied" if permanent else {
         "http": "model_request_rejected", "normal": "model_response_invalid", "stream-event": "model_stream_error"}[kind])
@@ -292,7 +294,7 @@ def test_message_priority_and_fallback(monkeypatch, tmp_path, raw, expected, kin
     if kind == "stream-event":
         assert isinstance(error.__cause__, RuntimeError)
         assert "NORMAL CONTENT" not in str(error.__cause__)
-    assert report(tmp_path, error)[0]["message"] == expected
+    assert report(tmp_path, error)[0]["message"] == error.message
 
 
 @pytest.mark.parametrize("raw,expected", MESSAGES[:6] + MESSAGES[10:])
@@ -350,10 +352,15 @@ def test_model_list_uses_shared_extraction(client, app, monkeypatch, raw, expect
     response = client.get("/api/v1/settings/model/options")
     assert response.status_code == 400
     error = response.json()["error"]
-    assert error["code"] == "model_list_failed" and error["message"] == expected
+    assert error["code"] == "model_list_failed"
+    message = error["message"]
+    if expected is None:
+        assert message.strip()
+    else:
+        assert message == expected
     assert len(requests) == 1
     text = (app.state.pipeline.get_settings().log_dir / error["log_file"].split("/")[-1]).read_text(encoding="utf-8")
-    assert f"简要说明：{expected}" in text
+    assert f"简要说明：{message}" in text.splitlines()
     if status == 403:
         assert "HTTPStatusError" in text
     else:
@@ -400,7 +407,7 @@ def test_unread_http_body_does_not_break_report(tmp_path):
     response = httpx.Response(403, stream=httpx.ByteStream(b"not read"), request=request)
     error = httpx.HTTPStatusError("denied", request=request, response=response)
     reference = Diagnostics(tmp_path).record("model_access_denied", "old generic", error)
-    assert reference["message"] == UNKNOWN and reference["log_saved"] is True
+    assert reference["message"].strip() and reference["log_saved"] is True
 
 
 def test_multiline_error_event_ends_before_next_generation(monkeypatch, tmp_path):

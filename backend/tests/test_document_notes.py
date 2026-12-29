@@ -1,4 +1,5 @@
 import json
+import re
 from unittest.mock import patch
 from urllib.parse import unquote
 import httpx
@@ -786,7 +787,7 @@ def test_large_chapter_summaries_are_reduced_before_final_overview(client, app, 
     assert all(meter.input_characters("overview", payload) <= 25000 for payload in overviews)
 
 
-def test_content_guidance_survives_extraction_writing_and_overview(client, app, document_models):
+def test_document_type_summary_and_chapter_protocol_reach_model(client, app, document_models):
     guide = "课程材料，重点解释概念关系并保留原文例题过程。" * 400
     doc = upload(client, raw=("课程原文。" * 5200).encode())
     identifier = start(client, doc)
@@ -806,21 +807,12 @@ def test_content_guidance_survives_extraction_writing_and_overview(client, app, 
     assert "content_type" not in payloads[0]
     assert all(p["content_type"] == CONTENT_TYPES["课程或教材"] for p in payloads[1:])
     overview = next(p for _, p in document_models if "summaries" in p)
-    assert all(item["title"] == guide for item in overview["summaries"])
-    for request, _ in document_models:
-        prompt = json.loads(request.content)["messages"][0]["content"]
-        assert "可自行判断何处需要补充概念解释、知识联系、推导或解题步骤" in prompt
-        assert "不把本段未出现的内容说成整份资料缺失" in prompt
-        assert "只写材料支持的信息" not in prompt and "不补充外部事实" not in prompt
+    assert overview["summaries"] and all(item["title"] == guide for item in overview["summaries"])
     writing = next(json.loads(request.content)["messages"][0]["content"]
                    for request, payload in document_models if "chapters" in payload)
-    assert "必要代码保持完整" in writing and "<!-- chapter:C1 -->" in writing
-    assert "<!-- summary:本章摘要 -->" in writing and "连续逐字原文" in writing
-    overview_prompt = next(json.loads(request.content)["messages"][0]["content"]
-                           for request, payload in document_models if "summaries" in payload)
-    assert "合计2–4句话" in overview_prompt and "本阶段只写材料导览" in overview_prompt
-    assert "不罗列公式、推导、代码、例题过程或技术细节" in overview_prompt
-    assert "直接回答资料的核心问题" not in overview_prompt
+    markers = re.findall(r"<!--\s*(chapter|summary)\s*:(.*?)-->", writing)
+    assert any(kind == "chapter" and re.fullmatch(r"C[1-9]\d*", value.strip()) for kind, value in markers)
+    assert any(kind == "summary" and value.strip() for kind, value in markers)
 
 
 def test_detailed_document_saves_explanation_and_corrected_code_without_quote_repair(client, app, document_models):

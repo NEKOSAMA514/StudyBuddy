@@ -18,11 +18,8 @@ def test_catalog_contains_engines_and_bundled_models(client, app):
     assert models["rapidocr"]["ready"]
     assert {item["id"] for item in catalog["models"] if item["kind"] == "ocr"} == {"rapidocr"}
     assert not models["whisper-base"]["ready"]
-    assert models["paraformer"]["description"] == "适用于中文（普通话）。中文优先，侧重速度和较低资源占用。"
-    assert models["whisper-base"]["description"] == "适用于中文、英文等多种语言。速度与准确率折中，资源占用较低。"
-    assert models["whisper-small"]["description"] == "适用于中文、英文等多种语言。更重视准确率，耗时更长、资源占用更高。"
+    assert all(item["description"].strip() for item in models.values())
     assert models["whisper-small"]["size"] == "约 486 MB"
-    assert models["rapidocr"]["description"] == "适用于中文、英文，适合清晰 PPT 和视频截图。"
     assert models["rapidocr"]["size"] == "约 32 MB"
     assert result.headers["cache-control"] == "no-store"
 

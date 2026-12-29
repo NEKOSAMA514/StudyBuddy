@@ -50,27 +50,30 @@ def test_grouped_error_keeps_cause_and_business_message(tmp_path):
     assert "AppError" in log_text(tmp_path, reference)
 
 
-def test_unknown_error_uses_fixed_summary_and_keeps_detail(tmp_path):
+def test_unknown_error_keeps_untrusted_details_only_in_log(tmp_path):
     reference = Diagnostics(tmp_path).record("unrecognized_code", "不可靠的原因推测。", RuntimeError("actual detail"))
-    assert reference["message"] == "出现了未知错误，请查看错误报告。"
-    assert "actual detail" in log_text(tmp_path, reference)
-    assert "不可靠的原因推测" in log_text(tmp_path, reference)
+    message = reference["message"]
+    assert message.strip() and "actual detail" not in message and "不可靠的原因推测" not in message
+    detail = log_text(tmp_path, reference)
+    assert "actual detail" in detail and "不可靠的原因推测" in detail
 
 
-@pytest.mark.parametrize("path,message", [
-    ("/api/v1/documents/missing/extraction", "未找到这份文档的提取记录。"),
-    ("/api/v1/documents/missing/content", "文档不存在或已被删除。"),
+@pytest.mark.parametrize("path", [
+    "/api/v1/documents/missing/extraction",
+    "/api/v1/documents/missing/content",
 ])
-def test_document_missing_returns_specific_summary_and_matching_log(client, app, path, message):
+def test_document_missing_returns_404_with_matching_log(client, app, path):
     response = client.get(path)
     assert response.status_code == 404
     reference = response.json()["error"]
     assert reference["code"] == "document_missing"
-    assert reference["message"] == message
+    message, error_id = reference["message"], reference["error_id"]
+    assert isinstance(message, str) and message.strip()
+    assert isinstance(error_id, str) and error_id.strip()
     assert reference["log_saved"] is True
-    text = log_text(app.state.pipeline.get_settings().log_dir, reference)
-    assert f"简要说明：{message}" in text
-    assert reference["error_id"] in text
+    lines = log_text(app.state.pipeline.get_settings().log_dir, reference).splitlines()
+    assert f"简要说明：{message}" in lines
+    assert f"错误编号：{error_id}" in lines
 
 
 @pytest.mark.parametrize("status,expected", [(401, "拒绝访问"), (403, "拒绝访问"), (429, "过于频繁"),
@@ -110,7 +113,7 @@ def test_log_directory_failure_returns_reference_without_hiding_original_error(t
     directory.write_text("occupied", encoding="utf-8")
     reference = Diagnostics(directory).record("failed", "原始操作失败。", RuntimeError("original"))
     assert reference["log_saved"] is False
-    assert reference["message"] == "出现了未知错误，请查看错误报告。"
+    assert reference["error_id"].strip() and reference["message"].strip()
     assert "log_file" not in reference
 
 

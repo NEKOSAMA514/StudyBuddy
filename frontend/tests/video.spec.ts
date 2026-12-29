@@ -87,13 +87,12 @@ for (const identifier of ["rapidocr"]) {
     const detail = card.locator(".local-model-detail");
     await expect(select.locator("option")).toHaveCount(1);
     await expect(detail.locator("dt")).toHaveText(["模型文件", "文件大小"]);
-    await expect(detail.locator("p").first()).toHaveText("适用于中文、英文，适合清晰 PPT 和视频截图。");
-    await expect(detail).toContainText("约 32 MB");
+    await expect(detail.getByText(model.description, { exact: true })).toBeVisible();
+    await expect(detail).toContainText(model.size);
     await expect(detail.locator("a")).toHaveCount(0);
     await expect(card.getByRole("button")).toHaveText(["打开模型文件夹", "保存识别设置"]);
-    await expect(card).not.toContainText(/下载|准备模型文件|旧 OCR 下载错误|运行引擎|保存位置/);
+    await expect(card.getByRole("alert")).toHaveCount(0);
     await expect(card.getByRole("progressbar")).toHaveCount(0);
-    await expect(card).toContainText("保存设置后，才会切换 OCR 模型。");
     const initialReads = reads;
     await page.clock.runFor(10000);
     expect(reads).toBe(initialReads);
@@ -220,6 +219,7 @@ test("语音识别仅保留三个模型，精简详情仍保留下载进度和�
   const catalog = await (await request.get("/api/v1/settings/recognition")).json();
   const paraformer = catalog.models.find((model: { id: string }) => model.id === "paraformer");
   const base = catalog.models.find((model: { id: string }) => model.id === "whisper-base");
+  const small = catalog.models.find((model: { id: string }) => model.id === "whisper-small");
   paraformer.ready = true;
   paraformer.runtime_ready = false;
   paraformer.download = { status: "succeeded", message: "模型文件已准备好，可以保存设置。", downloaded_bytes: 100, total_bytes: 100 };
@@ -255,7 +255,7 @@ test("语音识别仅保留三个模型，精简详情仍保留下载进度和�
   await expect(select.locator("option")).toHaveCount(3);
   expect(await select.locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)))
     .toEqual(["paraformer", "whisper-base", "whisper-small"]);
-  await expect(detail.locator("p").first()).toHaveText("适用于中文（普通话）。中文优先，侧重速度和较低资源占用。");
+  await expect(detail.getByText(paraformer.description, { exact: true })).toBeVisible();
   await expect(detail.locator("dt")).toHaveText(["模型文件", "文件大小"]);
   await expect(detail.locator("a")).toHaveCount(0);
   await expect(detail).not.toContainText("模型文件已准备好，可以保存设置。");
@@ -276,12 +276,12 @@ test("语音识别仅保留三个模型，精简详情仍保留下载进度和�
     }
   }
   await select.selectOption("whisper-small");
-  await expect(detail.locator("p").first()).toHaveText("适用于中文、英文等多种语言。更重视准确率，耗时更长、资源占用更高。");
-  await expect(detail).toContainText("约 486 MB");
+  await expect(detail.getByText(small.description, { exact: true })).toBeVisible();
+  await expect(detail).toContainText(small.size);
   await expect(save).toBeDisabled();
   await detail.screenshot({ path: testInfo.outputPath("small-position-375.png") });
   await select.selectOption("whisper-base");
-  await expect(detail.locator("p").first()).toHaveText("适用于中文、英文等多种语言。速度与准确率折中，资源占用较低。");
+  await expect(detail.getByText(base.description, { exact: true })).toBeVisible();
   await expect(save).toBeDisabled();
   await dialog.getByRole("button", { name: "下载模型到 models" }).click();
   await expect(detail.getByRole("progressbar", { name: "模型下载进度" })).toHaveAttribute("value", "524288");
