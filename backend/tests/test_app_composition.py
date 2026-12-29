@@ -178,7 +178,15 @@ def test_lifespan_preserves_start_and_close_order(app, tmp_path, monkeypatch, st
         events.append("start")
         original_start()
     monkeypatch.setattr(composed.state.worker, "start", start)
-    for obj, method, label in ((composed.state.worker, "stop", "stop"), (composed.state.playback, "close", "playback"),
+    from app.note_mind_maps import MindMaps
+    close_maps = MindMaps.close
+    async def close_mind_maps(maps):
+        assert composed.state.worker.stopping.is_set() is start_worker
+        events.append("mind_maps")
+        await close_maps(maps)
+    monkeypatch.setattr(MindMaps, "close", close_mind_maps)
+    for obj, method, label in ((composed.state.document_imports, "close", "imports"), (composed.state.worker, "stop", "stop"),
+                               (composed.state.downloads, "close", "model_downloads"), (composed.state.playback, "close", "playback"),
                                (composed.state.video_downloads, "close", "downloads"), (composed.state.diagnostics, "close", "diagnostics")):
         original = getattr(obj, method)
         def close(original=original, label=label):
@@ -188,4 +196,5 @@ def test_lifespan_preserves_start_and_close_order(app, tmp_path, monkeypatch, st
     with TestClient(composed) as client:
         assert client.get("/api/v1/health").status_code == 200
         assert events == (["start"] if start_worker else [])
-    assert events == (["start", "stop"] if start_worker else []) + ["playback", "downloads", "diagnostics"]
+    expected = ["start", "mind_maps", "imports", "stop"] if start_worker else ["mind_maps", "imports"]
+    assert events == expected + ["model_downloads", "playback", "downloads", "diagnostics"]

@@ -65,7 +65,7 @@ def create_app(settings=None, pipeline_factory=Pipeline, start_worker=True, docu
     playback = PlaybackCopies(diagnostics)
     mind_maps = MindMaps(current.read, sessions, diagnostics, mind_map_model_factory)
 
-    # 启动时恢复后台导入，退出时先等待任务清理，再释放下载和诊断资源。
+    # 正常关闭先停止领取，再等导图、导入和活动任务收尾，最后释放依赖资源。
     @asynccontextmanager
     async def lifespan(app):
         if start_worker:
@@ -74,14 +74,18 @@ def create_app(settings=None, pipeline_factory=Pipeline, start_worker=True, docu
         try:
             yield
         finally:
-            await mind_maps.close()
-            imports.close()
-            if start_worker:
-                worker.stop()
-            downloads.close()
-            playback.close()
-            video_downloads.close()
-            diagnostics.close()
+            try:
+                if start_worker:
+                    worker.request_stop()
+            finally:
+                await mind_maps.close()
+                imports.close()
+                if start_worker:
+                    worker.stop()
+                downloads.close()
+                playback.close()
+                video_downloads.close()
+                diagnostics.close()
 
     app = FastAPI(title="StudyBuddy · 本地视频分析", version="1.0.0", lifespan=lifespan)
     app.state.current_settings = current
