@@ -1,121 +1,107 @@
 # 开发与测试
 
-本页用于接手代码、选择修改入口和验证范围。首次安装见 [安装与使用](usage.md)，模块关系见 [架构](architecture.md)，公开语义见 [契约](contracts.md)。
+想从源码启动 StudyBuddy，先准备环境并构建一次前端。已有开发环境时，可以直接[定位代码](#从哪一段代码开始)或[选择验证方式](#按改动范围选择验证)。制作发行包见 [Windows 便携包](portable.md)。
 
-## 本机开发方式
+## 准备开发环境
 
-Windows 便携包的构建命令、输入和验收步骤见 [便携包说明](portable.md)。
+Windows x64 上安装 Miniconda，在 Miniconda Prompt 中进入仓库根目录，依次执行以下命令。
 
-先准备后端环境并构建一次前端。本机启动和测试分别使用 [start-local.ps1](../scripts/start-local.ps1) 和 [run-tests-local.ps1](../scripts/run-tests-local.ps1)。
-
-在两个已激活 Conda 环境的终端中分别运行，起始位置均为仓库根目录。
-
-后端终端：
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-local.ps1 -Reload
-```
-
-前端终端：
-
-```powershell
+```bat
+conda env create -f environment.yml
+conda activate studybuddy
 cd frontend
-npm run dev
+npm ci
+npm run build
+cd ..
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-local.ps1
 ```
 
-开发页默认使用 `http://localhost:5173`，将 API 代理到本机后端；正式页面默认在后端端口提供 `frontend/dist`。开发源文件热更新与正式构建不是同一份输出，后端启动脚本仍要求已有前端构建。端口与代理以 [vite.config.ts](../frontend/vite.config.ts) 和启动脚本为准。
+打开 [本机工作台](http://localhost:18000)。以后启动只需在仓库根目录激活环境，运行最后一行。按 Ctrl+C 退出，等后台工作收尾。
 
-语音模型、识别运行库、模型 API 和 MinerU 不是前端开发服务器提供的功能；开发页面也需要对应后端。调整凭据存储或启动路径时使用隔离数据目录，不用正式服务试验迁移。
+[环境定义](../environment.yml)提供 Python 3.12 和 Node.js 24。[后端依赖](../backend/requirements.txt)包含开发用的 `portable-ffmpeg-full`，启动和媒体测试脚本会解包 FFmpeg 与 FFprobe。前端依赖由 [npm 锁文件](../frontend/package-lock.json)固定。已有环境用 `conda env update -n studybuddy -f environment.yml` 同步，环境名按本机实际情况替换。前端依赖变化后，在 `frontend` 中重新运行 `npm ci`。
+
+### 边改边看
+
+在两个终端中激活环境，从仓库根目录分别运行以下命令。
+
+| 终端 | 命令 | 在哪里看结果 |
+| --- | --- | --- |
+| 后端 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-local.ps1 -Reload` | `http://localhost:18000` 提供 API 和上次构建的网页 |
+| 前端 | 进入 `frontend` 后运行 `npm run dev` | 打开 Vite 输出的地址，通常为 `http://localhost:5173` |
+
+[开发服务器](../frontend/vite.config.ts)把 API 请求转给本机后端。要在 18000 端口看到新的前端内容，请在 `frontend` 运行 `npm run build` 并刷新页面。
+
+**[日常启动脚本](../scripts/start-local.ps1)会使用仓库下的 `data/`。** 验证删除、恢复或配置迁移时，使用下方的隔离测试入口。
 
 ## 从哪一段代码开始
 
-| 修改内容 | 优先入口 |
-|---|---|
-| 服务装配、生命周期、共享依赖 | [后端 main](../backend/app/main.py)、[HTTP 边界](../backend/app/http.py) |
-| 视频登记、任务控制和执行 | [视频服务](../backend/app/videos/video_service.py)、[任务服务](../backend/app/videos/analysis_service.py)、[Pipeline](../backend/app/videos/pipeline.py) |
-| 文档上传、后台提取与任务 | [Store](../backend/app/documents/store.py)、[Imports](../backend/app/documents/imports.py)、[文档任务](../backend/app/documents/tasks.py) |
-| 模型请求和输出规则 | [共用客户端](../backend/app/analysis/llm.py)、[预算](../backend/app/analysis/budgets.py)、视频／文档各自的 prompts 和生成器 |
-| 设置、执行快照和加密 | [设置服务](../backend/app/settings/settings_service.py)、[连接快照](../backend/app/settings/model_profiles.py)、[私人存储](../backend/app/util/private_storage.py) |
-| 页面装配与文件状态 | [App](../frontend/src/App.tsx)、[文件 Hook](../frontend/src/files/useFiles.tsx)、[文档导入 Hook](../frontend/src/documents/useDocumentImport.ts) |
-| 任务恢复与阅读 | [任务跟踪](../frontend/src/shared/useTaskTracking.ts)、[作用域读取](../frontend/src/shared/useScopedRead.ts)、[笔记版本](../frontend/src/notes/useNoteVersions.ts) |
-| 样式与正文渲染 | [样式入口](../frontend/src/style.css)、[样式目录](../frontend/src/styles)、[Markdown](../frontend/src/notes/NoteMarkdown.tsx) |
+先在[开发者代码地图](architecture.md#开发者代码地图)找到负责这项行为的模块。沿着一次实际操作查下去，通常只需看几个入口。
 
-读流程时可先跟随一次视频上传到 `analyze → Worker → Pipeline`，再沿文档的 `Store → Imports → DocumentAnalyses → DocumentPipeline` 对照。任务、证据、材料和正文的职责不要只按相似函数名合并。
-
-前端 HTTP 解析集中在 [api.ts](../frontend/src/api.ts)，上传进度仍用 XMLHttpRequest 并复用相同解析规则。类型、通知和 B 站会话有独立业务入口；业务请求不从弹窗组件导入契约。样式先查已有主题变量和通用控件，区域文件负责布局，响应式覆盖在最后加载。
+| 现象 | 建议的阅读顺序 |
+| --- | --- |
+| 服务启动或退出异常 | [应用装配](../backend/app/main.py) → [工作线程](../backend/app/analysis/worker.py) → 具体任务的停止与恢复 |
+| 视频上传成功，生成进度没有更新 | [视频任务服务](../backend/app/videos/analysis_service.py) → [视频流程](../backend/app/videos/pipeline.py) → [页面跟踪](../frontend/src/shared/useTaskTracking.ts) |
+| 文档已提取，找不到对应笔记 | [导入回执](../backend/app/documents/imports.py) → [文档任务](../backend/app/documents/tasks.py) → [页面交接](../frontend/src/documents/useDocumentImport.ts) |
+| 调整设置后任务仍使用旧值 | [设置保存](../backend/app/settings/settings_service.py) → [连接快照](../backend/app/settings/model_profiles.py) → [继续与重试的规则](contracts.md#配置与执行快照) |
+| 阅读器正文或样式异常 | [版本选择](../frontend/src/notes/useNoteVersions.ts) → [Markdown 渲染](../frontend/src/notes/NoteMarkdown.tsx) → [样式入口](../frontend/src/style.css)和[分区样式](../frontend/src/styles) |
 
 ## 按改动范围选择验证
 
-优先执行能覆盖改动行为的最小检查。只有共享机制影响广、相关测试暴露连锁问题或明确要求时，才扩大到完整回归；仅改文档不默认启动服务、构建页面或运行全部业务测试。
+先写下用户应该看到什么，再选择能直接观察这个结果的方法。比如修改错误处理时，余额不足应显示服务商给出的原因，模型端只收到一次请求。改写普通提示文案时，检查错误类型和用户接下来能做什么即可。
 
-自动 CI 在推送到 `main` 或创建、更新目标为 `main` 的 PR 时运行。若改动全部属于根目录 `README.md` 或 `docs/` 下的 Markdown 文档，则跳过自动 CI；混有代码、配置或其他文件时仍运行完整检查。其他目录的 Markdown 测试样本不在忽略范围内。手动启动 CI 和 CD 调用的完整检查不受这项文件筛选影响。
+| 改动 | 先看什么 | 什么时候扩大检查 |
+| --- | --- | --- |
+| 文档、示例、导航 | 打开目标页面，检查步骤、链接与图表 | 移动文件或改标题时，检查指向它的链接 |
+| 模型请求、提示词 | 确认材料、来源、请求次数和预算。写作效果用同一份样本对照阅读 | 视频和文档共用的逻辑发生变化时，覆盖两个入口 |
+| 页面交互 | 实际操作受影响的页面，例如提交后离页再回来 | 布局或共享组件变动时，补看其他尺寸和调用页面 |
+| 保存、恢复、删除 | 在临时资料库中读回结果，检查失败后能否恢复 | 公共存储、共享测试环境或依赖变化时，扩大到相关套件 |
 
-首次运行浏览器回归时，先在 `frontend` 目录执行 `npx --no-install playwright install chromium`。`npm ci` 安装测试工具，浏览器本体需另行下载；它只用于回归，不是日常启动的前提。
+优先复用已有场景。新增断言应能指出一种具体的行为回归。例如检查重复拖入时是否出现**新的**提醒，检查保存失败后原配置是否仍然生效。普通措辞、组件层级和间距可以随设计调整。
 
-下列命令在已激活环境的仓库根目录运行：
+### 运行本机检查
 
-| 检查范围 | 命令 |
-|---|---|
-| 文档 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tests-local.ps1 -Suite Docs` |
-| 相关后端文件 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tests-local.ps1 -Suite Backend -BackendTests tests/test_mineru.py` |
-| 完整后端 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tests-local.ps1 -Suite Backend` |
-| 类型与隔离构建 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tests-local.ps1 -Suite Frontend` |
-| 相关构建模式浏览器 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tests-local.ps1 -Suite Browser -BrowserTests settings-lifecycle.spec.ts` |
-| 独立源码错误处理 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tests-local.ps1 -Suite BrowserSource -BrowserTests error-reporting.spec.ts` |
-| 完整前端浏览器入口 | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-tests-local.ps1 -Suite Browser` |
+在已激活环境的 PowerShell 中，从仓库根目录执行。首次运行浏览器测试前，先在 `frontend` 目录运行 `npx --no-install playwright install chromium`。
 
-单独检查类型可在 `frontend` 中运行 `node node_modules/typescript/bin/tsc -b`。本机测试脚本的后端与浏览器文件参数支持逗号分隔；传入额外筛选参数时注意 PowerShell 与原生命令的转义，不要把未执行到目标用例误记为通过。
+```powershell
+$tests = '.\scripts\run-tests-local.ps1'
+powershell -NoProfile -ExecutionPolicy Bypass -File $tests -Suite Docs
+```
 
-`Browser` 会先隔离构建；不指定文件时运行全部构建模式用例，并随后运行默认的源码错误处理套件。`BrowserSource` 启动独立 Vite 并执行源码模式。源码专用用例在构建模式的跳过不代表已验证，必须实际运行源码入口。
+按需将最后一行的 `-Suite Docs` 换成下表参数。
 
-浏览器项目的既有视口矩阵、去重和跳过条件以 [Playwright 配置](../frontend/playwright.config.ts) 和测试文件为准。报告分别记录通过、失败、跳过与重试；定向复跑不能覆盖未执行部分的结论，也不把多轮重复执行数当作不同用例数。
+| 要检查的范围 | 参数 |
+| --- | --- |
+| 单个后端文件 | `-Suite Backend -BackendTests tests/test_mineru.py` |
+| 完整后端 | `-Suite Backend` |
+| 类型和前端构建 | `-Suite Frontend` |
+| 构建后的设置页面 | `-Suite Browser -BrowserTests settings-lifecycle.spec.ts` |
+| Vite 源码模式下的错误展示 | `-Suite BrowserSource -BrowserTests error-reporting.spec.ts` |
+| 全部构建模式浏览器测试和默认源码场景 | `-Suite Browser` |
+| 后端、前端、文档和浏览器 | `-Suite All` |
+
+文件名可以用逗号分隔。指定 `-BrowserTests` 时，`Browser` 只运行指定的构建模式场景。源码专用场景请选 `BrowserSource`。各视口和项目定义见 [Playwright 配置](../frontend/playwright.config.ts)。
+
+[CI](../.github/workflows/ci.yml)检查文档、便携包工具、后端和前端构建。提交到 `main` 或目标为 `main` 的 PR 仅改根目录 README 和 `docs/` 下的 Markdown 时，自动 CI 会跳过，文档检查可在本地运行。浏览器回归由本机脚本单独提供。
 
 ## 测试数据与结果边界
 
-本机脚本为每次运行生成 `test-results/local-<时间>-<编号>/`，设置独立的 DATA_DIR、MODEL_DIR、LOG_DIR 和 STATIC_DIR；构建写入报告目录下的 `web`，不覆盖正式 dist。浏览器使用测试工厂、临时媒体和替身，并检查隔离身份。
+[测试脚本](../scripts/run-tests-local.ps1)为每次运行创建 `test-results/local-<时间>-<编号>/`，把数据、模型、日志和网页构建指向其中的独立目录。浏览器套件在临时数据目录写入 `.e2e-isolated` 标记，测试服务据此核对环境。另有 `-Suite Smoke` 用于只读检查已运行的服务。
 
-普通回归不调用真实模型、MinerU、ASR/OCR 服务或平台下载；替身返回和网络限制由对应测试控制。真实识别效果、真实云端模型质量、平台访问与浏览器全流程是否验证，应分别说明，不能从替身通过推导实际效果。
+| 想确认什么 | 打开哪个文件 |
+| --- | --- |
+| 运行了哪些套件、执行结果如何 | `summary.json` |
+| 哪个后端场景失败 | `backend.xml`、`backend.log` |
+| 文档链接与示例是否通过检查 | `docs.json`、`docs.log` |
+| 浏览器在哪一步出现问题 | `browser/results.json` 或 `browser-source/results.json`，以及可用的截图和 trace |
 
-主要 PDF 回归包括 `test_pdf_text.py`、`test_pdf_images.py`、`test_pdf_lifecycle.py`、文档图片、MinerU 与导入恢复测试。文字允许无语义空白差异，图片尺寸、像素、透明度、来源页码与识别调用次数精确断言。共享样本由测试工具生成，浏览器 MinerU 替身用 pypdf 读取。[PDF 内容流构造工具](../backend/tests/pdf_samples.py)
-
-锁文件和共享夹具变化后需运行完整后端测试。浏览器覆盖文档上传、提取、阅读和恢复，再检查文档。已有材料的兼容与恢复规则见 [存储说明](storage.md#缓存检查点与版本)。
-
-DPAPI 相关测试需要能够访问当前账户密钥的 Windows 进程，使用隔离测试凭据。不能通过明文回退、跳过失败场景或修改正式凭据来取得通过结果。
-
-| 结果 | 常见位置 |
-|---|---|
-| 本次执行状态与套件范围 | `summary.json` |
-| 后端结果 | `backend.xml`、`backend.log` |
-| 文档检查 | `docs.json`、`docs.log` |
-| 构建模式浏览器 | `browser/results.json`，以及截图、trace、HTML 报告 |
-| 源码模式浏览器 | `browser-source/results.json` 及对应产物 |
-
-对已运行的本机服务，可用 `-Suite Smoke` 执行只读检查。隔离回归使用上文的后端和浏览器套件。
+模型替身适合核对发出的请求、保存内容和失败处理。评价识别准确性或笔记质量时，还要把实际样本与原文、回看位置和导出内容放在一起核对。涉及 Windows 账户加密的测试使用当前账户可解密的临时凭据。
 
 ## Git 收录范围
 
-仓库收录应用源码、正式测试与夹具、开发和构建脚本、依赖清单与锁文件、公开文档和许可证。Docker、Compose 和 Conda 定义也属于开发材料。忽略规则覆盖私人配置、用户资料、下载的模型和工具、依赖安装目录、构建产物、报告、缓存与日志。[Git 忽略规则](../.gitignore)
-
-便携 ZIP 和 SHA-256 文件作为发布附件提供。提交前用 `git status` 和 `git diff --cached --name-only` 核对准备提交的文件。
+仓库收录源码、正式测试与样本、开发和构建脚本、依赖清单与锁文件、公开文档和许可证。私人配置、日常资料、下载的模型、日志、报告和构建产物留在本机。提交前可用 `git status` 和 `git diff --cached --name-only` 核对文件。[忽略规则](../.gitignore)
 
 ## 维护这套文档
 
-同一条规则在归属页维护，其他页面通过链接引用。比如修改视频时长上限时，在接口契约更新具体数值，使用指南需要提及时链接过去。
+[README](../README.md#使用文档)提供导航。操作步骤写在[使用指南](usage.md)，模块关系写在[架构](architecture.md)，字段和限制写在[接口契约](contracts.md)，数据迁移写在[存储与恢复](storage.md)。[便携包说明](portable.md)覆盖本机构建和发布流程。
 
-| 更新内容 | 归属文档 |
-|---|---|
-| 项目用途、启动入口和文档导航 | [README](../README.md) |
-| 安装、设置和使用步骤 | [安装与使用](usage.md) |
-| 模块职责、处理流程和数据流 | [架构与处理流程](architecture.md) |
-| 接口语义、默认值和限制 | [接口与运行契约](contracts.md) |
-| 数据文件、兼容、备份和恢复 | [存储与恢复](storage.md) |
-| 开发流程和验证方法 | 本页 |
-| 便携包使用、升级与构建 | [Windows 便携包](portable.md) |
-| 独立 FFmpeg 的构建和使用 | [FFmpeg 构建](ffmpeg-build.md) |
-| 对应源码和第三方组件来源 | [源码说明](SOURCE.md) |
-
-操作说明写清前提、步骤和预期结果。命令与配置示例使用通用路径和占位值。公开文档引用读者可访问的仓库文件或公开资料。版本变更写入发布说明，单次验收结果留在对应报告里。
-
-改完运行本页的 `-Suite Docs` 检查。检查工具核对本地文件链接、代码围栏、JSON 示例及编码。标题跳转另行检查，命令效果和业务描述需对照脚本与实现。[check_docs.py](../scripts/check_docs.py)
-
-README 的入口设计和专题分工可参考这两份资料。[GitHub README 指南](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-readmes) · [Diátaxis](https://diataxis.fr/)
+运行 `-Suite Docs` 可检查本地 Markdown 文件链接、代码围栏、JSON 示例和编码。改动目录、标题或 HTML 导航后，再打开相关页面核对跳转。[检查脚本](../scripts/check_docs.py)
