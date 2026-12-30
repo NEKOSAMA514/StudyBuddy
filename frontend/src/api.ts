@@ -1,19 +1,9 @@
 import { notifyError } from "./notifications";
-import type { DocumentTask, Task } from "./types";
+import type { DocumentTask, ErrorReference, Task } from "./types";
+export type { ErrorReference };
 const API_BASE = "/api/v1";
 export const apiUrl = (path: string) => API_BASE + path;
 
-export type ErrorReference = {
-  code?: string;
-  stage?: string;
-  reason?: string;
-  upstream_status?: number;
-  provider_code?: number | string;
-  message?: string;
-  error_id?: string;
-  log_file?: string;
-  log_saved?: boolean;
-};
 export class ReportedError extends Error {
   constructor(message: string, readonly status?: number, readonly reference?: ErrorReference) { super(message); }
 

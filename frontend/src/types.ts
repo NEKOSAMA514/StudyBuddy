@@ -1,4 +1,3 @@
-import type { ErrorReference } from "./api";
 import type { TaskStatus } from "./shared/taskStatus";
 export type NoteStyle = "concise" | "detailed";
 // 回执只确认操作已接受，不能替代随后读取的完整任务状态。
@@ -9,6 +8,17 @@ export type PendingTask = TaskIdReceipt & { generation: number; detailConfirmed?
 export type TaskLink = { pending?: PendingTask; register: (value: TaskIdReceipt) => PendingTask;
   confirm: (value: PendingTask, exact: Task | DocumentTask) => void;
   finish: (value: PendingTask, notFound?: boolean) => void; rereadFile: () => Promise<LibraryFile | undefined> };
+export type ErrorReference = {
+  code?: string;
+  stage?: string;
+  reason?: string;
+  upstream_status?: number;
+  provider_code?: number | string;
+  message?: string;
+  error_id?: string;
+  log_file?: string;
+  log_saved?: boolean;
+};
 export type ActivityError = ErrorReference;
 // 后端已记录的动态快照与有限历史，和生成配置、笔记正文分别读取。
 export type TaskActivityData = {
